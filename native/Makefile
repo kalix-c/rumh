@@ -29,5 +29,5 @@ release:
 	   -exec rm -rf {} + 2>/dev/null || true
 	find $(DIST)/rumh-$(VERSION) \( -name '*.db' -o -name '*.kv' \) -delete
 	chmod +x $(DIST)/rumh-$(VERSION)/install.sh
-	tar -czf $(DIST)/rumh-$(VERSION).tar.gz -C $(DIST) rumh-$(VERSION)
+	tar --owner=0 --group=0 --numeric-owner -czf $(DIST)/rumh-$(VERSION).tar.gz -C $(DIST) rumh-$(VERSION)
 	@echo "تم: $(DIST)/rumh-$(VERSION).tar.gz"

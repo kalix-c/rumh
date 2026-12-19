@@ -1585,7 +1585,7 @@ class TestNative(unittest.TestCase):
             extract = os.path.join(tmp, "extract")
             os.makedirs(extract)
             untar = subprocess.run(
-                ["tar", "-xzf", tarball, "-C", extract],
+                ["tar", "--no-same-owner", "-xzf", tarball, "-C", extract],
                 capture_output=True, text=True, timeout=60)
             self.assertEqual(untar.returncode, 0, untar.stderr)
             prefix = os.path.join(tmp, "prefix")

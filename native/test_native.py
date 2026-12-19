@@ -1,0 +1,2135 @@
+"""اختبارات المترجم الأصلي: رُمح -> ملف تنفيذي بلا Python وقت التشغيل."""
+import http.server
+import socket
+import urllib.request
+import urllib.error
+import os
+import subprocess
+import threading
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+EXAMPLES = os.path.join(HERE, "..", "converter", "examples")
+
+
+def compile_and_run(source=None, example=None, stdin="", cwd=None, env=None):
+    with tempfile.TemporaryDirectory() as tmp:
+        src = os.path.join(tmp, "prog.rumh")
+        if example:
+            src = os.path.join(EXAMPLES, example)
+        else:
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write(source)
+        exe = os.path.join(tmp, "prog")
+        build = subprocess.run(
+            [sys.executable, os.path.join(HERE, "rumhc.py"), src, "-o", exe],
+            capture_output=True, text=True)
+        assert build.returncode == 0, build.stderr
+        # بيئة فارغة تماماً: لا Python ولا متغيرات
+        run = subprocess.run([exe], input=stdin, capture_output=True,
+                             text=True, env=env or {}, cwd=cwd or tmp)
+        return run
+
+
+class TestNative(unittest.TestCase):
+    def test_grades_example(self):
+        r = compile_and_run(example="example_full.arpy")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("المعدل العام 12.0", r.stdout)
+        self.assertIn("التقدير مقبول", r.stdout)
+
+    def test_v3_card_try_class(self):
+        r = compile_and_run(example="example_v3.rumh")
+        self.assertEqual(
+            r.stdout,
+            "يوسف 15\nالسري بين 1 و100\nما يمكنش تقسم على صفر\n"
+            "يوسف 50\n9.0 1024\n")
+
+    def test_v4_method_list_text(self):
+        r = compile_and_run(example="example_v4.rumh")
+        self.assertEqual(r.stdout, "50\n[2, 3, 4]\nRUMH\nفيه um\n")
+
+    def test_v7_inheritance(self):
+        r = compile_and_run(example="example_v7.rumh")
+        lines = r.stdout.splitlines()
+        self.assertEqual(lines[:3],
+                         ["15 الأسود", "يوسف - سارة - أحمد", "مرحباً رُمح"])
+
+    def test_recursion_and_loops(self):
+        src = (
+            "دالة عاملي تأخذ العدد\n"
+            "إذا العدد أصغر من أو يساوي 1 إذن\n"
+            "أرجع 1\n"
+            "نهاية الشرط\n"
+            "أرجع العدد مضروب في عاملي عند العدد ناقص 1\n"
+            "نهاية الدالة\n"
+            "اطبع عاملي عند 10\n"
+            "ضع 0 في المجموع\n"
+            "لكل رقم من 1 إلى 100\n"
+            "زد المجموع بمقدار رقم\n"
+            "نهاية التكرار\n"
+            "اطبع المجموع\n"
+        )
+        r = compile_and_run(source=src)
+        self.assertEqual(r.stdout, "3628800\n5050\n")
+
+    def test_ask_input(self):
+        src = ("اسأل «ما اسمك؟» وضع الجواب في الاسم\n"
+               "اسأل عن عدد «كم عمرك؟» وضع الجواب في العمر\n"
+               "اطبع الاسم ثم العمر زائد 1\n")
+        r = compile_and_run(source=src, stdin="سارة\n17\n")
+        self.assertIn("سارة 18", r.stdout)
+
+    def test_arabic_runtime_error_line(self):
+        r = compile_and_run(source="ضع 10 في س\nاطبع س مقسوم على 0\n")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("السطر 2", r.stderr)
+        self.assertIn("تقسم على صفر", r.stderr)
+
+
+    def test_closure_counter_factory(self):
+        src = (
+            "دالة صانع تأخذ البداية\n"
+            "ضع البداية في العداد\n"
+            "دالة تقدّم تأخذ الخطوة\n"
+            "زد العداد بمقدار الخطوة\n"
+            "أرجع العداد\n"
+            "نهاية الدالة\n"
+            "أرجع تقدّم\n"
+            "نهاية الدالة\n"
+            "ضع صانع عند 10 في الأول\n"
+            "ضع صانع عند 100 في الثاني\n"
+            "اطبع الأول عند 1\n"
+            "اطبع الأول عند 5\n"
+            "اطبع الثاني عند 1\n"
+        )
+        r = compile_and_run(source=src)
+        self.assertEqual(r.stdout, "11\n16\n101\n")
+
+    def test_sha256_and_json_library(self):
+        src = (
+            "استعمل مكتبة التشفير\n"
+            "اطبع sha256 من التشفير عند «abc»\n"
+            "استعمل مكتبة البيانات\n"
+            "ضع حلّل من البيانات عند «{\"الاسم\": \"يوسف\", \"النقط\": 50}» في البطاقة\n"
+            "اطبع الاسم من البطاقة ثم النقط من البطاقة\n"
+            "استعمل مكتبة التاريخ\n"
+            "اطبع سنة من التاريخ عند «2026-12-19»\n"
+        )
+        r = compile_and_run(source=src)
+        self.assertEqual(
+            r.stdout,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n"
+            "يوسف 50\n2026\n")
+
+    def test_storage_persists_across_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = "خزّن «نقط-يوسف» بقيمة 50\nاطبع قيمة مخزنة «نقط-يوسف»\n"
+            r1 = compile_and_run(source=src, cwd=tmp)
+            self.assertEqual(r1.stdout, "50\n")
+            r2 = compile_and_run(
+                source="اطبع قيمة مخزنة «نقط-يوسف»\n"
+                       "اطبع قيمة مخزنة «ما-كاينش»\n", cwd=tmp)
+            self.assertEqual(r2.stdout, "50\nلاشيء\n")
+
+    def test_storage_kv_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {"RUMH_NO_SQLITE": "1"}
+            r1 = compile_and_run(
+                source="خزّن «مفتاح» بقيمة «قيمة\tبتبويب»\n",
+                cwd=tmp, env=env)
+            self.assertEqual(r1.returncode, 0, r1.stderr)
+            self.assertTrue(os.path.exists(os.path.join(tmp, "rumh.kv")))
+            r2 = compile_and_run(
+                source="اطبع قيمة مخزنة «مفتاح»\n", cwd=tmp, env=env)
+            self.assertEqual(r2.stdout, "قيمة\tبتبويب\n")
+
+    def test_network_local_server(self):
+        received = {}
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                if self.path == "/hello":
+                    body = "مرحباً من الخادم".encode()
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                elif self.path == "/redir":
+                    self.send_response(302)
+                    self.send_header("Location", "/hello")
+                    self.end_headers()
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length", 0))
+                received["body"] = self.rfile.read(n).decode()
+                body = b"ok"
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            src = (
+                f"اطبع اجلب من «http://127.0.0.1:{port}/hello»\n"
+                f"اطبع اجلب من «http://127.0.0.1:{port}/redir»\n"
+                f"أرسل «سلام بوت» إلى «http://127.0.0.1:{port}/echo»\n"
+                "حاول\n"
+                f"اطبع اجلب من «http://127.0.0.1:{port}/missing»\n"
+                "وإذا وقع خطأ\n"
+                "اطبع «وقع خطأ»\n"
+                "نهاية المحاولة\n"
+            )
+            r = compile_and_run(source=src)
+            # نفس البرنامج بلا libcurl: مقابس HTTP مباشرة + تحويلات
+            received.clear()
+            r2 = compile_and_run(source=src, env={"RUMH_NO_CURL": "1"})
+            self.assertEqual(r2.stdout, r.stdout)
+            self.assertEqual(received.get("body"), "سلام بوت")
+        finally:
+            server.shutdown()
+            server.server_close()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(
+            r.stdout, "مرحباً من الخادم\nمرحباً من الخادم\nوقع خطأ\n")
+        self.assertEqual(received.get("body"), "سلام بوت")
+
+    def test_unsupported_library_rejected_in_arabic(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "p.rumh")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write("استعمل مكتبة الشبكة\n"
+                         "اطبع افتح من الشبكة عند «x»\n")
+            build = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumhc.py"), src,
+                 "-o", os.path.join(tmp, "p")],
+                capture_output=True, text=True)
+            self.assertNotEqual(build.returncode, 0)
+            self.assertIn("ما مدعوماش", build.stderr)
+
+    def test_modules_relative_once_and_cycle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.mkdir(os.path.join(tmp, "sub"))
+            with open(os.path.join(tmp, "sub", "helpers.rumh"), "w",
+                      encoding="utf-8") as fh:
+                fh.write("دالة ضعف تأخذ العدد\n"
+                         "أرجع العدد مضروب في 2\nنهاية الدالة\n")
+            src = os.path.join(tmp, "main.rumh")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write("استورد ملف «sub/helpers.rumh»\n"
+                         "استورد ملف «sub/helpers.rumh»\n"
+                         "اطبع ضعف عند 21\n")
+            exe = os.path.join(tmp, "main")
+            build = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumhc.py"), src,
+                 "-o", exe], capture_output=True, text=True)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            run = subprocess.run([exe], capture_output=True, text=True,
+                                 env={}, cwd=tmp)
+            self.assertEqual(run.stdout, "42\n")
+            with open(os.path.join(tmp, "a.rumh"), "w", encoding="utf-8") as fh:
+                fh.write("استورد ملف «b.rumh»\n")
+            with open(os.path.join(tmp, "b.rumh"), "w", encoding="utf-8") as fh:
+                fh.write("استورد ملف «a.rumh»\n")
+            build = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumhc.py"),
+                 os.path.join(tmp, "a.rumh"), "-o", os.path.join(tmp, "a")],
+                capture_output=True, text=True)
+            self.assertNotEqual(build.returncode, 0)
+            self.assertIn("استيراد دائري", build.stderr)
+
+    def test_stdlib_written_in_rumh(self):
+        src = (
+            "استورد ملف «نصوص»\nاستورد ملف «قوائم»\n"
+            "استورد ملف «حساب»\n"
+            "اطبع عكس_النص عند «رُمح» ثم عدد_الكلمات عند «اكتب بالعربية»\n"
+            "ضع قائمة فيها 10 ثم 20 ثم 20 في الأعداد\n"
+            "اطبع متوسط عند الأعداد ثم فريد عند الأعداد\n"
+            "اطبع عاملي عند 5 ثم أولي عند 7 ثم فيبوناتشي عند 10\n")
+        r = compile_and_run(source=src)
+        self.assertEqual(
+            r.stdout,
+            "حمُر 2\n16.66666667 [10, 20]\n120 صحيح 55\n")
+
+    def test_rumh_cli_build_run_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "p.rumh")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write("اطبع «سلام من رُمح»\n")
+            exe = os.path.join(tmp, "p")
+            build = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"),
+                 "build", src, "-o", exe],
+                capture_output=True, text=True)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            run = subprocess.run([exe], capture_output=True, text=True,
+                                 env={}, cwd=tmp)
+            self.assertEqual(run.stdout, "سلام من رُمح\n")
+            run2 = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"), "run", src],
+                capture_output=True, text=True, cwd=tmp)
+            self.assertEqual(run2.stdout, "سلام من رُمح\n")
+            ver = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"), "version"],
+                capture_output=True, text=True)
+            self.assertIn("رُمح RUMH", ver.stdout)
+
+    def test_bot_example_compiles_and_needs_token(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = os.path.join(tmp, "bot")
+            build = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"), "build",
+                 os.path.join(HERE, "examples", "bot-native.rumh"),
+                 "-o", exe], capture_output=True, text=True)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            run = subprocess.run([exe], capture_output=True, text=True,
+                                 env={}, cwd=tmp, timeout=10)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertIn("RUMH_BOT_TOKEN", run.stdout)
+
+    def test_binary_has_no_python(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "p.rumh")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write("اطبع «سلام»\n")
+            exe = os.path.join(tmp, "p")
+            subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumhc.py"), src,
+                 "-o", exe], check=True, capture_output=True)
+            ldd = subprocess.run(["ldd", exe], capture_output=True,
+                                 text=True).stdout.lower()
+            self.assertNotIn("python", ldd)
+
+    def test_http_server_native(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sock = socket.socket()
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+            sock.close()
+            src = os.path.join(tmp, "web.rumh")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write(
+                    f"خادم على المنفذ {port}\n"
+                    "عند طلب «/» أرجع صفحة عنوانها «موقعي» فيها "
+                    "عنوان كبير «مرحباً من رُمح»\n"
+                    "عند طلب «/api» أرجع حوّل بطاقة فيها الحالة «خدام» "
+                    "إلى نص\n"
+                    "وإلا أرجع «ما تلقاش»\n"
+                    "نهاية الخادم\n")
+            exe = os.path.join(tmp, "web")
+            build = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumhc.py"), src,
+                 "-o", exe], capture_output=True, text=True)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            proc = subprocess.Popen([exe], stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, text=True,
+                                    env={}, cwd=tmp)
+            try:
+                import time as _t
+                deadline = _t.time() + 10
+                home = None
+                while _t.time() < deadline:
+                    try:
+                        with urllib.request.urlopen(
+                                f"http://127.0.0.1:{port}/",
+                                timeout=2) as resp:
+                            home = resp.read().decode()
+                            ctype = resp.headers.get_content_type()
+                        break
+                    except OSError:
+                        _t.sleep(0.1)
+                self.assertIsNotNone(home)
+                self.assertEqual(ctype, "text/html")
+                self.assertIn("مرحباً من رُمح", home)
+                with urllib.request.urlopen(
+                        f"http://127.0.0.1:{port}/api", timeout=2) as resp:
+                    self.assertEqual(resp.headers.get_content_type(),
+                                     "application/json")
+                    self.assertIn("خدام", resp.read().decode())
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(
+                        f"http://127.0.0.1:{port}/nope", timeout=2)
+                self.assertEqual(ctx.exception.code, 404)
+            finally:
+                proc.terminate()
+                proc.wait(timeout=5)
+
+    def test_module_namespace_collision_and_stdlib_files_time(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "note.txt").replace("\\", "/")
+            src = (
+                "استورد ملف «نصوص» باسم نصوص\n"
+                "استورد ملف «ملفات» باسم ملفات\n"
+                "استورد ملف «وقت» باسم وقت\n"
+                "دالة عكس_النص تأخذ النص\nأرجع «ديالي»\nنهاية الدالة\n"
+                "اطبع عكس_النص عند «abc» ثم "
+                "عكس_النص من نصوص عند «abc»\n"
+                f"اكتب_في_ملف من ملفات عند «{path}» و «سلام»\n"
+                f"اطبع اقرأ_ملف من ملفات عند «{path}»\n"
+                "اطبع تاريخ_اليوم من وقت عند\n")
+            r = compile_and_run(source=src)
+            lines = r.stdout.splitlines()
+            self.assertEqual(lines[:2], ["ديالي cba", "سلام"])
+            self.assertRegex(lines[2], r"^\d{4}-\d{2}-\d{2}$")
+
+    def test_repl_piped(self):
+        proc = subprocess.run(
+            [sys.executable, os.path.join(HERE, "rumh.py"), "repl"],
+            input=("ضع 5 في العدد\nالعدد مضروب في 3\n"
+                   "إذا العدد أكبر من 3 إذن\nاطبع «كبير»\n"
+                   "نهاية الشرط\nاطبع العدد\nاخرج\n"),
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("رُمح>", proc.stdout)
+        self.assertIn("15", proc.stdout)
+        self.assertIn("كبير", proc.stdout)
+        self.assertIn("\n5\n", proc.stdout.replace("رُمح> ", "\n"))
+
+    def test_server_post_param_query(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sock = socket.socket(); sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]; sock.close()
+            src = os.path.join(tmp, "web.rumh")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write(
+                    f"خادم على المنفذ {port}\n"
+                    "عند طلب «/مستخدم/:الاسم» أرجع «مرحباً » زائد الاسم\n"
+                    "عند طلب «/صدى» أرجع الجسم\n"
+                    "عند طلب «/بحث» أرجع الكلمة من الاستعلام\n"
+                    "وإلا أرجع «ما تلقاش»\nنهاية الخادم\n")
+            exe = os.path.join(tmp, "web")
+            build = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumhc.py"), src, "-o", exe],
+                capture_output=True, text=True)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            proc = subprocess.Popen([exe], stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, text=True,
+                                    env={}, cwd=tmp)
+            try:
+                import time as _t, urllib.parse
+                def get(path, data=None):
+                    req = urllib.request.Request(
+                        f"http://127.0.0.1:{port}" + path, data=data)
+                    return urllib.request.urlopen(req, timeout=2).read().decode()
+                deadline = _t.time() + 10
+                while True:
+                    try:
+                        self.assertEqual(
+                            get(urllib.parse.quote("/مستخدم/يوسف")), "مرحباً يوسف")
+                        break
+                    except OSError:
+                        if _t.time() > deadline: raise
+                        _t.sleep(0.1)
+                self.assertEqual(get(urllib.parse.quote("/صدى"), "بيانات الجسم".encode()), "بيانات الجسم")
+                q = urllib.parse.urlencode({"الكلمة": "رُمح قوي"})
+                self.assertEqual(get(urllib.parse.quote("/بحث") + "?" + q), "رُمح قوي")
+            finally:
+                proc.terminate(); proc.wait(timeout=5)
+
+    def test_unicode_case_and_args_and_dynamic_field(self):
+        src = ("ضع «café Œuvre αβγ привет Straße» في النص\n"
+               "اطبع النص بحروف كبيرة\n"
+               "ضع «CAFÉ ŒUVRE ΑΒΓ ПРИВЕТ» في النص2\n"
+               "اطبع النص2 بحروف صغيرة\n"
+               "ضع بطاقة فيها العمر 18 في الشخص\n"
+               "ضع «العمر» في المفتاح\n"
+               "اطبع قيمة المفتاح من الشخص\n"
+               "اطبع العنصر 1 من وسائط_البرنامج\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "p.rumh")
+            open(path, "w", encoding="utf-8").write(src)
+            exe = os.path.join(tmp, "p")
+            subprocess.run([sys.executable, os.path.join(HERE, "rumhc.py"),
+                            path, "-o", exe], check=True,
+                           capture_output=True, text=True)
+            r = subprocess.run([exe, "سلام"], capture_output=True,
+                               text=True, env={})
+        self.assertEqual(r.stdout,
+                         "CAFÉ ŒUVRE ΑΒΓ ПРИВЕТ STRASSE\n"
+                         "café œuvre αβγ привет\n18\nسلام\n")
+
+    def test_selfhost_lexer_native(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sample = os.path.join(tmp, "sample.rumh")
+            open(sample, "w", encoding="utf-8").write(
+                "ملاحظة: مثال\nضع 18 في العمر\nاطبع «راشد» ثم 1.5\n")
+            exe = os.path.join(tmp, "lexer")
+            build = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumhc.py"),
+                 os.path.join(HERE, "selfhost", "محلل.rumh"), "-o", exe],
+                capture_output=True, text=True)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            r = subprocess.run([exe, sample], capture_output=True,
+                               text=True, env={})
+        self.assertEqual(r.stdout.splitlines(), [
+            "تعليق:ملاحظة: مثال", "كلمة:ضع", "عدد:18", "كلمة:في",
+            "كلمة:العمر", "كلمة:اطبع", "نص:«راشد»", "كلمة:ثم", "عدد:1.5"])
+
+    def test_stdlib_network_and_data(self):
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args): pass
+            def do_GET(self):
+                body = '{"الحالة": "خدام"}'.encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers(); self.wfile.write(body)
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers(); self.wfile.write("ok".encode())
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            src = ("استورد ملف «شبكة» باسم شبكة\n"
+                   "استورد ملف «معطيات» باسم بيانات\n"
+                   f"ضع اجلب_بطاقة من شبكة عند «http://127.0.0.1:{port}/» في الرد\n"
+                   "اطبع الحالة من الرد\n"
+                   f"اطبع أرسل_نص من شبكة عند «http://127.0.0.1:{port}/» و «سلام»\n"
+                   "ضع بطاقة فيها النقط 50 في اللاعب\n"
+                   "اطبع قيمة_أو من بيانات عند اللاعب و «العمر» و 18\n")
+            r = compile_and_run(source=src)
+        finally:
+            server.shutdown(); server.server_close()
+        self.assertEqual(r.stdout, "خدام\nصحيح\n18\n")
+
+    def test_selfhost_parser_native(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sample = os.path.join(tmp, "sample.rumh")
+            open(sample, "w", encoding="utf-8").write(
+                "ضع 18 في العمر\n"
+                "إذا العمر أكبر من أو يساوي 18 إذن\n"
+                "اطبع «راشد» ثم العمر زائد 1\n"
+                "وإلا\nاطبع «قاصر»\nنهاية الشرط\n"
+                "دالة مربع تأخذ العدد\n"
+                "أرجع العدد مضروب في العدد\nنهاية الدالة\n"
+                "اطبع مربع عند 9\n"
+                "صنف قائد يرث من لاعب\nعنده الفريق\nنهاية الصنف\n")
+            exe = os.path.join(tmp, "parser")
+            build = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumhc.py"),
+                 os.path.join(HERE, "selfhost", "قواعد.rumh"), "-o", exe],
+                capture_output=True, text=True)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            r = subprocess.run([exe, sample], capture_output=True,
+                               text=True, env={})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            for frag in ["ضع: العمر", "شرط: إذا",
+                         "عملية: أكبر من أو يساوي", "وإلا: وإلا",
+                         "دالة: مربع", "نداء: مربع",
+                         "صنف: قائد يرث من لاعب", "معلومة: الفريق"]:
+                self.assertIn(frag, r.stdout)
+            # يحلل مصدره نفسه: كل دواله موجودة وبلا عقد تعبير شاردة
+            own = os.path.join(HERE, "selfhost", "شجرة.rumh")
+            r2 = subprocess.run([exe, own], capture_output=True,
+                                text=True, env={}, timeout=60)
+            self.assertEqual(r2.returncode, 0, r2.stderr)
+            self.assertGreaterEqual(r2.stdout.count("\n  دالة:"), 20)
+            self.assertNotIn("تعبير: تعبير", r2.stdout)
+            self.assertIn("دالة: تعليمة", r2.stdout)
+            self.assertIn("دالة: كتلة", r2.stdout)
+
+    def test_selfhost_evaluator_native(self):
+        # منفّذ مكتوب برُمح يبني أصلياً ويشغّل برامج رُمح: رُمح تشغّل رُمح
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = os.path.join(tmp, "munfidh")
+            build = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumhc.py"),
+                 os.path.join(HERE, "selfhost", "منفذ.rumh"), "-o", exe],
+                capture_output=True, text=True)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            def run_guest(path, stdin=""):
+                return subprocess.run([exe, path], input=stdin,
+                                      capture_output=True, text=True,
+                                      env={}, cwd=tmp, timeout=60)
+            r = run_guest(os.path.join(EXAMPLES, "example_full.arpy"))
+            self.assertIn("المعدل العام 12.0", r.stdout)
+            self.assertIn("التقدير مقبول", r.stdout)
+            r = run_guest(os.path.join(EXAMPLES, "example_v3.rumh"))
+            self.assertEqual(
+                r.stdout,
+                "يوسف 15\nالسري بين 1 و100\nما يمكنش تقسم على صفر\n"
+                "يوسف 50\n9.0 1024\n")
+            r = run_guest(os.path.join(EXAMPLES, "example_v4.rumh"))
+            self.assertEqual(r.stdout, "50\n[2, 3, 4]\nRUMH\nفيه um\n")
+            fact = os.path.join(tmp, "fact.rumh")
+            open(fact, "w", encoding="utf-8").write(
+                "دالة عاملي تأخذ العدد\n"
+                "إذا العدد أصغر من أو يساوي 1 إذن\nأرجع 1\nنهاية الشرط\n"
+                "أرجع العدد مضروب في عاملي عند العدد ناقص 1\n"
+                "نهاية الدالة\nاطبع عاملي عند 10\n"
+                "حاول\nاطبع 1 مقسوم على 0\n"
+                "وإذا وقع خطأ\nاطبع «التقطنا الخطأ»\nنهاية المحاولة\n")
+            r = run_guest(fact)
+            self.assertEqual(r.stdout, "3628800\nالتقطنا الخطأ\n")
+            helper = os.path.join(tmp, "مساعد.rumh")
+            open(helper, "w", encoding="utf-8").write(
+                "دالة مربع تأخذ العدد\n"
+                "أرجع العدد مضروب في العدد\nنهاية الدالة\n")
+            main = os.path.join(tmp, "main.rumh")
+            open(main, "w", encoding="utf-8").write(
+                "استورد ملف «مساعد.rumh»\nاطبع مربع عند 12\n")
+            r = run_guest(main)
+            self.assertEqual(r.stdout, "144\n")
+
+    def test_gc_long_loop(self):
+        # جمع القمامة (Boehm عبر dlopen إن وُجدت) يبقي الذاكرة محدودة
+        src = ("ضع 0 في المجموع\n"
+               "لكل رقم من 1 إلى 300000\n"
+               "ضع قائمة فيها رقم ثم «نص» ثم رقم مضروب في 2 "
+               "في القائمة_المؤقتة\n"
+               "ضع المجموع زائد العنصر 1 من القائمة_المؤقتة في المجموع\n"
+               "نهاية التكرار\nاطبع المجموع\n")
+        r = compile_and_run(source=src)
+        self.assertEqual(r.stdout, "45000150000\n")
+        r2 = compile_and_run(source=src, env={"RUMH_NO_GC": "1"})
+        self.assertEqual(r2.stdout, "45000150000\n")
+
+    def test_server_parallel_requests(self):
+        import time as _t
+        with tempfile.TemporaryDirectory() as tmp:
+            sock = socket.socket(); sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]; sock.close()
+            src = os.path.join(tmp, "web.rumh")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write(
+                    "دالة بطيئة تأخذ مهمل\nانتظر 1 ثواني\n"
+                    "أرجع «تمام»\nنهاية الدالة\n"
+                    f"خادم على المنفذ {port}\n"
+                    "عند طلب «/بطيء» أرجع بطيئة عند 0\n"
+                    "وإلا أرجع «ما تلقاش»\nنهاية الخادم\n")
+            exe = os.path.join(tmp, "web")
+            build = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumhc.py"), src, "-o", exe],
+                capture_output=True, text=True)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            proc = subprocess.Popen([exe], stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, text=True,
+                                    env={}, cwd=tmp)
+            try:
+                import urllib.parse
+                url = f"http://127.0.0.1:{port}" + urllib.parse.quote("/بطيء")
+                deadline = _t.time() + 10
+                while True:
+                    try:
+                        urllib.request.urlopen(
+                            f"http://127.0.0.1:{port}/x", timeout=2).read()
+                        break
+                    except urllib.error.HTTPError:
+                        break
+                    except OSError:
+                        if _t.time() > deadline: raise
+                        _t.sleep(0.1)
+                results = []
+                def fetch():
+                    results.append(urllib.request.urlopen(
+                        url, timeout=10).read().decode())
+                threads = [threading.Thread(target=fetch) for _ in range(4)]
+                start = _t.time()
+                for th in threads: th.start()
+                for th in threads: th.join()
+                elapsed = _t.time() - start
+                self.assertEqual(sorted(results), ["تمام"] * 4)
+                # تسلسلياً كانت ستأخذ ~4 ثوانٍ
+                self.assertLess(elapsed, 2.5)
+            finally:
+                proc.terminate(); proc.wait(timeout=5)
+
+    def test_selfhost_compiler_native(self):
+        # مترجم مكتوب برُمح: يُبنى أصلياً بـrumhc ثم يترجم برامج رُمح إلى C
+        # يُبنى بـcc ويشتغل أصلياً — رُمح تترجم رُمح، بلا Python بعد الإقلاع
+        with tempfile.TemporaryDirectory() as tmp:
+            mutarjim = os.path.join(tmp, "mutarjim")
+            build = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumhc.py"),
+                 os.path.join(HERE, "selfhost", "مترجم.rumh"),
+                 "-o", mutarjim],
+                capture_output=True, text=True)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            runtime = os.path.join(HERE, "rumh_runtime.h")
+
+            def rumh_compile_and_run(src_path, stdin=""):
+                c_path = os.path.join(tmp, "out.c")
+                exe = os.path.join(tmp, "out")
+                gen = subprocess.run(
+                    [mutarjim, src_path, c_path, runtime],
+                    capture_output=True, text=True, env={}, cwd=tmp,
+                    timeout=120)
+                self.assertEqual(gen.returncode, 0, gen.stderr)
+                self.assertIn("C مولّد بمترجم رُمح نفسه", gen.stdout)
+                cc = subprocess.run(
+                    ["cc", "-O2", "-std=gnu11", "-o", exe, c_path,
+                     "-lm", "-ldl"],
+                    capture_output=True, text=True)
+                self.assertEqual(cc.returncode, 0, cc.stderr)
+                return subprocess.run(
+                    [exe], input=stdin, capture_output=True, text=True,
+                    env={}, cwd=tmp, timeout=60)
+
+            r = rumh_compile_and_run(
+                os.path.join(EXAMPLES, "example_full.arpy"))
+            self.assertIn("المعدل العام 12.0", r.stdout)
+            self.assertIn("التقدير مقبول", r.stdout)
+            fact = os.path.join(tmp, "fact.rumh")
+            open(fact, "w", encoding="utf-8").write(
+                "دالة عاملي تأخذ العدد\n"
+                "إذا العدد أصغر من أو يساوي 1 إذن\nأرجع 1\nنهاية الشرط\n"
+                "أرجع العدد مضروب في عاملي عند العدد ناقص 1\n"
+                "نهاية الدالة\nاطبع عاملي عند 10\n"
+                "ضع قائمة فيها 14 ثم 9 ثم 17 في النقط\n"
+                "ضع بطاقة فيها الاسم «يوسف» ثم العمر 15 في التلميذ\n"
+                "اطبع الاسم من التلميذ ثم مجموع النقط\n"
+                "حاول\nاطبع 1 مقسوم على 0\n"
+                "وإذا وقع خطأ\nاطبع «التقطنا الخطأ»\nنهاية المحاولة\n")
+            r = rumh_compile_and_run(fact)
+            self.assertEqual(r.stdout, "3628800\nيوسف 40\nالتقطنا الخطأ\n")
+            r = rumh_compile_and_run(
+                os.path.join(EXAMPLES, "example_v7.rumh"))
+            lines = r.stdout.splitlines()
+            self.assertEqual(
+                lines[:3],
+                ["15 الأسود", "يوسف - سارة - أحمد", "مرحباً رُمح"])
+
+    def test_selfhost_compiler_bootstrap_fixpoint(self):
+        # إقلاع كامل: مترجم رُمح يترجم نفسه إلى C، والنسخة المولّدة تترجم
+        # نفسها ثانية فيخرج C نفسه حرفياً (نقطة ثبات) وتترجم برامج أخرى
+        with tempfile.TemporaryDirectory() as tmp:
+            stage1 = os.path.join(tmp, "mutarjim")
+            build = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumhc.py"),
+                 os.path.join(HERE, "selfhost", "مترجم.rumh"),
+                 "-o", stage1],
+                capture_output=True, text=True)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            runtime = os.path.join(HERE, "rumh_runtime.h")
+            compiler_src = os.path.join(HERE, "selfhost", "مترجم.rumh")
+            stage2_c = os.path.join(tmp, "mutarjim2.c")
+            gen = subprocess.run(
+                [stage1, compiler_src, stage2_c, runtime],
+                capture_output=True, text=True, env={}, cwd=tmp, timeout=300)
+            self.assertEqual(gen.returncode, 0, gen.stderr)
+            stage2 = os.path.join(tmp, "mutarjim2")
+            cc = subprocess.run(
+                ["cc", "-O2", "-std=gnu11", "-o", stage2, stage2_c,
+                 "-lm", "-ldl"],
+                capture_output=True, text=True)
+            self.assertEqual(cc.returncode, 0, cc.stderr)
+            fact = os.path.join(tmp, "fact.rumh")
+            open(fact, "w", encoding="utf-8").write(
+                "دالة عاملي تأخذ العدد\n"
+                "إذا العدد أصغر من أو يساوي 1 إذن\nأرجع 1\nنهاية الشرط\n"
+                "أرجع العدد مضروب في عاملي عند العدد ناقص 1\n"
+                "نهاية الدالة\nاطبع عاملي عند 10\n")
+            fact_c = os.path.join(tmp, "fact.c")
+            gen = subprocess.run(
+                [stage2, fact, fact_c, runtime],
+                capture_output=True, text=True, env={}, cwd=tmp, timeout=300)
+            self.assertEqual(gen.returncode, 0, gen.stderr)
+            fact_exe = os.path.join(tmp, "fact")
+            cc = subprocess.run(
+                ["cc", "-O2", "-std=gnu11", "-o", fact_exe, fact_c,
+                 "-lm", "-ldl"],
+                capture_output=True, text=True)
+            self.assertEqual(cc.returncode, 0, cc.stderr)
+            r = subprocess.run(
+                [fact_exe], capture_output=True, text=True,
+                env={}, cwd=tmp, timeout=60)
+            self.assertEqual(r.stdout, "3628800\n")
+            stage3_c = os.path.join(tmp, "mutarjim3.c")
+            gen = subprocess.run(
+                [stage2, compiler_src, stage3_c, runtime],
+                capture_output=True, text=True, env={}, cwd=tmp, timeout=300)
+            self.assertEqual(gen.returncode, 0, gen.stderr)
+            self.assertEqual(
+                open(stage2_c, "rb").read(),
+                open(stage3_c, "rb").read(),
+                "stage2 C != stage3 C: bootstrap fixpoint broken")
+
+    def test_lessons_examples_run_native(self):
+        # كل مثال rumh في docs/دروس.md يُترجم أصلياً ويشتغل
+        import re
+        lessons = os.path.join(HERE, "..", "docs", "دروس.md")
+        text = open(lessons, encoding="utf-8").read()
+        blocks = re.findall(r"```rumh\n(.*?)```", text, re.S)
+        self.assertGreaterEqual(len(blocks), 12)
+        for i, block in enumerate(blocks):
+            with self.subTest(lesson_block=i):
+                r = compile_and_run(
+                    source=block, stdin="سارة\n15\n")
+                self.assertEqual(
+                    r.returncode, 0,
+                    f"block {i}: {r.stderr}\n{block}")
+                self.assertTrue(r.stdout.strip(), f"block {i} no output")
+
+    def test_reference_examples_run_native(self):
+        # كل مثال rumh في docs/مرجع.md يُترجم أصلياً ويشتغل،
+        # حتى لا يتعفن المرجع عن اللغة
+        import re
+        ref = os.path.join(HERE, "..", "docs", "مرجع.md")
+        text = open(ref, encoding="utf-8").read()
+        blocks = re.findall(r"```rumh\n(.*?)```", text, re.S)
+        self.assertGreaterEqual(len(blocks), 30)
+        for i, block in enumerate(blocks):
+            with self.subTest(reference_block=i):
+                r = compile_and_run(
+                    source=block, stdin="سارة\n15\n")
+                self.assertEqual(
+                    r.returncode, 0,
+                    f"block {i}: {r.stderr}\n{block}")
+
+    def _build_mutarjim(self, tmp):
+        mutarjim = os.path.join(tmp, "mutarjim")
+        build = subprocess.run(
+            [sys.executable, os.path.join(HERE, "rumhc.py"),
+             os.path.join(HERE, "selfhost", "مترجم.rumh"),
+             "-o", mutarjim],
+            capture_output=True, text=True)
+        self.assertEqual(build.returncode, 0, build.stderr)
+        return mutarjim
+
+    def _selfhost_compile(self, mutarjim, tmp, name, source):
+        src = os.path.join(tmp, name + ".rumh")
+        with open(src, "w", encoding="utf-8") as fh:
+            fh.write(source)
+        c_path = os.path.join(tmp, name + ".c")
+        exe = os.path.join(tmp, name)
+        env = dict(os.environ)
+        env["RUMH_STDLIB"] = os.path.join(HERE, "stdlib")
+        gen = subprocess.run(
+            [mutarjim, src, c_path, os.path.join(HERE, "rumh_runtime.h")],
+            capture_output=True, text=True, env=env, cwd=tmp, timeout=120)
+        self.assertEqual(gen.returncode, 0, gen.stderr)
+        self.assertNotIn("خطأ ترجمة", gen.stdout)
+        cc = subprocess.run(
+            ["cc", "-O2", "-std=gnu11", "-o", exe, c_path, "-lm", "-ldl"],
+            capture_output=True, text=True)
+        self.assertEqual(cc.returncode, 0, cc.stderr)
+        return exe
+
+    def test_selfhost_exact_line_page_named_import(self):
+        # أرقام أسطر دقيقة من عقد الشجرة + صفحة HTML + استورد باسم
+        # بلا تصادم — كلها بمترجم رُمح الذاتي
+        with tempfile.TemporaryDirectory() as tmp:
+            mutarjim = self._build_mutarjim(tmp)
+            exe = self._selfhost_compile(
+                mutarjim, tmp, "err",
+                "ملاحظة: برنامج خطأ\nضع 10 في العدد\nاطبع «البداية»\n"
+                "\nاطبع العدد مقسوم على 0\n")
+            r = subprocess.run([exe], capture_output=True, text=True,
+                               env={}, cwd=tmp)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("خطأ في السطر 5", r.stderr)
+            self.assertIn("تقسم على صفر", r.stderr)
+            exe = self._selfhost_compile(
+                mutarjim, tmp, "page",
+                "ضع صفحة عنوانها «موقعي» فيها عنوان كبير «مرحباً» "
+                "ثم فقرة «نص الصفحة» ثم زر «اضغط» في الصفحة\n"
+                "اطبع الصفحة\n")
+            r = subprocess.run([exe], capture_output=True, text=True,
+                               env={}, cwd=tmp)
+            self.assertIn("<title>موقعي</title>", r.stdout)
+            self.assertIn("<h1>مرحباً</h1>", r.stdout)
+            self.assertIn("<button>اضغط</button>", r.stdout)
+            exe = self._selfhost_compile(
+                mutarjim, tmp, "collision",
+                "استورد ملف «نصوص» باسم نصوص\n"
+                "دالة عكس_النص تأخذ النص\nأرجع «ديالي»\nنهاية الدالة\n"
+                "اطبع عكس_النص عند «abc» ثم "
+                "عكس_النص من نصوص عند «abc»\n")
+            r = subprocess.run([exe], capture_output=True, text=True,
+                               env={}, cwd=tmp)
+            self.assertEqual(r.stdout, "ديالي cba\n")
+
+    def test_selfhost_web_server_curl(self):
+        # خادم ويب مترجم بمترجم رُمح الذاتي يخدم فعلياً
+        import time as _t
+        with tempfile.TemporaryDirectory() as tmp:
+            mutarjim = self._build_mutarjim(tmp)
+            sock = socket.socket()
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+            sock.close()
+            exe = self._selfhost_compile(
+                mutarjim, tmp, "web",
+                f"خادم على المنفذ {port}\n"
+                "عند طلب «/» أرجع صفحة عنوانها «موقعي» فيها "
+                "عنوان كبير «مرحباً من رُمح» ثم فقرة «خادم ذاتي»\n"
+                "عند طلب «/api» أرجع حوّل بطاقة فيها الحالة «خدام» "
+                "إلى نص\n"
+                "وإلا أرجع «ما تلقاش»\nنهاية الخادم\n")
+            proc = subprocess.Popen([exe], stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, text=True,
+                                    env={}, cwd=tmp)
+            try:
+                body = None
+                for _ in range(50):
+                    try:
+                        with urllib.request.urlopen(
+                                f"http://127.0.0.1:{port}/",
+                                timeout=2) as resp:
+                            body = resp.read().decode("utf-8")
+                        break
+                    except Exception:
+                        _t.sleep(0.1)
+                self.assertIsNotNone(body, "selfhost server did not start")
+                self.assertIn("مرحباً من رُمح", body)
+                with urllib.request.urlopen(
+                        f"http://127.0.0.1:{port}/api", timeout=2) as resp:
+                    self.assertIn("خدام", resp.read().decode("utf-8"))
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(
+                        f"http://127.0.0.1:{port}/nope", timeout=2)
+                self.assertEqual(ctx.exception.code, 404)
+            finally:
+                proc.terminate()
+                proc.wait(timeout=5)
+
+    def test_rumh_build_uses_selfhost_by_default(self):
+        # rumh build يبني المترجم الذاتي مرة ويخزنه ثم يترجم به؛
+        # وعند تعذر الكاش يرجع لـrumhc برسالة واضحة
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "prog.rumh")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write("استورد ملف «نصوص» باسم نصوص\n"
+                         "اطبع عكس_النص من نصوص عند «abc»\n")
+            cache = os.path.join(tmp, "cache")
+            env = dict(os.environ, RUMH_CACHE=cache)
+            exe = os.path.join(tmp, "prog")
+            build = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"),
+                 "build", src, "-o", exe],
+                capture_output=True, text=True, env=env, cwd=tmp,
+                timeout=300)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            self.assertNotIn("كنرجع", build.stderr)
+            cached = [f for f in os.listdir(cache)
+                      if f.startswith("mutarjim-")]
+            self.assertEqual(len(cached), 1)
+            r = subprocess.run([exe], capture_output=True, text=True,
+                               env={}, cwd=tmp)
+            self.assertEqual(r.stdout, "cba\n")
+            # تشغيل ثانٍ يستعمل الكاش
+            build2 = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"),
+                 "run", src],
+                capture_output=True, text=True, env=env, cwd=tmp,
+                timeout=300)
+            self.assertEqual(build2.stdout, "cba\n")
+            # كاش مستحيل: رجوع واضح لـrumhc ونجاح البناء
+            env_bad = dict(os.environ, RUMH_CACHE="/proc/rumh-cache")
+            exe2 = os.path.join(tmp, "prog2")
+            build3 = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"),
+                 "build", src, "-o", exe2],
+                capture_output=True, text=True, env=env_bad, cwd=tmp,
+                timeout=300)
+            self.assertEqual(build3.returncode, 0, build3.stderr)
+            self.assertIn("كنرجع لـrumhc", build3.stderr)
+            r = subprocess.run([exe2], capture_output=True, text=True,
+                               env={}, cwd=tmp)
+            self.assertEqual(r.stdout, "cba\n")
+
+    def test_selfhost_strict_syntax_rejected(self):
+        # صياغة صارمة: برامج مكسورة تُرفض بعربية ورقم سطر وخروج غير صفري
+        broken = [
+            ("إذا صحيح إذن\nاطبع «نعم»\n", "نهاية الشرط"),
+            ("لكل رقم من 1 إلى 3\nاطبع رقم\n", "نهاية التكرار"),
+            ("دالة حساب تأخذ س\nأرجع س\n", "نهاية الدالة"),
+            ("صنف لاعب\nعنده الاسم\n", "نهاية الصنف"),
+            ("حاول\nاطبع 1\nوإذا وقع خطأ\nاطبع 2\n", "نهاية المحاولة"),
+            ("خادم على المنفذ 8000\nعند طلب «/» أرجع «سلام»\n",
+             "نهاية الخادم"),
+            ("إذا صحيح\nاطبع «نعم»\nنهاية الشرط\n", "إذن"),
+            ("ضع 5 العمر\n", "في"),
+            ("اطبع 1 زائد\n", "قيمة"),
+            ("نهاية الشرط\n", "كتلة مفتوحة"),
+            ("ضع 5 في العمر زائد\nاطبع العمر\n", "رموز زائدة"),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            mutarjim = self._build_mutarjim(tmp)
+            for i, (source, needle) in enumerate(broken):
+                src = os.path.join(tmp, f"broken{i}.rumh")
+                with open(src, "w", encoding="utf-8") as fh:
+                    fh.write(source)
+                gen = subprocess.run(
+                    [mutarjim, src, os.path.join(tmp, f"broken{i}.c")],
+                    capture_output=True, text=True, cwd=tmp, timeout=60)
+                self.assertNotEqual(gen.returncode, 0, source)
+                self.assertIn("خطأ في السطر", gen.stdout, source)
+                self.assertIn(needle, gen.stdout, source)
+            # برنامج سليم ما زال يترجم ويشتغل
+            exe = self._selfhost_compile(
+                mutarjim, tmp, "good",
+                "ضع 5 في العمر\nإذا العمر أكبر من 3 إذن\n"
+                "اطبع «كبير»\nنهاية الشرط\n")
+            r = subprocess.run([exe], capture_output=True, text=True,
+                               env={}, cwd=tmp)
+            self.assertEqual(r.stdout, "كبير\n")
+            # أنهِ برمز يخرج بالرمز نفسه
+            exe = self._selfhost_compile(
+                mutarjim, tmp, "exitcode", "اطبع «قبل»\nأنهِ برمز 3\n")
+            r = subprocess.run([exe], capture_output=True, text=True,
+                               env={}, cwd=tmp)
+            self.assertEqual(r.returncode, 3)
+            self.assertEqual(r.stdout, "قبل\n")
+
+    def test_formatter_rumh_idempotent(self):
+        # منسّق برُمح: إزاحة منتظمة، ثابت عند التكرار، ومصدره المنسّق يعمل
+        messy = ("ضع 5 في العمر\nإذا العمر أكبر من 3 إذن\n"
+                 "اطبع «كبير»\n        وإلا\n            اطبع «صغير»\n"
+                 "    نهاية الشرط\nلكل رقم من 1 إلى 2\nاطبع رقم\n"
+                 "نهاية التكرار\n")
+        expected = ("ضع 5 في العمر\nإذا العمر أكبر من 3 إذن\n"
+                    "    اطبع «كبير»\nوإلا\n    اطبع «صغير»\n"
+                    "نهاية الشرط\nلكل رقم من 1 إلى 2\n    اطبع رقم\n"
+                    "نهاية التكرار\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, RUMH_CACHE=os.path.join(tmp, "cache"))
+            src = os.path.join(tmp, "messy.rumh")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write(messy)
+            for _ in range(2):
+                fmt = subprocess.run(
+                    [sys.executable, os.path.join(HERE, "rumh.py"),
+                     "format", src],
+                    capture_output=True, text=True, env=env, cwd=tmp,
+                    timeout=300)
+                self.assertEqual(fmt.returncode, 0, fmt.stderr)
+                with open(src, encoding="utf-8") as fh:
+                    self.assertEqual(fh.read(), expected)
+            # مصدر المنسّق نفسه بعد تنسيقه يترجم ويشتغل
+            with open(os.path.join(HERE, "selfhost", "منسق.rumh"),
+                      encoding="utf-8") as fh:
+                own = fh.read()
+            own_path = os.path.join(tmp, "منسق.rumh")
+            with open(own_path, "w", encoding="utf-8") as fh:
+                fh.write(own)
+            fmt = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"),
+                 "format", own_path],
+                capture_output=True, text=True, env=env, cwd=tmp,
+                timeout=300)
+            self.assertEqual(fmt.returncode, 0, fmt.stderr)
+            exe = os.path.join(tmp, "munassiq")
+            build = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumhc.py"),
+                 own_path, "-o", exe],
+                capture_output=True, text=True)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            out = subprocess.run([exe, src], capture_output=True,
+                                 text=True, env={}, cwd=tmp)
+            self.assertEqual(out.stdout, expected + "\n")
+
+    def test_linter_rumh_warnings(self):
+        # مدقّق برُمح: غير مستعمل، غير قابل للوصول، تظليل — بلا تشغيل
+        source = ("ضع 5 في مستعمل\nضع 9 في مهجور\n"
+                  "دالة حساب تأخذ مستعمل\nأرجع مستعمل زائد 1\n"
+                  "اطبع «ما يوصلش»\nنهاية الدالة\n"
+                  "اطبع حساب عند مستعمل\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, RUMH_CACHE=os.path.join(tmp, "cache"))
+            src = os.path.join(tmp, "lint.rumh")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write(source)
+            chk = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"),
+                 "check", src],
+                capture_output=True, text=True, env=env, cwd=tmp,
+                timeout=300)
+            self.assertEqual(chk.returncode, 1, chk.stdout + chk.stderr)
+            self.assertIn("تحذير في السطر 2", chk.stdout)
+            self.assertIn("مهجور", chk.stdout)
+            self.assertIn("تحذير في السطر 5", chk.stdout)
+            self.assertIn("ما غاديش توصل", chk.stdout)
+            self.assertIn("تحذير في السطر 3", chk.stdout)
+            self.assertIn("كيظلّل", chk.stdout)
+            clean = os.path.join(tmp, "clean.rumh")
+            with open(clean, "w", encoding="utf-8") as fh:
+                fh.write("ضع 5 في العمر\nاطبع العمر\n")
+            chk = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"),
+                 "check", clean],
+                capture_output=True, text=True, env=env, cwd=tmp,
+                timeout=300)
+            self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
+            self.assertIn("ما كاين حتى تحذير", chk.stdout)
+            broken = os.path.join(tmp, "broken.rumh")
+            with open(broken, "w", encoding="utf-8") as fh:
+                fh.write("إذا صحيح إذن\nاطبع 1\n")
+            chk = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"),
+                 "check", broken],
+                capture_output=True, text=True, env=env, cwd=tmp,
+                timeout=300)
+            self.assertEqual(chk.returncode, 2)
+            self.assertIn("نهاية الشرط", chk.stdout)
+
+
+
+    def test_rumh_test_runner(self):
+        # rumh test: اكتشاف اختبار_*.rumh، تقرير عربي، رموز خروج
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, RUMH_CACHE=os.path.join(tmp, "cache"))
+            tests_dir = os.path.join(tmp, "اختبارات")
+            os.makedirs(tests_dir)
+            with open(os.path.join(tests_dir, "اختبار_ناجح.rumh"), "w",
+                      encoding="utf-8") as fh:
+                fh.write("استورد ملف «اختبار»\n"
+                         "ضع تأكد عند (2 زائد 2 يساوي 4) و «الجمع» "
+                         "في مهمل\nضع ملخص_الاختبار عند 0 في مهمل\n")
+            run = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"),
+                 "test", tests_dir],
+                capture_output=True, text=True, env=env, cwd=tmp,
+                timeout=300)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertIn("✓ اختبار_ناجح.rumh", run.stdout)
+            self.assertIn("1 ناجح، 0 فاشل", run.stdout)
+            with open(os.path.join(tests_dir, "اختبار_فاشل.rumh"), "w",
+                      encoding="utf-8") as fh:
+                fh.write("استورد ملف «اختبار»\n"
+                         "ضع تأكد عند (2 زائد 2 يساوي 5) و «الجمع غلط» "
+                         "في مهمل\n")
+            run = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"),
+                 "test", tests_dir],
+                capture_output=True, text=True, env=env, cwd=tmp,
+                timeout=300)
+            self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+            self.assertIn("✗ اختبار_فاشل.rumh", run.stdout)
+            self.assertIn("فشل التأكيد: الجمع غلط", run.stdout)
+            self.assertIn("1 ناجح، 1 فاشل", run.stdout)
+            empty = os.path.join(tmp, "فارغ")
+            os.makedirs(empty)
+            run = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"),
+                 "test", empty],
+                capture_output=True, text=True, env=env, cwd=tmp,
+                timeout=300)
+            self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
+            self.assertIn("ما لقيت حتى اختبار", run.stdout)
+
+    def test_package_install_and_import(self):
+        # rumh package: تثبيت محلي + اعتماد محلي + استيراد من الحزم
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, RUMH_CACHE=os.path.join(tmp, "cache"))
+            dep = os.path.join(tmp, "src", "أساس")
+            pkg = os.path.join(tmp, "src", "فوق")
+            proj = os.path.join(tmp, "proj")
+            for d in (dep, pkg, proj):
+                os.makedirs(d)
+            with open(os.path.join(dep, "حزمة.rumh"), "w",
+                      encoding="utf-8") as fh:
+                fh.write("ضع «أساس» في اسم_الحزمة\n"
+                         "ضع «0.1.0» في إصدار_الحزمة\n"
+                         "ضع قائمة فارغة في الاعتماديات\n")
+            with open(os.path.join(dep, "أساس.rumh"), "w",
+                      encoding="utf-8") as fh:
+                fh.write("دالة واحد تأخذ مهمل\nأرجع 1\nنهاية الدالة\n")
+            with open(os.path.join(pkg, "حزمة.rumh"), "w",
+                      encoding="utf-8") as fh:
+                fh.write("ضع «فوق» في اسم_الحزمة\n"
+                         "ضع «2.0.0» في إصدار_الحزمة\n"
+                         "ضع قائمة فيها «../أساس» في الاعتماديات\n")
+            with open(os.path.join(pkg, "فوق.rumh"), "w",
+                      encoding="utf-8") as fh:
+                fh.write("استورد ملف «أساس»\n"
+                         "دالة جوج تأخذ مهمل\n"
+                         "أرجع (واحد عند 0) زائد 1\nنهاية الدالة\n")
+            rumh = [sys.executable, os.path.join(HERE, "rumh.py")]
+            inst = subprocess.run(rumh + ["package", "install", pkg],
+                                  capture_output=True, text=True, env=env,
+                                  cwd=proj, timeout=120)
+            self.assertEqual(inst.returncode, 0, inst.stdout + inst.stderr)
+            self.assertIn("«فوق» 2.0.0", inst.stdout)
+            self.assertIn("«أساس» 0.1.0", inst.stdout)
+            self.assertTrue(os.path.isfile(os.path.join(
+                proj, ".rumh-packages", "فوق", "فوق.rumh")))
+            lst = subprocess.run(rumh + ["package", "list"],
+                                 capture_output=True, text=True, env=env,
+                                 cwd=proj, timeout=60)
+            self.assertIn("فوق 2.0.0", lst.stdout)
+            self.assertIn("أساس 0.1.0", lst.stdout)
+            main = os.path.join(proj, "رئيسي.rumh")
+            with open(main, "w", encoding="utf-8") as fh:
+                fh.write("استورد ملف «فوق»\nاطبع جوج عند 0\n")
+            run = subprocess.run(rumh + ["run", main],
+                                 capture_output=True, text=True, env=env,
+                                 cwd=proj, timeout=300)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertEqual(run.stdout.strip(), "2")
+            rem = subprocess.run(rumh + ["package", "remove", "فوق"],
+                                 capture_output=True, text=True, env=env,
+                                 cwd=proj, timeout=60)
+            self.assertEqual(rem.returncode, 0, rem.stdout + rem.stderr)
+            self.assertFalse(os.path.exists(
+                os.path.join(proj, ".rumh-packages", "فوق")))
+
+    def test_constant_folding_selfhost(self):
+        # طيّ الثوابت في مترجم رُمح: v_int(6*7) بدل نداء rumh_binop
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, RUMH_CACHE=os.path.join(tmp, "cache"))
+            src = os.path.join(tmp, "ثوابت.rumh")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write("اطبع 6 مضروب في 7 زائد 8\n"
+                         "إذا 3 أصغر من 5 إذن\nاطبع «صغير»\nنهاية الشرط\n")
+            c_path = os.path.join(tmp, "out.c")
+            exe = os.path.join(tmp, "prog")
+            build = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"), "build",
+                 src, "-o", exe, "--emit-c", c_path],
+                capture_output=True, text=True, env=env, cwd=tmp,
+                timeout=300)
+            self.assertEqual(build.returncode, 0,
+                             build.stdout + build.stderr)
+            with open(c_path, encoding="utf-8") as fh:
+                c_code = fh.read()
+            self.assertIn("v_int(6*7)", c_code)
+            self.assertIn("v_bool(3<5)", c_code)
+            run = subprocess.run([exe], capture_output=True, text=True,
+                                 env={}, timeout=60)
+            self.assertEqual(run.stdout, "50\nصغير\n")
+
+
+    def test_system_list_dir_and_run_command_all_layers(self):
+        # سرد مجلد + ناتج أمر + سرد/شغّل من النظام: الطبقات الأربع
+        src = (
+            "استعمل مكتبة النظام\n"
+            "ضع سرد مجلد «بيانات» في الملفات\n"
+            "اطبع طول الملفات\n"
+            "اطبع العنصر 1 من الملفات\n"
+            "ضع ناتج أمر «echo مرحبا» في النتيجة\n"
+            "اطبع النص من النتيجة\n"
+            "اطبع الرمز من النتيجة\n"
+            "ضع ناتج أمر «exit 3» في الفاشل\n"
+            "اطبع الرمز من الفاشل\n"
+            "ضع سرد من النظام عند «بيانات» في ملفات_النظام\n"
+            "اطبع طول ملفات_النظام\n"
+            "ضع شغّل من النظام عند «echo من النظام» في نتيجة_النظام\n"
+            "اطبع النص من نتيجة_النظام\n"
+            "اطبع الرمز من نتيجة_النظام\n"
+            "ضع شغل من النظام عند «true» في نتيجة_شغل\n"
+            "اطبع الرمز من نتيجة_شغل\n"
+        )
+        expected = "2\nأ.txt\nمرحبا\n\n0\n3\n2\nمن النظام\n\n0\n0\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            data = os.path.join(tmp, "بيانات")
+            os.makedirs(data)
+            for name in ("أ.txt", "ب.txt"):
+                with open(os.path.join(data, name), "w") as fh:
+                    fh.write("x")
+            prog = os.path.join(tmp, "نظام.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            env = dict(os.environ, RUMH_CACHE=os.path.join(tmp, "cache"))
+            # المفسر
+            run = subprocess.run(
+                [sys.executable,
+                 os.path.join(HERE, "..", "converter",
+                              "rumh_interpreter.py"), prog],
+                capture_output=True, text=True, cwd=tmp, timeout=120)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertEqual(run.stdout, expected)
+            # rumhc + المترجم الذاتي
+            for flag in ("--rumhc", "--selfhost"):
+                exe = os.path.join(tmp, "prog" + flag)
+                build = subprocess.run(
+                    [sys.executable, os.path.join(HERE, "rumh.py"),
+                     "build", prog, "-o", exe, flag],
+                    capture_output=True, text=True, env=env, cwd=tmp,
+                    timeout=300)
+                self.assertEqual(build.returncode, 0,
+                                 build.stdout + build.stderr)
+                run = subprocess.run([exe], capture_output=True,
+                                     text=True, cwd=tmp, timeout=60)
+                self.assertEqual(run.returncode, 0,
+                                 run.stdout + run.stderr)
+                self.assertEqual(run.stdout, expected, flag)
+            # المنفّذ الذاتي
+            munafidh = os.path.join(tmp, "munafidh")
+            build = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"), "build",
+                 os.path.join(HERE, "selfhost", "منفذ.rumh"),
+                 "-o", munafidh, "--rumhc"],
+                capture_output=True, text=True, env=env, cwd=tmp,
+                timeout=300)
+            self.assertEqual(build.returncode, 0,
+                             build.stdout + build.stderr)
+            run = subprocess.run([munafidh, prog], capture_output=True,
+                                 text=True, cwd=tmp, timeout=120)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertEqual(run.stdout, expected)
+
+    def test_env_overflow_redefinition_and_closures(self):
+        # حارس دلالات بعد تحسين البيئات: فائض الأسماء، إعادة تعريف
+        # دالة، إغلاقات مستقلة، وبطاقة بمفاتيح ديناميكية
+        src = (
+            "دالة حساب تأخذ أ ثم ب ثم ج ثم د\n"
+            "ضع أ زائد ب في مجموع_أول\n"
+            "ضع ج زائد د في مجموع_ثان\n"
+            "ضع مجموع_أول مضروب في مجموع_ثان في الناتج\n"
+            "أرجع الناتج زائد أ\n"
+            "نهاية الدالة\n"
+            "اطبع حساب عند 1 و 2 و 3 و 4\n"
+            "دالة جواب تأخذ مهمل\nأرجع 1\nنهاية الدالة\n"
+            "اطبع جواب عند 0\n"
+            "دالة جواب تأخذ مهمل\nأرجع 2\nنهاية الدالة\n"
+            "اطبع جواب عند 0\n"
+            "دالة صانع_عداد تأخذ البداية\n"
+            "دالة زد_عداد تأخذ مهمل\n"
+            "زد البداية بمقدار 1\n"
+            "أرجع البداية\n"
+            "نهاية الدالة\n"
+            "أرجع زد_عداد\n"
+            "نهاية الدالة\n"
+            "ضع صانع_عداد عند 10 في عداد_أ\n"
+            "ضع صانع_عداد عند 100 في عداد_ب\n"
+            "اطبع عداد_أ عند 0\n"
+            "اطبع عداد_أ عند 0\n"
+            "اطبع عداد_ب عند 0\n"
+            "ضع بطاقة فيها الاسم «يوسف» ثم العمر 15 في التلميذ\n"
+            "ضع «العمر» في المفتاح\n"
+            "اطبع قيمة المفتاح من التلميذ\n"
+        )
+        r = compile_and_run(source=src)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, "22\n1\n2\n11\n12\n101\n15\n")
+
+
+
+    def test_slot_locals_semantics_both_compilers(self):
+        # محليات بمؤشرات ثابتة في rumhc ومترجم رُمح الذاتي معاً:
+        # وسائط ومحليات وحلقة رئيسية بمؤشر، ودلالات محفوظة —
+        # عدّاد عام يُعدَّل من دالة، إغلاق، إعادة تعريف، إسناد
+        # في فرع، قائمة محلية، اسأل محلي، وأسلوب يقرأ/يعدّل اسم
+        # المنادي ديناميكياً (دلالة الأصلي)
+        src = (
+            "دالة فيب تأخذ العدد\n"
+            "إذا العدد أصغر من 2 إذن\nأرجع العدد\nنهاية الشرط\n"
+            "أرجع (فيب عند العدد ناقص 1) زائد (فيب عند العدد ناقص 2)\n"
+            "نهاية الدالة\n"
+            "اطبع فيب عند 15\n"
+            "ضع 0 في المجموع\n"
+            "لكل رقم من 1 إلى 100\nزد المجموع بمقدار رقم\nنهاية التكرار\n"
+            "اطبع المجموع\n"
+            "ضع 0 في العداد_العام\n"
+            "دالة زِد_عام تأخذ مهمل\n"
+            "زد العداد_العام بمقدار 1\nأرجع العداد_العام\nنهاية الدالة\n"
+            "اطبع زِد_عام عند 0\nاطبع زِد_عام عند 0\nاطبع العداد_العام\n"
+            "دالة صانع تأخذ البداية\nضع البداية في العداد\n"
+            "دالة تقدّم تأخذ الخطوة\nزد العداد بمقدار الخطوة\n"
+            "أرجع العداد\nنهاية الدالة\nأرجع تقدّم\nنهاية الدالة\n"
+            "ضع صانع عند 10 في الأول\n"
+            "اطبع الأول عند 1\nاطبع الأول عند 5\n"
+            "دالة جواب تأخذ مهمل\nأرجع 1\nنهاية الدالة\n"
+            "اطبع جواب عند 0\n"
+            "دالة جواب تأخذ مهمل\nأرجع 2\nنهاية الدالة\n"
+            "اطبع جواب عند 0\n"
+            "دالة قرّر تأخذ العلم\n"
+            "إذا العلم إذن\nضع «نعم» في الجواب_المحلي\n"
+            "وإلا\nضع «لا» في الجواب_المحلي\nنهاية الشرط\n"
+            "أرجع الجواب_المحلي\nنهاية الدالة\n"
+            "اطبع قرّر عند صحيح ثم قرّر عند خطأ\n"
+            "دالة جهّز تأخذ مهمل\n"
+            "ضع قائمة فيها 3 ثم 1 ثم 2 في الأرقام_المحلية\n"
+            "رتب الأرقام_المحلية\nأضف 4 إلى الأرقام_المحلية\n"
+            "أرجع مجموع الأرقام_المحلية\nنهاية الدالة\n"
+            "اطبع جهّز عند 0\n"
+            "صنف عداد\nعنده القيمة\n"
+            "دالة زد_من_الخارج تأخذ مهمل\n"
+            "زد الزيادة بمقدار القيمة من نفسه\nأرجع الزيادة\n"
+            "نهاية الدالة\nنهاية الصنف\n"
+            "ضع عداد جديد القيمة 5 في العداد\n"
+            "دالة شغّل تأخذ مهمل\nضع 10 في الزيادة\n"
+            "ضع زد_من_الخارج من العداد عند 0 في الناتج\n"
+            "اطبع الناتج ثم الزيادة\nنهاية الدالة\n"
+            "ضع شغّل عند 0 في المهمل\n"
+            "دالة اسأل_عمر تأخذ مهمل\n"
+            "اسأل عن عدد «العمر؟» وضع الجواب في العمر_المحلي\n"
+            "أرجع العمر_المحلي زائد 1\nنهاية الدالة\n"
+            "اطبع اسأل_عمر عند 0\n"
+        )
+        expected = ("610\n5050\n1\n2\n2\n11\n16\n1\n2\nنعم لا\n"
+                    "10\n15 15\nالعمر؟18\n")
+        r = compile_and_run(source=src, stdin="17\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, expected, "rumhc")
+        with tempfile.TemporaryDirectory() as tmp:
+            mutarjim = self._build_mutarjim(tmp)
+            exe = self._selfhost_compile(mutarjim, tmp, "slots", src)
+            with open(os.path.join(tmp, "slots.c"), encoding="utf-8") as fh:
+                c_code = fh.read()
+            self.assertIn("_slot_", c_code)
+            run = subprocess.run([exe], input="17\n",
+                                 capture_output=True, text=True,
+                                 env={}, cwd=tmp, timeout=60)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(run.stdout, expected, "selfhost")
+
+    def test_regex_library_all_layers(self):
+        # مكتبة الأنماط: طابق/ابحث/استبدل_بنمط/قسّم_بنمط في
+        # الطبقات الأربع (مفسر، rumhc، مترجم ذاتي، منفّذ ذاتي)
+        src = (
+            "استعمل مكتبة الأنماط\n"
+            "اطبع طابق من الأنماط عند «يوسف123» و «[0-9]+»\n"
+            "اطبع طابق من الأنماط عند «يوسف» و «[0-9]+»\n"
+            "اطبع ابحث من الأنماط عند «العمر 15 سنة» و «[0-9]+»\n"
+            "اطبع ابحث من الأنماط عند «بلا أرقام» و «[0-9]+»\n"
+            "اطبع ابحث من الأنماط عند «مرحباً» و «.»\n"
+            "اطبع استبدل_بنمط من الأنماط عند «a1b22c» و «[0-9]+» و «#»\n"
+            "اطبع استبدل_بنمط من الأنماط عند «abc123» و "
+            "«([a-z]+)([0-9]+)» و «\\\\2-\\\\1-&»\n"
+            "اطبع قسّم_بنمط من الأنماط عند «يوسف، سارة؛ أحمد» و "
+            "«[،؛] +»\n"
+            "حاول\n"
+            "اطبع طابق من الأنماط عند «نص» و «[»\n"
+            "وإذا وقع خطأ\n"
+            "اطبع «النمط مرفوض»\n"
+            "نهاية المحاولة\n"
+        )
+        expected = ("صحيح\nخطأ\n15\nلاشيء\nم\na#b#c\n"
+                    "123-abc-abc123\n['يوسف', 'سارة', 'أحمد']\n"
+                    "النمط مرفوض\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "أنماط.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            env = dict(os.environ, RUMH_CACHE=os.path.join(tmp, "cache"))
+            run = subprocess.run(
+                [sys.executable,
+                 os.path.join(HERE, "..", "converter",
+                              "rumh_interpreter.py"), prog],
+                capture_output=True, text=True, cwd=tmp, timeout=120)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertEqual(run.stdout, expected, "interpreter")
+            for flag in ("--rumhc", "--selfhost"):
+                exe = os.path.join(tmp, "prog" + flag)
+                build = subprocess.run(
+                    [sys.executable, os.path.join(HERE, "rumh.py"),
+                     "build", prog, "-o", exe, flag],
+                    capture_output=True, text=True, env=env, cwd=tmp,
+                    timeout=300)
+                self.assertEqual(build.returncode, 0,
+                                 build.stdout + build.stderr)
+                run = subprocess.run([exe], capture_output=True,
+                                     text=True, env={}, cwd=tmp,
+                                     timeout=60)
+                self.assertEqual(run.returncode, 0,
+                                 run.stdout + run.stderr)
+                self.assertEqual(run.stdout, expected, flag)
+            munafidh = os.path.join(tmp, "munafidh")
+            build = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"), "build",
+                 os.path.join(HERE, "selfhost", "منفذ.rumh"),
+                 "-o", munafidh, "--rumhc"],
+                capture_output=True, text=True, env=env, cwd=tmp,
+                timeout=300)
+            self.assertEqual(build.returncode, 0,
+                             build.stdout + build.stderr)
+            run = subprocess.run([munafidh, prog], capture_output=True,
+                                 text=True, cwd=tmp, timeout=120)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertEqual(run.stdout, expected, "evaluator")
+
+    def test_rope_string_concat_semantics(self):
+        # حبل نصي: وصل متكرر خطي، والدلالات كما كانت (لا تعديل
+        # للنسخ المشتركة، مساواة/احتواء/طول/عنصر/بطاقة تعمل)
+        src = (
+            "ضع «» في النص\n"
+            "لكل رقم من 1 إلى 5000\n"
+            "ضع النص زائد «رُمح» في النص\n"
+            "نهاية التكرار\n"
+            "اطبع طول النص\n"
+            "ضع النص في نسخة\n"
+            "ضع النص زائد «!» في النص\n"
+            "اطبع طول نسخة\n"
+            "اطبع طول النص\n"
+            "اطبع نسخة يساوي نسخة\n"
+            "اطبع النص يحتوي «رُمح»\n"
+            "اطبع العنصر 1 من النص\n"
+            "ضع بطاقة فيها الاسم نسخة في البطاقة\n"
+            "اطبع طول الاسم من البطاقة\n"
+            "اطبع حوّل بطاقة فيها الاسم «يوسف» إلى نص\n"
+        )
+        expected = ("20000\n20000\n20001\nصحيح\nصحيح\nر\n"
+                    "20000\n{\"الاسم\": \"يوسف\"}\n")
+        r = compile_and_run(source=src)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, expected)
+
+    def test_rope_long_concat_completes(self):
+        # 200000 وصلة: قبل الحبل كانت تربيعية وغير عملية
+        src = (
+            "ضع «» في النص\n"
+            "لكل رقم من 1 إلى 200000\n"
+            "ضع النص زائد «رُمح» في النص\n"
+            "نهاية التكرار\n"
+            "اطبع طول النص\n"
+        )
+        import time
+        start = time.monotonic()
+        r = compile_and_run(source=src)
+        elapsed = time.monotonic() - start
+        self.assertEqual(r.stdout, "800000\n")
+        self.assertLess(elapsed, 60)
+
+    def test_tasks_parallel_isolation_error_all_layers(self):
+        # مهام متوازية بعمليات فرعية: توازٍ فعلي، عزل حالة،
+        # خطأ المهمة يُلتقط بـ«حاول». المنفّذ الذاتي كسول (نفس
+        # النتائج بلا توازٍ) فلا يُقاس وقته.
+        src = (
+            "ضع 1 في العداد\n"
+            "دالة بطيئة تأخذ الرقم\n"
+            "انتظر 1\n"
+            "أرجع الرقم مضروب في 2\n"
+            "نهاية الدالة\n"
+            "دالة عدّ تأخذ مهمل\n"
+            "زد العداد بمقدار 10\n"
+            "أرجع العداد\n"
+            "نهاية الدالة\n"
+            "دالة خاطئة تأخذ مهمل\n"
+            "أرجع 1 مقسوم على 0\n"
+            "نهاية الدالة\n"
+            "ضع ابدأ مهمة بطيئة عند 21 في الأولى\n"
+            "ضع ابدأ مهمة بطيئة عند 10 في الثانية\n"
+            "اطبع نتيجة مهمة الأولى ثم نتيجة مهمة الثانية\n"
+            "اطبع نتيجة مهمة الأولى\n"
+            "ضع ابدأ مهمة عدّ عند 0 في الثالثة\n"
+            "اطبع نتيجة مهمة الثالثة\n"
+            "اطبع العداد\n"
+            "حاول\n"
+            "ضع ابدأ مهمة خاطئة عند 0 في السيئة\n"
+            "اطبع نتيجة مهمة السيئة\n"
+            "وإذا وقع خطأ\n"
+            "اطبع «تلقط خطأ المهمة»\n"
+            "نهاية المحاولة\n"
+            "حاول\n"
+            "اطبع نتيجة مهمة 5\n"
+            "وإذا وقع خطأ\n"
+            "اطبع «ماشي مهمة»\n"
+            "نهاية المحاولة\n"
+        )
+        expected = "42 20\n42\n11\n1\nتلقط خطأ المهمة\nماشي مهمة\n"
+        import time
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "مهام.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            env = dict(os.environ, RUMH_CACHE=os.path.join(tmp, "cache"))
+            start = time.monotonic()
+            run = subprocess.run(
+                [sys.executable,
+                 os.path.join(HERE, "..", "converter",
+                              "rumh_interpreter.py"), prog],
+                capture_output=True, text=True, cwd=tmp, timeout=120)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertEqual(run.stdout, expected, "interpreter")
+            self.assertLess(time.monotonic() - start, 1.9,
+                            "interpreter tasks not parallel")
+            for flag in ("--rumhc", "--selfhost"):
+                exe = os.path.join(tmp, "prog" + flag)
+                build = subprocess.run(
+                    [sys.executable, os.path.join(HERE, "rumh.py"),
+                     "build", prog, "-o", exe, flag],
+                    capture_output=True, text=True, env=env, cwd=tmp,
+                    timeout=300)
+                self.assertEqual(build.returncode, 0,
+                                 build.stdout + build.stderr)
+                start = time.monotonic()
+                run = subprocess.run([exe], capture_output=True,
+                                     text=True, env={}, cwd=tmp,
+                                     timeout=60)
+                elapsed = time.monotonic() - start
+                self.assertEqual(run.returncode, 0,
+                                 run.stdout + run.stderr)
+                self.assertEqual(run.stdout, expected, flag)
+                self.assertLess(elapsed, 1.9, flag + " not parallel")
+            munafidh = os.path.join(tmp, "munafidh")
+            build = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"), "build",
+                 os.path.join(HERE, "selfhost", "منفذ.rumh"),
+                 "-o", munafidh, "--rumhc"],
+                capture_output=True, text=True, env=env, cwd=tmp,
+                timeout=300)
+            self.assertEqual(build.returncode, 0,
+                             build.stdout + build.stderr)
+            run = subprocess.run([munafidh, prog], capture_output=True,
+                                 text=True, cwd=tmp, timeout=120)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertEqual(run.stdout, expected, "evaluator")
+
+    def test_release_tarball_install_and_run(self):
+        # make release ينتج rumh-1.3.0.tar.gz؛ استخراج وتثبيت في
+        # PREFIX مؤقت وبناء مثال بالمثبّت نفسه (مترجم ذاتي افتراضياً)
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = os.path.join(tmp, "dist")
+            make = subprocess.run(
+                ["make", "-C", HERE, "release", f"DIST={dist}"],
+                capture_output=True, text=True, timeout=120)
+            self.assertEqual(make.returncode, 0,
+                             make.stdout + make.stderr)
+            tarball = os.path.join(dist, "rumh-1.3.0.tar.gz")
+            self.assertTrue(os.path.isfile(tarball))
+            extract = os.path.join(tmp, "extract")
+            os.makedirs(extract)
+            untar = subprocess.run(
+                ["tar", "-xzf", tarball, "-C", extract],
+                capture_output=True, text=True, timeout=60)
+            self.assertEqual(untar.returncode, 0, untar.stderr)
+            prefix = os.path.join(tmp, "prefix")
+            install = subprocess.run(
+                [os.path.join(extract, "rumh-1.3.0", "install.sh"),
+                 "--prefix", prefix],
+                capture_output=True, text=True, timeout=60)
+            self.assertEqual(install.returncode, 0,
+                             install.stdout + install.stderr)
+            rumh = os.path.join(prefix, "bin", "rumh")
+            version = subprocess.run([rumh, "version"],
+                                     capture_output=True, text=True,
+                                     timeout=60)
+            self.assertEqual(version.stdout.strip(), "رُمح RUMH 1.3.0")
+            src = os.path.join(tmp, "hello.rumh")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write("دالة مربع تأخذ العدد\n"
+                         "أرجع العدد مضروب في العدد\nنهاية الدالة\n"
+                         "اطبع «مربع 9 هو» ثم مربع عند 9\n")
+            exe = os.path.join(tmp, "hello")
+            env = dict(os.environ, RUMH_CACHE=os.path.join(tmp, "cache"))
+            build = subprocess.run(
+                [rumh, "build", src, "-o", exe],
+                capture_output=True, text=True, env=env, cwd=tmp,
+                timeout=300)
+            self.assertEqual(build.returncode, 0,
+                             build.stdout + build.stderr)
+            run = subprocess.run([exe], capture_output=True, text=True,
+                                 env={}, cwd=tmp, timeout=60)
+            self.assertEqual(run.stdout, "مربع 9 هو 81\n")
+
+    def test_static_build_runs(self):
+        # بناء ثابت: لا ينهار مع محاولة فتح libgc (تُتخطى في الثابت)
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "صغير.rumh")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write("ضع 0 في المجموع\n"
+                         "لكل رقم من 1 إلى 1000\n"
+                         "زد المجموع بمقدار رقم\n"
+                         "نهاية التكرار\n"
+                         "اطبع المجموع\n")
+            exe = os.path.join(tmp, "prog")
+            build = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"), "build",
+                 src, "-o", exe, "--rumhc", "--static"],
+                capture_output=True, text=True, cwd=tmp, timeout=300)
+            self.assertEqual(build.returncode, 0,
+                             build.stdout + build.stderr)
+            run = subprocess.run([exe], capture_output=True, text=True,
+                                 env={}, timeout=60)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertEqual(run.stdout, "500500\n")
+
+
+
+    def _run_all_layers(self, tmp, prog, expected):
+        """نفس البرنامج في المفسر والمترجمين والمنفّذ الذاتي."""
+        env = dict(os.environ, RUMH_CACHE=os.path.join(tmp, "cache"))
+        run = subprocess.run(
+            [sys.executable,
+             os.path.join(HERE, "..", "converter", "rumh_interpreter.py"),
+             prog],
+            capture_output=True, text=True, cwd=tmp, timeout=120)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(run.stdout, expected, "interpreter")
+        for flag in ("--rumhc", "--selfhost"):
+            exe = os.path.join(tmp, "prog" + flag)
+            build = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"),
+                 "build", prog, "-o", exe, flag],
+                capture_output=True, text=True, env=env, cwd=tmp,
+                timeout=300)
+            self.assertEqual(build.returncode, 0,
+                             build.stdout + build.stderr)
+            run = subprocess.run([exe], capture_output=True, text=True,
+                                 env={}, cwd=tmp, timeout=60)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertEqual(run.stdout, expected, flag)
+        munafidh = os.path.join(tmp, "munafidh")
+        build = subprocess.run(
+            [sys.executable, os.path.join(HERE, "rumh.py"), "build",
+             os.path.join(HERE, "selfhost", "منفذ.rumh"),
+             "-o", munafidh, "--rumhc"],
+            capture_output=True, text=True, env=env, cwd=tmp, timeout=300)
+        self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
+        run = subprocess.run([munafidh, prog], capture_output=True,
+                             text=True, cwd=tmp, timeout=120)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(run.stdout, expected, "evaluator")
+
+    def test_dates_library_all_layers(self):
+        src = (
+            "استعمل مكتبة التاريخ\n"
+            "اطبع سنة من التاريخ عند «2026-12-19 13:05:09» ثم "
+            "شهر من التاريخ عند «2026-12-19» ثم "
+            "يوم من التاريخ عند «2026-12-19» ثم "
+            "ساعة من التاريخ عند «2026-12-19 13:05:09» ثم "
+            "دقيقة من التاريخ عند «2026-12-19 13:05:09» ثم "
+            "ثانية من التاريخ عند «2026-12-19 13:05:09»\n"
+            "اطبع فرق_أيام من التاريخ عند «2027-01-01» و "
+            "«2026-12-19»\n"
+            "اطبع فرق_أيام من التاريخ عند «2026-12-19» و "
+            "«2027-01-01»\n"
+            "اطبع أضف_أيام من التاريخ عند «2026-12-19» و 20\n"
+            "اطبع أضف_أيام من التاريخ عند «2026-12-19 13:05:09» و "
+            "0 ناقص 19\n"
+            "اطبع تنسيق من التاريخ عند «2026-12-19» و «%d/%m/%Y»\n"
+            "اطبع يوم_الأسبوع من التاريخ عند «2026-12-19»\n"
+            "ضع وقت_الآن من التاريخ في اللحظة\n"
+            "اطبع طول اللحظة\n"
+            "ضع تاريخ_اليوم من التاريخ في اليوم_نصي\n"
+            "اطبع طول اليوم_نصي\n"
+            "حاول\n"
+            "اطبع سنة من التاريخ عند «2026-02-30»\n"
+            "وإذا وقع خطأ\n"
+            "اطبع «تاريخ مرفوض»\n"
+            "نهاية المحاولة\n"
+        )
+        expected = ("2026 12 19 13 5 9\n13\n-13\n2027-01-08\n"
+                    "2026-11-30 13:05:09\n19/12/2026\nالسبت\n"
+                    "19\n10\nتاريخ مرفوض\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "تواريخ.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(tmp, prog, expected)
+
+    def test_csv_tables_all_layers(self):
+        # جداول CSV: ترويسات عربية، اقتباس بفواصل واقتباس مضاعف
+        # وسطر داخل حقل، ذهاب وإياب نص_جدول/اقرأ_جدول
+        src = (
+            "استعمل مكتبة البيانات\n"
+            "ضع اقرأ_جدول من البيانات عند «الاسم,المدينة,تعليق\\n"
+            "يوسف,الدار البيضاء,\"قال \"\"مرحبا\"\", ثم مشى\"\\n"
+            "سارة,الرباط,\"سطر\\nثانٍ\"\\n» في الصفوف\n"
+            "اطبع طول الصفوف\n"
+            "لكل صف في الصفوف\n"
+            "اطبع الاسم من صف ثم المدينة من صف ثم تعليق من صف\n"
+            "نهاية التكرار\n"
+            "ضع نص_جدول من البيانات عند الصفوف في النص\n"
+            "اطبع النص\n"
+            "ضع اقرأ_جدول من البيانات عند النص في مرة_أخرى\n"
+            "ضع العنصر 1 من مرة_أخرى في الأول\n"
+            "اطبع تعليق من الأول\n"
+            "اطبع طول اقرأ_جدول من البيانات عند «»\n"
+        )
+        expected = (
+            "2\n"
+            "يوسف الدار البيضاء قال \"مرحبا\", ثم مشى\n"
+            "سارة الرباط سطر\nثانٍ\n"
+            "الاسم,المدينة,تعليق\n"
+            "يوسف,الدار البيضاء,\"قال \"\"مرحبا\"\", ثم مشى\"\n"
+            "سارة,الرباط,\"سطر\nثانٍ\"\n"
+            "\n"
+            "قال \"مرحبا\", ثم مشى\n"
+            "0\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "جداول.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(tmp, prog, expected)
+
+    def test_sockets_echo_client_and_server(self):
+        # مقابس TCP: زبون رُمح ضد خادم صدى محلي في الطبقات
+        # الأربع، وخادم رُمح (استمع/اقبل) ضد زبون Python
+        echo = socket.socket()
+        echo.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        echo.bind(("127.0.0.1", 0))
+        echo.listen(8)
+        port = echo.getsockname()[1]
+
+        def serve_echo():
+            for _ in range(4):
+                conn, _addr = echo.accept()
+                data = conn.recv(4096)
+                conn.sendall("رد: ".encode("utf-8") + data)
+                conn.close()
+            echo.close()
+
+        thread = threading.Thread(target=serve_echo, daemon=True)
+        thread.start()
+        client = (
+            "استعمل مكتبة المقابس\n"
+            f"ضع افتح من المقابس عند «127.0.0.1» و {port} في الاتصال\n"
+            "ضع ابعث من المقابس عند الاتصال و «مرحبا رُمح» في المبعوث\n"
+            "اطبع استقبل من المقابس عند الاتصال و 4096\n"
+            "ضع أغلق من المقابس عند الاتصال في المهمل\n"
+            "اطبع «ساليت»\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "زبون.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(client)
+            self._run_all_layers(tmp, prog, "رد: مرحبا رُمح\nساليت\n")
+        thread.join(timeout=30)
+        self.assertFalse(thread.is_alive())
+
+        probe = socket.socket()
+        probe.bind(("127.0.0.1", 0))
+        server_port = probe.getsockname()[1]
+        probe.close()
+        server = (
+            "استعمل مكتبة المقابس\n"
+            f"ضع استمع من المقابس عند {server_port} في الخادم\n"
+            "ضع اقبل من المقابس عند الخادم في الزبون\n"
+            "ضع استقبل من المقابس عند الزبون و 4096 في الرسالة\n"
+            "ضع ابعث من المقابس عند الزبون و «صدى: » زائد الرسالة "
+            "في المبعوث\n"
+            "ضع أغلق من المقابس عند الزبون في المهمل\n"
+            "ضع أغلق من المقابس عند الخادم في المهمل\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "خادم.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(server)
+            exe = os.path.join(tmp, "server")
+            env = dict(os.environ, RUMH_CACHE=os.path.join(tmp, "cache"))
+            build = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"), "build",
+                 prog, "-o", exe],
+                capture_output=True, text=True, env=env, cwd=tmp,
+                timeout=300)
+            self.assertEqual(build.returncode, 0,
+                             build.stdout + build.stderr)
+            proc = subprocess.Popen([exe], stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, text=True,
+                                    env={}, cwd=tmp)
+            try:
+                reply = None
+                for _ in range(50):
+                    try:
+                        with socket.create_connection(
+                                ("127.0.0.1", server_port),
+                                timeout=2) as conn:
+                            conn.sendall("سلام".encode("utf-8"))
+                            reply = conn.recv(4096).decode("utf-8")
+                        break
+                    except OSError:
+                        import time
+                        time.sleep(0.2)
+                self.assertEqual(reply, "صدى: سلام")
+                proc.wait(timeout=30)
+                self.assertEqual(proc.returncode, 0)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+
+
+    def test_negative_literals_all_layers(self):
+        # أعداد سالبة بـ«-» وبـ«ناقص» في كل موضع: وسائط بعد «و»،
+        # قوائم، بطاقات، مقارنات، أس، مدمجات، لكل من إلى
+        src = (
+            "دالة زيد تأخذ أ ثم ب\n"
+            "أرجع أ زائد ب\n"
+            "نهاية الدالة\n"
+            "اطبع زيد عند 10 و -3\n"
+            "اطبع زيد عند -5 و ناقص 2\n"
+            "ضع قائمة فيها -1 ثم -2.5 ثم ناقص 3 في ق\n"
+            "اطبع العنصر 1 من ق ثم العنصر 2 من ق ثم العنصر 3 من ق\n"
+            "ضع بطاقة فيها الحرارة -7 ثم الريح ناقص 1.5 في ط\n"
+            "اطبع الحرارة من ط ثم الريح من ط\n"
+            "إذا -5 أصغر من -1 إذن\n"
+            "اطبع «سالب»\n"
+            "نهاية الشرط\n"
+            "اطبع -4 أس 2 ثم 5 ناقص -3 ثم ناقص 5 زائد 2\n"
+            "اطبع مطلق -9 ثم تقريب -2.6\n"
+            "لكل ع من -2 إلى 1\n"
+            "اطبع ع\n"
+            "نهاية التكرار\n"
+            "اطبع عدد عشوائي من -5 إلى -5\n"
+            "ضع 10 في العداد\n"
+            "زد العداد بمقدار -3\n"
+            "اطبع العداد\n"
+        )
+        expected = ("7\n-7\n-1 -2.5 -3\n-7 -1.5\nسالب\n-16 8 -3\n"
+                    "9 -3\n-2\n-1\n0\n1\n-5\n7\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "سالب.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(tmp, prog, expected)
+
+    def test_pattern_matching_all_layers(self):
+        # مطابقة: حرفي، ربط، أي، قائمة متداخلة، بطاقة، وإلا،
+        # بلا مطابقة، داخل دالة، وربط يحدّث متغيراً موجوداً
+        src = (
+            "دالة صِف تأخذ القيمة\n"
+            "طابق القيمة\n"
+            "عندما 0 إذن\n"
+            "أرجع «صفر»\n"
+            "عندما -1 إذن\n"
+            "أرجع «سالب واحد»\n"
+            "عندما «مرحبا» إذن\n"
+            "أرجع «تحية»\n"
+            "عندما قائمة فيها الأول ثم قائمة فيها الثاني ثم 3 إذن\n"
+            "أرجع الأول زائد الثاني\n"
+            "عندما بطاقة فيها الاسم الاسم_المقروء ثم العمر 15 إذن\n"
+            "أرجع الاسم_المقروء\n"
+            "عندما صحيح إذن\n"
+            "أرجع «منطقي»\n"
+            "وإلا\n"
+            "أرجع «شيء آخر»\n"
+            "نهاية المطابقة\n"
+            "نهاية الدالة\n"
+            "اطبع صِف عند 0 ثم صِف عند -1 ثم صِف عند «مرحبا»\n"
+            "اطبع صِف عند قائمة فيها 10 ثم قائمة فيها 20 ثم 3\n"
+            "ضع بطاقة فيها الاسم «يوسف» ثم العمر 15 في تلميذ\n"
+            "اطبع صِف عند تلميذ\n"
+            "اطبع صِف عند صحيح ثم صِف عند 99\n"
+            "ضع 1 في العدد\n"
+            "طابق 42\n"
+            "عندما العدد إذن\n"
+            "اطبع العدد\n"
+            "نهاية المطابقة\n"
+            "اطبع العدد\n"
+            "طابق 7\n"
+            "عندما 1 إذن\n"
+            "اطبع «واحد»\n"
+            "عندما 2 إذن\n"
+            "اطبع «اثنان»\n"
+            "نهاية المطابقة\n"
+            "اطبع «ساليت»\n"
+        )
+        expected = ("صفر سالب واحد تحية\n30\nيوسف\nمنطقي شيء آخر\n"
+                    "42\n42\nساليت\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "مطابقة.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(tmp, prog, expected)
+        # صياغة مكسورة تُرفض برسالة عربية ورقم سطر
+        broken = [
+            "طابق 1\nعندما 1 إذن\nاطبع 1\n",
+            "طابق 1\nعندما 1\nاطبع 1\nنهاية المطابقة\n",
+            "طابق 1\nوإلا\nاطبع 1\nعندما 1 إذن\nاطبع 2\n"
+            "نهاية المطابقة\n",
+            "طابق 1\nنهاية المطابقة\n",
+            "عندما 1 إذن\nاطبع 1\n",
+            "طابق 1\nاطبع 1\nنهاية المطابقة\n",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, RUMH_CACHE=os.path.join(tmp, "cache"))
+            for i, bad in enumerate(broken):
+                prog = os.path.join(tmp, f"مكسور{i}.rumh")
+                with open(prog, "w", encoding="utf-8") as fh:
+                    fh.write(bad)
+                build = subprocess.run(
+                    [sys.executable, os.path.join(HERE, "rumh.py"),
+                     "build", prog, "-o", os.path.join(tmp, "x"),
+                     "--selfhost"],
+                    capture_output=True, text=True, env=env, cwd=tmp,
+                    timeout=300)
+                self.assertNotEqual(build.returncode, 0, bad)
+                self.assertIn("خطأ في السطر",
+                              build.stdout + build.stderr, bad)
+
+    def test_ffi_library_all_layers(self):
+        # ربط C: sqrt/pow/hypot عشرية، abs صحيحة، strlen نصية،
+        # وأخطاء عربية تلتقطها حاول (مكتبة/دالة مفقودة، بعد إغلاق)
+        src = (
+            "استعمل مكتبة الربط\n"
+            "ضع افتح من الربط عند «libm.so.6» في م\n"
+            "اطبع ناد_عشري من الربط عند م و «sqrt» و 144\n"
+            "اطبع ناد_عشري من الربط عند م و «pow» و 2 و 10\n"
+            "اطبع ناد_عشري من الربط عند م و «hypot» و 3 و 4\n"
+            "ضع افتح من الربط عند «libc.so.6» في ج\n"
+            "اطبع ناد_صحيح من الربط عند ج و «abs» و -7\n"
+            "اطبع ناد_نصي من الربط عند ج و «strlen» و «مرحبا»\n"
+            "حاول\n"
+            "ضع افتح من الربط عند «libma_kaynach.so» في مهمل\n"
+            "وإذا وقع خطأ\n"
+            "اطبع «مكتبة مرفوضة»\n"
+            "نهاية المحاولة\n"
+            "حاول\n"
+            "اطبع ناد_عشري من الربط عند م و «dalla_ma_kaynach» و 1\n"
+            "وإذا وقع خطأ\n"
+            "اطبع «دالة مرفوضة»\n"
+            "نهاية المحاولة\n"
+            "ضع أغلق من الربط عند م في المهمل\n"
+            "حاول\n"
+            "اطبع ناد_عشري من الربط عند م و «sqrt» و 4\n"
+            "وإذا وقع خطأ\n"
+            "اطبع «مغلقة»\n"
+            "نهاية المحاولة\n"
+        )
+        expected = ("12.0\n1024.0\n5.0\n7\n10\nمكتبة مرفوضة\n"
+                    "دالة مرفوضة\nمغلقة\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "ربط.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(tmp, prog, expected)
+
+    def test_comprehension_and_format_all_layers(self):
+        # قائمة مولدة بشرط وبلا شرط ومن نص وبطاقة، بلا تلوث المتغير
+        # الخارجي؛ نسّق بـ{} و{2} و{{}} وأخطاء ملتقطة
+        src = (
+            "ضع قائمة فيها 1 ثم 3 ثم 4 ثم 2 في الأرقام\n"
+            "ضع قائمة من كل رقم في الأرقام حيث رقم أكبر من 2 فيها "
+            "رقم مضروب في 2 في المضاعفات\n"
+            "اطبع المضاعفات\n"
+            "ضع 99 في رقم\n"
+            "ضع قائمة من كل رقم في الأرقام فيها رقم زائد 1 في المزيد\n"
+            "اطبع المزيد ثم رقم\n"
+            "ضع قائمة من كل حرف في «أب» فيها حرف زائد «!» في الحروف\n"
+            "اطبع العنصر 1 من الحروف ثم العنصر 2 من الحروف\n"
+            "ضع بطاقة فيها الاسم «يوسف» ثم العمر 15 في التلميذ\n"
+            "ضع قائمة من كل مفتاح في التلميذ فيها مفتاح في المفاتيح\n"
+            "اطبع العنصر 1 من المفاتيح ثم العنصر 2 من المفاتيح\n"
+            "اطبع نسّق «الاسم {} والعمر {2} و{{قوس}}» عند «يوسف» و 15\n"
+            "اطبع نسق «{2} ثم {1} ثم {}» عند «أ» و «ب»\n"
+            "حاول\n"
+            "اطبع نسّق «{} {}» عند «واحد»\n"
+            "وإذا وقع خطأ\n"
+            "اطبع «وسائط ناقصة»\n"
+            "نهاية المحاولة\n"
+            "حاول\n"
+            "اطبع نسّق «قوس {» عند 1\n"
+            "وإذا وقع خطأ\n"
+            "اطبع «قوس مفتوح»\n"
+            "نهاية المحاولة\n"
+        )
+        expected = ("[6, 8]\n[2, 4, 5, 3] 99\nأ! ب!\n"
+                    "الاسم العمر\nالاسم يوسف والعمر 15 و{قوس}\n"
+                    "ب ثم أ ثم أ\nوسائط ناقصة\nقوس مفتوح\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "مولدة.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(tmp, prog, expected)
+
+    def test_generators_all_layers(self):
+        # دالة مولدة وأعط ولكل والتالي بعد النهاية وأسلوب مولد وخطأ
+        # جسم ملتقط وأعط خارج مولدة وقائمة مولدة من مولد
+        src = (
+            "دالة مولدة أعداد تأخذ الحد\n"
+            "ضع 1 في الحالي\n"
+            "طالما الحالي أصغر من أو يساوي الحد\n"
+            "أعط الحالي\n"
+            "زد الحالي بمقدار 1\n"
+            "نهاية التكرار\n"
+            "نهاية الدالة\n"
+            "لكل عنصر في أعداد عند 3\n"
+            "اطبع عنصر\n"
+            "نهاية التكرار\n"
+            "ضع أعداد عند 2 في المولد\n"
+            "اطبع التالي من المولد ثم التالي من المولد ثم "
+            "التالي من المولد ثم التالي من المولد\n"
+            "ضع قائمة من كل عنصر في أعداد عند 4 حيث عنصر باقي قسمة 2 "
+            "يساوي 0 فيها عنصر مضروب في 10 في العشرات\n"
+            "اطبع العشرات\n"
+            "صنف عداد\n"
+            "عنده البداية\n"
+            "دالة مولدة أرقام\n"
+            "ضع البداية من نفسه في الحالي\n"
+            "كرر 3 مرات\n"
+            "أعط الحالي\n"
+            "زد الحالي بمقدار 10\n"
+            "نهاية التكرار\n"
+            "نهاية الدالة\n"
+            "نهاية الصنف\n"
+            "ضع عداد جديد البداية 5 في العداد\n"
+            "لكل عنصر في أرقام من العداد عند\n"
+            "اطبع عنصر\n"
+            "نهاية التكرار\n"
+            "دالة مولدة تنفجر تأخذ مهمل\n"
+            "أعط 1\n"
+            "اطبع العنصر 5 من قائمة فيها 1\n"
+            "نهاية الدالة\n"
+            "حاول\n"
+            "ضع تنفجر عند 0 في المنفجر\n"
+            "ضع التالي من المنفجر في المهمل\n"
+            "اطبع التالي من المنفجر\n"
+            "وإذا وقع خطأ\n"
+            "اطبع «وقع خطأ الجسم»\n"
+            "نهاية المحاولة\n"
+            "حاول\n"
+            "أعط 1\n"
+            "وإذا وقع خطأ\n"
+            "اطبع «أعط برا»\n"
+            "نهاية المحاولة\n"
+        )
+        expected = ("1\n2\n3\n1 2 لاشيء لاشيء\n[20, 40]\n"
+                    "5\n15\n25\nوقع خطأ الجسم\nأعط برا\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "مولدات.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(tmp, prog, expected)
+
+    def test_generators_lazy_native_layers(self):
+        # الكسل الحقيقي في المفسر والمترجمين: الجسم ما يخدمش قبل أول
+        # طلب، ومولد لا نهائي مع اخرج مبكر يسالي. المنفّذ الذاتي
+        # يجمع فوراً فما يدخلش هنا (حد موثق)
+        src = (
+            "دالة مولدة مولد_أبدي تأخذ مهمل\n"
+            "اطبع «بدأ الجسم»\n"
+            "ضع 1 في الحالي\n"
+            "طالما صحيح\n"
+            "أعط الحالي\n"
+            "زد الحالي بمقدار 1\n"
+            "نهاية التكرار\n"
+            "نهاية الدالة\n"
+            "ضع مولد_أبدي عند 0 في المولد\n"
+            "اطبع «قبل الطلب»\n"
+            "اطبع التالي من المولد\n"
+            "لكل عنصر في مولد_أبدي عند 0\n"
+            "اطبع عنصر\n"
+            "إذا عنصر أكبر من أو يساوي 3 إذن\n"
+            "اخرج\n"
+            "نهاية الشرط\n"
+            "نهاية التكرار\n"
+            "اطبع «ساليت»\n"
+        )
+        expected = ("قبل الطلب\nبدأ الجسم\n1\nبدأ الجسم\n"
+                    "1\n2\n3\nساليت\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "كسول.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            env = dict(os.environ, RUMH_CACHE=os.path.join(tmp, "cache"))
+            run = subprocess.run(
+                [sys.executable,
+                 os.path.join(HERE, "..", "converter",
+                              "rumh_interpreter.py"), prog],
+                capture_output=True, text=True, cwd=tmp, timeout=60)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertEqual(run.stdout, expected, "interpreter")
+            for flag in ("--rumhc", "--selfhost"):
+                exe = os.path.join(tmp, "prog" + flag)
+                build = subprocess.run(
+                    [sys.executable, os.path.join(HERE, "rumh.py"),
+                     "build", prog, "-o", exe, flag],
+                    capture_output=True, text=True, env=env, cwd=tmp,
+                    timeout=300)
+                self.assertEqual(build.returncode, 0,
+                                 build.stdout + build.stderr)
+                run = subprocess.run([exe], capture_output=True,
+                                     text=True, env={}, cwd=tmp,
+                                     timeout=60)
+                self.assertEqual(run.returncode, 0,
+                                 run.stdout + run.stderr)
+                self.assertEqual(run.stdout, expected, flag)
+
+
+if __name__ == "__main__":
+    unittest.main()

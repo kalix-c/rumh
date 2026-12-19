@@ -1,0 +1,377 @@
+"""اختبارات مفسّر رُمح المباشر — بلا توليد أو تنفيذ كود Python."""
+
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from rumh_interpreter import Parser, RumhSyntaxError, parse_rumh, run_rumh
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def run(src, stdin=None):
+    result = run_rumh(src, stdin_text=stdin)
+    assert result.error is None, result.error.format() if result.error else ""
+    return result.stdout
+
+
+def example(name):
+    with open(os.path.join(HERE, "examples", name), encoding="utf-8") as fh:
+        return fh.read()
+
+
+class TestNoCodeGeneration(unittest.TestCase):
+    def test_interpreter_source_has_no_generated_code_execution(self):
+        with open(os.path.join(HERE, "rumh_interpreter.py"),
+                  encoding="utf-8") as fh:
+            source = fh.read()
+        # subprocess مسموح فقط لتنفيذ «ناتج أمر» الذي يطلبه البرنامج
+        # نفسه (subprocess.run)، لا لتنفيذ كود مولّد من مصدر رُمح.
+        for forbidden in (r"(?<![\w.])exec\s*\(", r"(?<![\w.])eval\s*\(",
+                          r"(?<![\w.])compile\s*\(",
+                          r"subprocess\.(?!run\b|PIPE\b|STDOUT\b)",
+                          r"os\.system", r"__import__"):
+            self.assertIsNone(
+                re.search(forbidden, source),
+                f"المفسّر يجب ألا يستعمل {forbidden}",
+            )
+
+    def test_parser_builds_rumh_ast(self):
+        program = parse_rumh("ضع 5 في س\nاطبع س\n")
+        self.assertEqual([n.kind for n in program], ["assign", "print"])
+        self.assertIsInstance(Parser("اطبع 1\n"), Parser)
+
+
+class TestExamples(unittest.TestCase):
+    def test_example_full(self):
+        out = run(example("example_full.arpy"))
+        self.assertIn("المعدل العام 12.0", out)
+        self.assertIn("التقدير مقبول", out)
+        self.assertIn("ناجح 14", out)
+
+    def test_example_v3(self):
+        out = run(example("example_v3.rumh"))
+        self.assertEqual(
+            out,
+            "يوسف 15\nالسري بين 1 و100\nما يمكنش تقسم على صفر\n"
+            "يوسف 50\n9.0 1024\n",
+        )
+
+    def test_example_v4(self):
+        self.assertEqual(
+            run(example("example_v4.rumh")),
+            "50\n[2, 3, 4]\nRUMH\nفيه um\n",
+        )
+
+    def test_example_v7(self):
+        lines = run(example("example_v7.rumh")).splitlines()
+        # السطر الأخير تاريخ اليوم، يتغير كل يوم
+        self.assertEqual(
+            lines[:3],
+            ["15 الأسود", "يوسف - سارة - أحمد", "مرحباً رُمح"],
+        )
+        self.assertRegex(lines[3], r"^\d{4}-\d{2}-\d{2}$")
+
+
+class TestCore(unittest.TestCase):
+    def test_assign_print_arithmetic(self):
+        self.assertEqual(
+            run("ضع 18 في العمر\nاطبع «العمر» ثم العمر زائد 2 مضروب في 3\n"),
+            "العمر 24\n",
+        )
+
+    def test_if_elif_else(self):
+        src = (
+            "ضع 17 في العمر\n"
+            "إذا العمر أكبر من أو يساوي 18 إذن\nاطبع «راشد»\n"
+            "وإلا إذا العمر أكبر من أو يساوي 12 إذن\nاطبع «مراهق»\n"
+            "وإلا\nاطبع «طفل»\nنهاية الشرط\n"
+        )
+        self.assertEqual(run(src), "مراهق\n")
+
+    def test_loops_break_continue_augment(self):
+        src = (
+            "ضع 0 في س\nطالما صحيح\nزد س بمقدار 1\n"
+            "إذا س يساوي 2 إذن\nتابع\nنهاية الشرط\n"
+            "إذا س أكبر من 3 إذن\nاخرج من الحلقة\nنهاية الشرط\n"
+            "اطبع س\nنهاية التكرار\n"
+            "لكل رقم من 1 إلى 3\nاطبع رقم\nنهاية التكرار\n"
+            "كرر 2 مرات\nنقص س بمقدار 1\nنهاية التكرار\nاطبع س\n"
+        )
+        self.assertEqual(run(src), "1\n3\n1\n2\n3\n2\n")
+
+    def test_for_each_list_builtins_index(self):
+        src = (
+            "ضع قائمة فيها 14 ثم 9 ثم 17 في النقط\n"
+            "اطبع طول النقط ثم مجموع النقط\n"
+            "اطبع أكبر قيمة في النقط ثم أصغر قيمة في النقط\n"
+            "اطبع العنصر 1 من النقط\n"
+            "ضع قائمة فارغة في خاوية\nاطبع طول خاوية\n"
+        )
+        self.assertEqual(run(src), "3 40\n17 9\n14\n0\n")
+
+    def test_logic_and_comparisons(self):
+        src = (
+            "ضع صحيح في حاضر\n"
+            "إذا حاضر و ليس خطأ إذن\nاطبع «نعم»\nنهاية الشرط\n"
+            "إذا 5 في قائمة فيها 5 ثم 6 إذن\nاطبع «موجود»\nنهاية الشرط\n"
+            "اطبع 3 مختلف عن 4 ثم «rumh» يحتوي «um»\n"
+            "اطبع صحيح ثم خطأ ثم لاشيء\n"
+        )
+        self.assertEqual(run(src), "نعم\nموجود\nصحيح صحيح\nصحيح خطأ لاشيء\n")
+
+    def test_function_recursion_and_closure(self):
+        src = (
+            "دالة عاملي تأخذ العدد\n"
+            "إذا العدد أصغر من أو يساوي 1 إذن\nأرجع 1\nنهاية الشرط\n"
+            "أرجع العدد مضروب في عاملي عند العدد ناقص 1\n"
+            "نهاية الدالة\n"
+            "اطبع عاملي عند 5\n"
+            "دالة جمع تأخذ أ ثم ب\nأرجع أ زائد ب\nنهاية الدالة\n"
+            "اطبع جمع عند 3 و 4\n"
+        )
+        self.assertEqual(run(src), "120\n7\n")
+
+    def test_ask_text_and_number(self):
+        src = (
+            "اسأل «ما اسمك؟» وضع الجواب في الاسم\n"
+            "اسأل عن عدد «كم عمرك؟» وضع الجواب في العمر\n"
+            "اطبع الاسم ثم العمر زائد 1\n"
+        )
+        self.assertIn("سارة 18", run(src, stdin="سارة\n17\n"))
+
+    def test_card_random_math_try(self):
+        src = (
+            "ضع بطاقة فيها الاسم «يوسف» ثم العمر 15 في التلميذ\n"
+            "ضع 16 في العمر من التلميذ\n"
+            "اطبع الاسم من التلميذ ثم العمر من التلميذ\n"
+            "ضع عدد عشوائي من 5 إلى 5 في س\n"
+            "اطبع س ثم الجذر التربيعي من 81 ثم 2 أس 10\n"
+            "ضع قائمة فيها «أ» في الحروف\n"
+            "اطبع اختر عنصر عشوائي من الحروف\n"
+            "حاول\nاطبع 10 مقسوم على 0\n"
+            "وإذا وقع خطأ\nاطبع «وقع خطأ»\nنهاية المحاولة\n"
+        )
+        self.assertEqual(
+            run(src), "يوسف 16\n5 9.0 1024\nأ\nوقع خطأ\n")
+
+    def test_class_method_inheritance(self):
+        src = (
+            "صنف لاعب\nعنده الاسم ثم النقط\n"
+            "دالة العب تأخذ الزيادة\n"
+            "ضع النقط من نفسه زائد الزيادة في النقط من نفسه\n"
+            "أرجع النقط من نفسه\nنهاية الدالة\nنهاية الصنف\n"
+            "صنف قائد يرث من لاعب\nعنده الفريق\nنهاية الصنف\n"
+            "ضع قائد جديد الاسم «يوسف» ثم النقط 10 ثم الفريق «الأسود» في البطل\n"
+            "اطبع العب من البطل عند 5 ثم الفريق من البطل\n"
+        )
+        self.assertEqual(run(src), "15 الأسود\n")
+
+    def test_list_and_text_ops(self):
+        src = (
+            "ضع قائمة فيها 3 ثم 1 ثم 2 في الأعداد\n"
+            "أضف 4 إلى الأعداد\nاحذف 1 من الأعداد\nرتب الأعداد\n"
+            "اطبع الأعداد\nاعكس الأعداد\nاطبع الأعداد\n"
+            "ضع «rumh» في الاسم\n"
+            "اطبع الاسم بحروف كبيرة ثم الاسم بحروف صغيرة\n"
+            "ضع قسّم «أ,ب,ج» على «,» في الحروف\n"
+            "اطبع اجمع الحروف بـ«-»\n"
+            "اطبع استبدل «يوسف» بـ«رُمح» في «مرحباً يوسف»\n"
+            "ضع 0 ناقص 5 في سالب\nاطبع تقريب 3.6 ثم مطلق سالب\n"
+        )
+        self.assertEqual(
+            run(src),
+            "[2, 3, 4]\n[4, 3, 2]\nRUMH rumh\nأ-ب-ج\nمرحباً رُمح\n4 5\n",
+        )
+
+    def test_comments_and_hamza_flexibility(self):
+        src = "ملاحظة: تعليق\n# تعليق آخر\nاذا صحيح اذن\nاطبع «نعم»\nنهاية الشرط\n"
+        self.assertEqual(run(src), "نعم\n")
+
+
+class TestErrors(unittest.TestCase):
+    def test_syntax_error_arabic_line(self):
+        result = run_rumh("إذا صحيح إذن\nاطبع «نعم»\n")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("نهاية الشرط", result.error.message)
+        self.assertEqual(result.error.line, 1)
+        with self.assertRaises(RumhSyntaxError):
+            parse_rumh("ضع ١٨ في العمر\n")
+
+    def test_runtime_errors_arabic_line(self):
+        result = run_rumh("ضع 10 في س\nاطبع س مقسوم على 0\n")
+        self.assertIn("تقسم على صفر", result.error.message)
+        self.assertEqual(result.error.line, 2)
+        result = run_rumh("اطبع مجهول\n")
+        self.assertIn("ما عرفتش الاسم", result.error.message)
+        result = run_rumh(
+            "ضع قائمة فيها 1 في س\nاطبع العنصر 5 من س\n")
+        self.assertIn("ما كاينش", result.error.message)
+
+    def test_step_limit_stops_infinite_loop(self):
+        result = run_rumh(
+            "طالما صحيح\nاطبع 1\nنهاية التكرار\n", max_steps=50)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("تكرار لا ينتهي", result.error.message)
+
+
+class TestModules(unittest.TestCase):
+    def test_import_relative_stdlib_and_cycle(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "helpers.rumh"), "w",
+                      encoding="utf-8") as fh:
+                fh.write("دالة ضعف تأخذ العدد\n"
+                         "أرجع العدد مضروب في 2\nنهاية الدالة\n")
+            result = run_rumh(
+                "استورد ملف «helpers.rumh»\n"
+                "استورد ملف «حساب»\n"
+                "اطبع ضعف عند 21 ثم عاملي عند 5\n",
+                base_dir=tmp)
+            self.assertEqual(result.stdout, "42 120\n")
+            with open(os.path.join(tmp, "a.rumh"), "w", encoding="utf-8") as fh:
+                fh.write("استورد ملف «b.rumh»\n")
+            with open(os.path.join(tmp, "b.rumh"), "w", encoding="utf-8") as fh:
+                fh.write("استورد ملف «a.rumh»\n")
+            result = run_rumh("استورد ملف «a.rumh»\n", base_dir=tmp)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("استيراد دائري", result.error.message)
+
+
+class TestCli(unittest.TestCase):
+    def test_cli_runs_file_and_help(self):
+        proc = subprocess.run(
+            [sys.executable, os.path.join(HERE, "rumh_interpreter.py"),
+             os.path.join(HERE, "examples", "example_v4.rumh")],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("RUMH", proc.stdout)
+        help_proc = subprocess.run(
+            [sys.executable, os.path.join(HERE, "rumh_interpreter.py"),
+             "--help"],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(help_proc.returncode, 0)
+        self.assertIn("رُمح", help_proc.stdout)
+
+class TestServerNamespaceStdlib(unittest.TestCase):
+    def test_namespace_collision(self):
+        result = run_rumh(
+            "استورد ملف «نصوص» باسم نصوص\n"
+            "دالة عكس_النص تأخذ النص\nأرجع «ديالي»\nنهاية الدالة\n"
+            "اطبع عكس_النص عند «abc» ثم عكس_النص من نصوص عند «abc»\n")
+        self.assertEqual(result.stdout, "ديالي cba\n")
+
+    def test_stdlib_files_and_time(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "note.txt")
+            result = run_rumh(
+                "استورد ملف «ملفات» باسم ملفات\n"
+                "استورد ملف «وقت» باسم وقت\n"
+                f"اكتب_في_ملف من ملفات عند «{path}» و «سلام»\n"
+                f"اطبع اقرأ_ملف من ملفات عند «{path}»\n"
+                "اطبع تاريخ_اليوم من وقت عند\n")
+            lines = result.stdout.splitlines()
+            self.assertEqual(lines[0], "سلام")
+            self.assertRegex(lines[1], r"^\d{4}-\d{2}-\d{2}$")
+
+    def test_http_server_interpreter(self):
+        import socket
+        import threading
+        import urllib.request
+        import urllib.error
+        from rumh_interpreter import Interpreter
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        sock.close()
+        interp = Interpreter(output_fn=lambda t: None)
+        src = (
+            f"خادم على المنفذ {port}\n"
+            "عند طلب «/» أرجع صفحة عنوانها «موقعي» فيها "
+            "عنوان كبير «مرحباً»\n"
+            "عند طلب «/api» أرجع حوّل بطاقة فيها الحالة «خدام» إلى نص\n"
+            "وإلا أرجع «ما تلقاش»\n"
+            "نهاية الخادم\n")
+        thread = threading.Thread(target=interp.run, args=(src,),
+                                  daemon=True)
+        thread.start()
+        try:
+            import time as _t
+            deadline = _t.time() + 10
+            home = None
+            while _t.time() < deadline:
+                try:
+                    with urllib.request.urlopen(
+                            f"http://127.0.0.1:{port}/", timeout=2) as resp:
+                        home = resp.read().decode()
+                    break
+                except OSError:
+                    _t.sleep(0.1)
+            self.assertIsNotNone(home)
+            self.assertIn("مرحباً", home)
+            with urllib.request.urlopen(
+                    f"http://127.0.0.1:{port}/api", timeout=2) as resp:
+                self.assertIn("خدام", resp.read().decode())
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(
+                    f"http://127.0.0.1:{port}/nope", timeout=2)
+            self.assertEqual(ctx.exception.code, 404)
+        finally:
+            interp._server.shutdown()
+            interp._server.server_close()
+
+    def test_server_post_param_query_parity(self):
+        import socket, threading, time as _t
+        import urllib.parse, urllib.request
+        from rumh_interpreter import Interpreter
+        sock = socket.socket(); sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]; sock.close()
+        interp = Interpreter(output_fn=lambda t: None)
+        src = (f"خادم على المنفذ {port}\n"
+               "عند طلب «/مستخدم/:الاسم» أرجع «مرحباً » زائد الاسم\n"
+               "عند طلب «/صدى» أرجع الجسم\n"
+               "عند طلب «/بحث» أرجع الكلمة من الاستعلام\n"
+               "وإلا أرجع «ما تلقاش»\nنهاية الخادم\n")
+        threading.Thread(target=interp.run, args=(src,), daemon=True).start()
+        try:
+            def get(path, data=None):
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}" + path, data=data)
+                return urllib.request.urlopen(req, timeout=2).read().decode()
+            deadline = _t.time() + 10
+            while True:
+                try:
+                    self.assertEqual(
+                        get(urllib.parse.quote("/مستخدم/سارة")), "مرحباً سارة")
+                    break
+                except OSError:
+                    if _t.time() > deadline: raise
+                    _t.sleep(0.1)
+            self.assertEqual(get(urllib.parse.quote("/صدى"), "جسم".encode()), "جسم")
+            q = urllib.parse.urlencode({"الكلمة": "قوي"})
+            self.assertEqual(get(urllib.parse.quote("/بحث") + "?" + q), "قوي")
+        finally:
+            interp._server.shutdown(); interp._server.server_close()
+
+    def test_dynamic_field_args_escapes_case(self):
+        from rumh_interpreter import Interpreter
+        out = []
+        interp = Interpreter(output_fn=out.append,
+                             program_args=["سلام"])
+        interp.run(
+            "ضع بطاقة فيها العمر 18 في الشخص\n"
+            "ضع «العمر» في المفتاح\n"
+            "اطبع قيمة المفتاح من الشخص\n"
+            "اطبع العنصر 1 من وسائط_البرنامج\n"
+            "ضع «café» في النص\nاطبع النص بحروف كبيرة\n"
+            "اطبع «أ\\nب»\n")
+        self.assertEqual("".join(out), "18\nسلام\nCAFÉ\nأ\nب\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

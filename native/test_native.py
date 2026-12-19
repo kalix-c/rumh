@@ -1571,7 +1571,7 @@ class TestNative(unittest.TestCase):
             self.assertEqual(run.stdout, expected, "evaluator")
 
     def test_release_tarball_install_and_run(self):
-        # make release ينتج rumh-1.3.0.tar.gz؛ استخراج وتثبيت في
+        # make release ينتج rumh-1.4.0.tar.gz؛ استخراج وتثبيت في
         # PREFIX مؤقت وبناء مثال بالمثبّت نفسه (مترجم ذاتي افتراضياً)
         with tempfile.TemporaryDirectory() as tmp:
             dist = os.path.join(tmp, "dist")
@@ -1580,7 +1580,7 @@ class TestNative(unittest.TestCase):
                 capture_output=True, text=True, timeout=120)
             self.assertEqual(make.returncode, 0,
                              make.stdout + make.stderr)
-            tarball = os.path.join(dist, "rumh-1.3.0.tar.gz")
+            tarball = os.path.join(dist, "rumh-1.4.0.tar.gz")
             self.assertTrue(os.path.isfile(tarball))
             extract = os.path.join(tmp, "extract")
             os.makedirs(extract)
@@ -1590,7 +1590,7 @@ class TestNative(unittest.TestCase):
             self.assertEqual(untar.returncode, 0, untar.stderr)
             prefix = os.path.join(tmp, "prefix")
             install = subprocess.run(
-                [os.path.join(extract, "rumh-1.3.0", "install.sh"),
+                [os.path.join(extract, "rumh-1.4.0", "install.sh"),
                  "--prefix", prefix],
                 capture_output=True, text=True, timeout=60)
             self.assertEqual(install.returncode, 0,
@@ -1599,7 +1599,7 @@ class TestNative(unittest.TestCase):
             version = subprocess.run([rumh, "version"],
                                      capture_output=True, text=True,
                                      timeout=60)
-            self.assertEqual(version.stdout.strip(), "رُمح RUMH 1.3.0")
+            self.assertEqual(version.stdout.strip(), "رُمح RUMH 1.4.0")
             src = os.path.join(tmp, "hello.rumh")
             with open(src, "w", encoding="utf-8") as fh:
                 fh.write("دالة مربع تأخذ العدد\n"
@@ -1671,8 +1671,11 @@ class TestNative(unittest.TestCase):
              "-o", munafidh, "--rumhc"],
             capture_output=True, text=True, env=env, cwd=tmp, timeout=300)
         self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
-        run = subprocess.run([munafidh, prog], capture_output=True,
-                             text=True, cwd=tmp, timeout=120)
+        run = subprocess.run(
+            [munafidh, prog], capture_output=True, text=True, cwd=tmp,
+            env=dict(os.environ,
+                     RUMH_STDLIB=os.path.join(HERE, "stdlib")),
+            timeout=120)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertEqual(run.stdout, expected, "evaluator")
 
@@ -2129,6 +2132,201 @@ class TestNative(unittest.TestCase):
                 self.assertEqual(run.returncode, 0,
                                  run.stdout + run.stderr)
                 self.assertEqual(run.stdout, expected, flag)
+
+    def test_sqlite_library_all_layers(self):
+        # قاعدة SQLite: إنشاء/إدخال/استعلام/تحديث/حذف بوسائط
+        # مربوطة ? — نص الحقن يبقى قيمة، والأنواع محفوظة
+        src = (
+            "استعمل مكتبة القاعدة\n"
+            "ضع افتح من القاعدة عند «اختبار.db» في ق\n"
+            "ضع نفّذ من القاعدة عند ق و "
+            "«CREATE TABLE IF NOT EXISTS تلاميذ (الاسم TEXT, العمر INTEGER, "
+            "المعدل REAL, ملاحظة_خاصة TEXT)» في مهمل\n"
+            "ضع نفّذ من القاعدة عند ق و «DELETE FROM تلاميذ» "
+            "في مهمل\n"
+            "اطبع نفّذ من القاعدة عند ق و "
+            "«INSERT INTO تلاميذ VALUES (?, ?, ?, ?)» و «يوسف» و 15 "
+            "و 12.5 و لاشيء\n"
+            "اطبع نفّذ من القاعدة عند ق و "
+            "«INSERT INTO تلاميذ VALUES (?, ?, ?, ?)» و "
+            "«سارة; DROP TABLE تلاميذ» و 16 و 14 و «ممتازة»\n"
+            "ضع استعلم من القاعدة عند ق و "
+            "«SELECT الاسم, العمر, المعدل, ملاحظة_خاصة FROM تلاميذ "
+            "WHERE العمر > ? ORDER BY العمر» و 0 في الصفوف\n"
+            "لكل صف في الصفوف\n"
+            "اطبع الاسم من صف ثم العمر من صف ثم المعدل من صف ثم "
+            "ملاحظة_خاصة من صف\n"
+            "نهاية التكرار\n"
+            "اطبع نفّذ من القاعدة عند ق و "
+            "«UPDATE تلاميذ SET العمر = ? WHERE الاسم = ?» و 17 "
+            "و «يوسف»\n"
+            "اطبع نفّذ من القاعدة عند ق و "
+            "«DELETE FROM تلاميذ WHERE الاسم = ?» و "
+            "«سارة; DROP TABLE تلاميذ»\n"
+            "ضع استعلم من القاعدة عند ق و "
+            "«SELECT COUNT(*) AS العدد FROM تلاميذ» في العد\n"
+            "ضع العنصر 1 من العد في صف_العد\n"
+            "اطبع العدد من صف_العد\n"
+            "حاول\n"
+            "ضع نفّذ من القاعدة عند ق و «INSERT INTO ما_كاينش "
+            "VALUES (1)» في مهمل\n"
+            "وإذا وقع خطأ\n"
+            "اطبع «خطأ قاعدة ملتقط»\n"
+            "نهاية المحاولة\n"
+            "ضع أغلق من القاعدة عند ق في مهمل\n"
+            "حاول\n"
+            "ضع استعلم من القاعدة عند ق و «SELECT 1» في مهمل\n"
+            "وإذا وقع خطأ\n"
+            "اطبع «مغلقة»\n"
+            "نهاية المحاولة\n"
+        )
+        expected = ("1\n1\nيوسف 15 12.5 لاشيء\n"
+                    "سارة; DROP TABLE تلاميذ 16 14.0 ممتازة\n"
+                    "1\n1\n1\nخطأ قاعدة ملتقط\nمغلقة\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "قاعدة.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(tmp, prog, expected)
+
+    def test_decorators_all_layers(self):
+        # مزخرفة بـاسم قبل دالة وأسلوب، وتكديس مزخرفتين،
+        # ومكتبة مزخرفات القياسية (سجّل)
+        src = (
+            "استورد ملف «مزخرفات»\n"
+            "دالة تتبع تأخذ الأصلية\n"
+            "دالة مغلفة تأخذ س\n"
+            "اطبع «قبل»\n"
+            "ضع الأصلية عند س في النتيجة\n"
+            "اطبع «بعد»\n"
+            "أرجع النتيجة\n"
+            "نهاية الدالة\n"
+            "أرجع مغلفة\n"
+            "نهاية الدالة\n"
+            "مزخرفة بـتتبع\n"
+            "مزخرفة بـسجّل\n"
+            "دالة ضعف تأخذ س\n"
+            "أرجع س مضروب في 2\n"
+            "نهاية الدالة\n"
+            "اطبع ضعف عند 21\n"
+            "دالة تتبع_أسلوب تأخذ الأصلية\n"
+            "دالة مغلفة تأخذ نفسه ثم س\n"
+            "اطبع «أسلوب قبل»\n"
+            "ضع الأصلية عند نفسه و س في النتيجة\n"
+            "أرجع النتيجة\n"
+            "نهاية الدالة\n"
+            "أرجع مغلفة\n"
+            "نهاية الدالة\n"
+            "صنف عداد\n"
+            "عنده القيمة\n"
+            "مزخرفة بـتتبع_أسلوب\n"
+            "دالة زد_قيمة تأخذ س\n"
+            "أرجع القيمة من نفسه زائد س\n"
+            "نهاية الدالة\n"
+            "نهاية الصنف\n"
+            "ضع عداد جديد القيمة 10 في العداد\n"
+            "اطبع زد_قيمة من العداد عند 5\n"
+        )
+        expected = ("قبل\nبدء النداء\nنهاية النداء\nبعد\n42\n"
+                    "أسلوب قبل\n15\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "مزخرفة.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(tmp, prog, expected)
+        # مزخرفة بلا دالة بعدها تُرفض في المترجم الذاتي
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "مكسورة.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write("مزخرفة بـسجّل\nاطبع 1\n")
+            env = dict(os.environ, RUMH_CACHE=os.path.join(tmp, "cache"))
+            build = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"),
+                 "build", prog, "-o", os.path.join(tmp, "x"),
+                 "--selfhost"],
+                capture_output=True, text=True, env=env, cwd=tmp,
+                timeout=300)
+            self.assertNotEqual(build.returncode, 0)
+            self.assertIn("مزخرفة", build.stdout + build.stderr)
+
+    def test_http_headers_and_full_all_layers(self):
+        # رؤوس طلب (Authorization/Cookie/X-*) ورد كامل
+        # (الحالة/النص/الرؤوس مع Set-Cookie) ضد خادم محلي،
+        # وحقن رأس بسطر جديد مرفوض
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                body = ("auth=" + self.headers.get("Authorization", "-")
+                        + " cookie=" + self.headers.get("Cookie", "-")
+                        + " x=" + self.headers.get("X-Rumh", "-")
+                        ).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Set-Cookie", "session=abc123; Path=/")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length", 0))
+                data = self.rfile.read(n).decode("utf-8")
+                body = ("post:" + data + ":auth="
+                        + self.headers.get("Authorization", "-")
+                        ).encode("utf-8")
+                self.send_response(201)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever,
+                                  daemon=True)
+        thread.start()
+        try:
+            src = (
+                "استعمل مكتبة الشبكة\n"
+                "ضع قائمة فيها «Authorization: Bearer token123» ثم "
+                "«Cookie: session=xyz» ثم «X-Rumh: 1.4» في الرؤوس\n"
+                f"اطبع اجلب_برؤوس من الشبكة عند "
+                f"«http://127.0.0.1:{port}/» و الرؤوس\n"
+                f"ضع اجلب_كامل من الشبكة عند "
+                f"«http://127.0.0.1:{port}/» و الرؤوس في الرد\n"
+                "اطبع الحالة من الرد\n"
+                "لكل رأس في الرؤوس من الرد\n"
+                "إذا رأس يحتوي «Set-Cookie» إذن\n"
+                "اطبع رأس\n"
+                "نهاية الشرط\n"
+                "نهاية التكرار\n"
+                f"اطبع أرسل_برؤوس من الشبكة عند "
+                f"«http://127.0.0.1:{port}/echo» و «مرحبا» و الرؤوس\n"
+                f"ضع أرسل_كامل من الشبكة عند "
+                f"«http://127.0.0.1:{port}/echo» و «سلام» و الرؤوس "
+                "في رد_الإرسال\n"
+                "اطبع الحالة من رد_الإرسال ثم النص من رد_الإرسال\n"
+                "حاول\n"
+                f"اطبع اجلب_برؤوس من الشبكة عند "
+                f"«http://127.0.0.1:{port}/» و قائمة فيها "
+                "«X-Bad: a\\nInjected: b»\n"
+                "وإذا وقع خطأ\n"
+                "اطبع «حقن مرفوض»\n"
+                "نهاية المحاولة\n"
+            )
+            expected = ("auth=Bearer token123 cookie=session=xyz "
+                        "x=1.4\n200\nSet-Cookie: session=abc123; "
+                        "Path=/\npost:مرحبا:auth=Bearer token123\n"
+                        "201 post:سلام:auth=Bearer token123\n"
+                        "حقن مرفوض\n")
+            with tempfile.TemporaryDirectory() as tmp:
+                prog = os.path.join(tmp, "رؤوس.rumh")
+                with open(prog, "w", encoding="utf-8") as fh:
+                    fh.write(src)
+                self._run_all_layers(tmp, prog, expected)
+        finally:
+            server.shutdown()
+            server.server_close()
+
 
 
 if __name__ == "__main__":

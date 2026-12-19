@@ -28,10 +28,11 @@ import socket
 import sqlite3
 import sys
 import time
+import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 
 # ---------------------------------------------------------------- التطبيع
 _DIACRITICS = re.compile(r"[ً-ٰٟـ]")
@@ -63,7 +64,7 @@ RESERVED = {
         "احذف رتب يحتوي بحروف كبيرة صغيرة احفظ ملف محتوى اجلب صفحة خزّن "
         "مخزنة بقيمة حوّل يرث قسّم اجمع استبدل اعكس أرسل اليوم عنوانها "
         "عنوان كبير فقرة زر استعمل مكتبة انتظر ثواني الآن الوقت لا استورد باسم خادم المنفذ طلب الخادم "
-        "طابق عندما المطابقة أي حيث مولدة أعط"
+        "طابق عندما المطابقة أي حيث مولدة أعط مزخرفة"
     ).split()
 }
 
@@ -584,7 +585,7 @@ class Parser:
             return self.parse_if()
         if line.head("كرر") or line.head("لكل") or line.head("طالما"):
             return self.parse_loop()
-        if line.head("دالة"):
+        if line.head("دالة") or line.head("مزخرفة"):
             return self.parse_function()
         if line.head("حاول"):
             return self.parse_try()
@@ -839,7 +840,36 @@ class Parser:
         return stmt
 
     def parse_function(self):
+        # مزخرفات اختيارية قبل التعريف، سطر لكل واحدة:
+        #   مزخرفة بـقياس
+        #   دالة احسب تأخذ س
+        # قياس تستقبل الدالة الأصلية وترجع مغلفة تحل محلها.
+        decorators = []
+        while self.current() is not None and self.current().head("مزخرفة"):
+            dline = self.current()
+            dp = ExprParser(dline)
+            dp.expect("مزخرفة")
+            tok = dp.peek()
+            if tok is None:
+                raise self.error(
+                    dline, "اكتب: مزخرفة بـاسم_الدالة_المغلفة.")
+            dp.pos += 1
+            name = tok.text
+            if name.startswith("بـ"):
+                name = name[2:]
+            elif name.startswith("ب") and len(name) > 1:
+                name = name[1:]
+            if not name or normalize(name) in RESERVED:
+                raise self.error(
+                    dline, "اكتب: مزخرفة بـاسم_الدالة_المغلفة.")
+            dp.ensure_end()
+            decorators.append(name)
+            self.pos += 1
         line = self.current()
+        if line is None or not line.head("دالة"):
+            raise self.error(
+                line or dline,
+                "«مزخرفة» خاصها تجي قبل تعريف «دالة» مباشرة.")
         p = ExprParser(line)
         p.expect("دالة")
         generator = p.accept("مولدة")
@@ -854,7 +884,8 @@ class Parser:
         body = self.parse_block(stops=(("نهاية", "الدالة"),))
         self.expect_end("الدالة", line)
         return node("function_def", line, name=name, params=params,
-                    body=body, generator=generator)
+                    body=body, generator=generator,
+                    decorators=decorators)
 
     def parse_try(self):
         line = self.current()
@@ -959,7 +990,7 @@ class Parser:
                 raise self.error(line, "نسيتي «نهاية الصنف» باش تسدّ هاد الكتلة.")
             if nxt.head("نهاية", "الصنف"):
                 break
-            if nxt.head("دالة"):
+            if nxt.head("دالة") or nxt.head("مزخرفة"):
                 methods.append(self.parse_function())
                 continue
             if not nxt.head("عنده"):
@@ -1314,9 +1345,19 @@ class Interpreter:
                     except _Break:
                         break
             elif kind == "function_def":
-                env.define(a["name"], RumhFunction(
+                fn = RumhFunction(
                     a["name"], a["params"], a["body"], env, nd.line,
-                    a.get("generator", False)))
+                    a.get("generator", False))
+                # الأقرب للتعريف يُطبَّق أولاً، والأعلى يغلّف الكل
+                for dec_name in reversed(a.get("decorators") or []):
+                    dec = env.get(dec_name, nd)
+                    fn = self._call(nd, dec, [fn], dec_name)
+                    if not isinstance(fn, RumhFunction):
+                        raise RumhRuntimeError(
+                            nd.line,
+                            f"المزخرفة «{dec_name}» خاصها ترجع دالة مغلفة.",
+                            nd.raw)
+                env.define(a["name"], fn)
             elif kind == "yield":
                 self._yield(nd, self.evaluate(a["value"], env))
             elif kind == "class_def":
@@ -1811,10 +1852,19 @@ class Interpreter:
                 fields.append(f)
         methods = {}
         for m in a["methods"]:
-            methods[m.args["name"]] = RumhFunction(
+            fn = RumhFunction(
                 m.args["name"], ["نفسه"] + m.args["params"],
                 m.args["body"], env, m.line,
                 m.args.get("generator", False))
+            for dec_name in reversed(m.args.get("decorators") or []):
+                dec = env.get(dec_name, m)
+                fn = self._call(m, dec, [fn], dec_name)
+                if not isinstance(fn, RumhFunction):
+                    raise RumhRuntimeError(
+                        m.line,
+                        f"المزخرفة «{dec_name}» خاصها ترجع دالة مغلفة.",
+                        m.raw)
+            methods[m.args["name"]] = fn
         return RumhClass(a["name"], fields, methods, parent)
 
     def _set_field(self, nd, obj, field_name, value):
@@ -2126,7 +2176,10 @@ class Interpreter:
                          if not isinstance(args[1], str) else args[1]))
                     db.commit()
                     return None
-                if a["obj"] in ("التاريخ", "المقابس", "الربط") or (
+                if a["obj"] in ("التاريخ", "المقابس", "الربط", "الشبكة") or (
+                        a["obj"] == "القاعدة" and a["method"] in (
+                            "افتح", "نفّذ", "نفذ", "استعلم",
+                            "أغلق", "اغلق")) or (
                         a["obj"] == "البيانات" and a["method"] in (
                             "اقرأ_جدول", "اقرا_جدول", "نص_جدول")):
                     args = [self.evaluate(x, env) for x in a["args"]]
@@ -2171,7 +2224,138 @@ class Interpreter:
             "التاريخ خاصو يكون بحال 2026-12-19 أو 2026-12-19 13:05:09.",
             nd.raw)
 
+    def _http_headers(self, nd, headers):
+        """رؤوس طلب: قائمة «الاسم: القيمة» أو بطاقة. بلا حقن أسطر."""
+        pairs = []
+        if headers is None:
+            return pairs
+        if isinstance(headers, list):
+            for item in headers:
+                text = str(item)
+                if "\r" in text or "\n" in text or ":" not in text:
+                    raise RumhRuntimeError(
+                        nd.line,
+                        "كل رأس خاصو يكون بحال «الاسم: القيمة» "
+                        "بلا سطر جديد.", nd.raw)
+                name, value = text.split(":", 1)
+                pairs.append((name.strip(), value.strip()))
+        elif isinstance(headers, dict):
+            for name, value in headers.items():
+                name, value = str(name), str(value)
+                if ("\r" in name or "\n" in name or ":" in name
+                        or "\r" in value or "\n" in value):
+                    raise RumhRuntimeError(
+                        nd.line, "اسم الرأس أو قيمته فيه حرف ممنوع.",
+                        nd.raw)
+                pairs.append((name, value))
+        else:
+            raise RumhRuntimeError(
+                nd.line, "الرؤوس خاصها قائمة نصوص أو بطاقة.", nd.raw)
+        return pairs
+
+    def _http_request(self, nd, url, data, headers, full):
+        pairs = self._http_headers(nd, headers)
+        request = urllib.request.Request(
+            str(url),
+            data=data.encode("utf-8") if data is not None else None,
+            # urllib يرمّز الرؤوس latin-1؛ نمرر بايتات UTF-8 كما في الأصلي
+            headers={name: value.encode("utf-8").decode("latin-1")
+                     for name, value in pairs})
+        request.add_header("User-Agent", "RUMH/1.4")
+        try:
+            with urllib.request.urlopen(request, timeout=10) as resp:
+                status = resp.status
+                resp_headers = [f"{k}: {v}" for k, v in resp.headers.items()]
+                body = resp.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as exc:
+            status = exc.code
+            resp_headers = [f"{k}: {v}" for k, v in exc.headers.items()]
+            body = exc.read().decode("utf-8", "replace")
+        except Exception as exc:
+            raise RumhRuntimeError(
+                nd.line,
+                "ما قدرتش نتصل بالرابط. تأكد من الرابط والاتصال.",
+                nd.raw) from exc
+        if full:
+            return {"الحالة": status, "النص": body, "الرؤوس": resp_headers}
+        if status >= 400:
+            raise RumhRuntimeError(
+                nd.line, f"الخادم رجّع خطأ {status}.", nd.raw)
+        return body
+
     def _library_call(self, nd, lib, method, args):
+        if lib == "الشبكة":
+            if method == "اجلب" and len(args) == 1:
+                return self._http_request(nd, args[0], None, None, False)
+            if method in ("اجلب_برؤوس", "اجلب_برؤوس") and len(args) == 2:
+                return self._http_request(nd, args[0], None, args[1], False)
+            if method == "اجلب_كامل" and len(args) in (1, 2):
+                return self._http_request(
+                    nd, args[0], None, args[1] if len(args) == 2 else None,
+                    True)
+            if method in ("أرسل_برؤوس", "ارسل_برؤوس") and len(args) == 3:
+                return self._http_request(
+                    nd, args[0], str(args[1]), args[2], False)
+            if method == "أرسل_كامل" and len(args) in (2, 3):
+                return self._http_request(
+                    nd, args[0], str(args[1]),
+                    args[2] if len(args) == 3 else None, True)
+        if lib == "القاعدة":
+            if not hasattr(self, "_db_handles"):
+                self._db_handles = {}
+                self._db_seq = 0
+            if method == "افتح" and len(args) == 1:
+                try:
+                    conn = sqlite3.connect(str(args[0]))
+                except Exception as exc:
+                    raise RumhRuntimeError(
+                        nd.line,
+                        "ما قدرتش نفتح قاعدة البيانات. تأكد من المسار.",
+                        nd.raw) from exc
+                self._db_seq += 1
+                self._db_handles[self._db_seq] = conn
+                return self._db_seq
+            if method in ("قيمة", "خزّن"):
+                pass  # التخزين البسيط يبقى في موضعه أسفل
+            else:
+                conn = (self._db_handles.get(int(args[0]))
+                        if args and isinstance(args[0], (int, float))
+                        else None)
+                if conn is None:
+                    raise RumhRuntimeError(
+                        nd.line, "هاد مقبض القاعدة ما مفتوحش أو تسدّ.",
+                        nd.raw)
+                if method in ("أغلق", "اغلق"):
+                    self._db_handles.pop(int(args[0]), None)
+                    conn.close()
+                    return None
+                if method in ("نفّذ", "نفذ", "استعلم") and len(args) >= 2:
+                    sql = str(args[1])
+                    params = []
+                    for value in args[2:]:
+                        if isinstance(value, bool):
+                            params.append(int(value))
+                        elif value is None or isinstance(
+                                value, (int, float, str)):
+                            params.append(value)
+                        else:
+                            params.append(format_value(value))
+                    try:
+                        if method == "استعلم":
+                            cur = conn.execute(sql, params)
+                            names = [d[0] for d in cur.description or []]
+                            return [dict(zip(names, row))
+                                    for row in cur.fetchall()]
+                        if params:
+                            cur = conn.execute(sql, params)
+                        else:
+                            cur = conn.executescript(sql)
+                        conn.commit()
+                        return cur.rowcount if cur.rowcount >= 0 else 0
+                    except Exception as exc:
+                        raise RumhRuntimeError(
+                            nd.line, f"خطأ في القاعدة: {exc}",
+                            nd.raw) from exc
         if lib == "التاريخ":
             if method in ("وقت_الآن", "الآن") and not args:
                 return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")

@@ -524,6 +524,16 @@ class Compiler:
             if m in ("يوم_الأسبوع", "يوم_الاسبوع") and len(args) == 1:
                 return f"rumh_date_weekday({line},{self.expr(args[0])})"
         if obj == "القاعدة":
+            if m == "افتح" and len(args) == 1:
+                return f"rumh_db_open({line},{self.expr(args[0])})"
+            if m in ("نفّذ", "نفذ", "استعلم") and len(args) >= 2:
+                fn = "rumh_db_query" if m == "استعلم" else "rumh_db_exec"
+                rest = ",".join(self.expr(x) for x in args[2:])
+                return (f"{fn}({line},{self.expr(args[0])},"
+                        f"{self.expr(args[1])},{len(args) - 2}"
+                        f"{',' + rest if rest else ''})")
+            if m in ("أغلق", "اغلق") and len(args) == 1:
+                return f"rumh_db_close({self.expr(args[0])})"
             if m == "قيمة" and len(args) == 1:
                 return f"rumh_stored({line},value_to_string({self.expr(args[0])}))"
             if m == "خزّن" and len(args) == 2:
@@ -538,8 +548,23 @@ class Compiler:
             return f"rumh_list_dir({line},{self.expr(args[0])})"
         if obj == "النظام" and m in ("شغّل", "شغل") and len(args) == 1:
             return f"rumh_run_command({line},{self.expr(args[0])})"
-        if obj == "الشبكة" and m == "اجلب" and len(args) == 1:
-            return f"rumh_fetch({line},{self.expr(args[0])})"
+        if obj == "الشبكة":
+            if m == "اجلب" and len(args) == 1:
+                return f"rumh_fetch({line},{self.expr(args[0])})"
+            if m == "اجلب_برؤوس" and len(args) == 2:
+                return (f"rumh_fetch_headers({line},{self.expr(args[0])},"
+                        f"{self.expr(args[1])})")
+            if m == "اجلب_كامل" and len(args) in (1, 2):
+                headers = self.expr(args[1]) if len(args) == 2 else "v_nil()"
+                return (f"rumh_fetch_full({line},{self.expr(args[0])},"
+                        f"{headers})")
+            if m in ("أرسل_برؤوس", "ارسل_برؤوس") and len(args) == 3:
+                return (f"rumh_send_headers({line},{self.expr(args[0])},"
+                        f"{self.expr(args[1])},{self.expr(args[2])})")
+            if m == "أرسل_كامل" and len(args) in (2, 3):
+                headers = self.expr(args[2]) if len(args) == 3 else "v_nil()"
+                return (f"rumh_send_full({line},{self.expr(args[0])},"
+                        f"{self.expr(args[1])},{headers})")
         if obj == "الأنماط":
             if m == "طابق" and len(args) == 2:
                 return (f"rumh_regex_match({line},{self.expr(args[0])},"
@@ -765,8 +790,13 @@ class Compiler:
                                            line, is_method=False)
             register = ("register_generator_env" if a.get("generator")
                         else "register_function_env")
-            return [f"{pad}{register}(env,{cstr(a['name'])},{c_name},"
-                    f"{len(a['params'])});"]
+            lines = [f"{pad}{register}(env,{cstr(a['name'])},{c_name},"
+                     f"{len(a['params'])});"]
+            for dec in reversed(a.get("decorators") or []):
+                lines.append(
+                    f"{pad}rumh_apply_decorator(env,{line},{cstr(dec)},"
+                    f"{cstr(a['name'])});")
+            return lines
         if k == "class_def":
             fields = ",".join(cstr(f) for f in a["fields"])
             parent = cstr(a["parent"]) if a["parent"] else "NULL"
@@ -787,6 +817,10 @@ class Compiler:
                     f"{cstr(m.args['name'])},{c_name},"
                     f"{len(m.args['params'])},"
                     f"{1 if m.args.get('generator') else 0});")
+                for dec in reversed(m.args.get("decorators") or []):
+                    lines.append(
+                        f"{pad}  rumh_class_apply_decorator(env,{m.line},"
+                        f"_cls{t},{cstr(m.args['name'])},{cstr(dec)});")
             lines.append(f"{pad}}}")
             return lines
         if k == "match":

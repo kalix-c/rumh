@@ -138,7 +138,8 @@ struct Env { Env* parent; int nvars; char* ikeys[ENV_INLINE];
 struct RumhClass {
     char* name; RumhClass* parent;
     char** fields; int nfields;
-    char** mnames; RumhFn* mfns; int* mparams; int* mgens; int nmethods;
+    char** mnames; RumhFn* mfns; int* mparams; int* mgens;
+    Env** mclosures; int nmethods;
 };
 typedef struct { char* name; RumhFn fn; int nparams; Env* closure; int is_gen; } FnEntry;
 
@@ -978,6 +979,24 @@ static Value rumh_call(Env* e,int line,const char* name,int nargs,...){
     va_end(ap);
     return rumh_call_args(e,line,name,args,nargs);
 }
+/* مزخرفة: «مزخرفة بـقياس» قبل دالة — قياس تستقبل الدالة الأصلية
+   قيمة وترجع دالة مغلفة تحل محلها في البيئة والسجل. */
+static void rumh_apply_decorator(Env* e,int line,const char* dec_name,
+                                 const char* fn_name){
+    Value fn=env_get(e,fn_name,line);
+    Value wrapped=rumh_call(e,line,dec_name,1,fn);
+    if(wrapped.type!=9){
+        char buf[512]; snprintf(buf,sizeof buf,
+            "المزخرفة «%s» خاصها ترجع دالة مغلفة.",dec_name);
+        rumh_error(line,buf); }
+    env_define(e,fn_name,wrapped);
+    const char* ikey=intern_cached(fn_name,0);
+    for(int i=0;i<fn_count;i++) if(fn_registry[i].name==ikey){
+        fn_registry[i].fn=wrapped.fn;
+        fn_registry[i].nparams=wrapped.nparams;
+        fn_registry[i].closure=wrapped.closure;
+        fn_registry[i].is_gen=wrapped.is_gen; break; }
+}
 static RumhClass* find_class(const char* name){
     for(int i=0;i<class_count;i++) if(!strcmp(class_registry[i]->name,name))return class_registry[i];
     return NULL;
@@ -1000,17 +1019,39 @@ static RumhClass* register_class(int line,const char* name,const char* parent,
 static void class_add_method_gen(RumhClass* c,const char* name,RumhFn fn,
                                  int nparams,int is_gen){
     for(int i=0;i<c->nmethods;i++) if(!strcmp(c->mnames[i],name)){
-        c->mfns[i]=fn;c->mparams[i]=nparams;c->mgens[i]=is_gen;return; }
+        c->mfns[i]=fn;c->mparams[i]=nparams;c->mgens[i]=is_gen;
+        c->mclosures[i]=NULL;return; }
     c->mnames=realloc(c->mnames,(c->nmethods+1)*sizeof(char*));
     c->mfns=realloc(c->mfns,(c->nmethods+1)*sizeof(RumhFn));
     c->mparams=realloc(c->mparams,(c->nmethods+1)*sizeof(int));
     c->mgens=realloc(c->mgens,(c->nmethods+1)*sizeof(int));
+    c->mclosures=realloc(c->mclosures,(c->nmethods+1)*sizeof(Env*));
     c->mnames[c->nmethods]=xstrdup(name);
     c->mfns[c->nmethods]=fn; c->mparams[c->nmethods]=nparams;
-    c->mgens[c->nmethods]=is_gen; c->nmethods++;
+    c->mgens[c->nmethods]=is_gen; c->mclosures[c->nmethods]=NULL;
+    c->nmethods++;
 }
 static void class_add_method(RumhClass* c,const char* name,RumhFn fn,int nparams){
     class_add_method_gen(c,name,fn,nparams,0);
+}
+/* مزخرفة على أسلوب صنف: المغلفة تستقبل نفسه أولاً كالأصلية. */
+static void rumh_class_apply_decorator(Env* e,int line,RumhClass* c,
+                                       const char* method,
+                                       const char* dec_name){
+    for(int i=0;i<c->nmethods;i++) if(!strcmp(c->mnames[i],method)){
+        Value fn={0}; fn.type=9; fn.s=(char*)intern_cached(method,1);
+        fn.fn=c->mfns[i]; fn.closure=e;
+        fn.nparams=c->mparams[i]+1; fn.is_gen=c->mgens[i];
+        Value wrapped=rumh_call(e,line,dec_name,1,fn);
+        if(wrapped.type!=9||wrapped.nparams<1){
+            char buf[512]; snprintf(buf,sizeof buf,
+                "المزخرفة «%s» خاصها ترجع دالة مغلفة.",dec_name);
+            rumh_error(line,buf); }
+        c->mfns[i]=wrapped.fn; c->mparams[i]=wrapped.nparams-1;
+        c->mgens[i]=wrapped.is_gen; c->mclosures[i]=wrapped.closure;
+        return;
+    }
+    rumh_error(line,"ما لقيتش الأسلوب باش نزخرفو.");
 }
 static void collect_fields(RumhClass* c,Map* m){
     if(c->parent)collect_fields(c->parent,m);
@@ -1086,8 +1127,10 @@ static Value rumh_method_value(Env* e,int line,Value self,
             Value full[65]; full[0]=self;
             for(int j=0;j<nargs;j++)full[j+1]=args[j];
             if(c->mgens[i]) return rumh_gen_start_fn(
-                line,c->mfns[i],e,full,nargs+1);
-            return c->mfns[i](e,full,nargs+1,line);
+                line,c->mfns[i],c->mclosures[i]?c->mclosures[i]:e,
+                full,nargs+1);
+            return c->mfns[i](c->mclosures[i]?c->mclosures[i]:e,
+                              full,nargs+1,line);
         }
     char buf[512]; snprintf(buf,sizeof buf,"الصنف ما عندوش دالة «%s».",method);
     rumh_error(line,buf); return v_nil(); }
@@ -1118,8 +1161,10 @@ static Value rumh_method(Env* e,int line,const char* obj,const char* method,int 
             Value full[65]; full[0]=self;
             for(int j=0;j<nargs;j++)full[j+1]=args[j];
             if(c->mgens[i]) return rumh_gen_start_fn(
-                line,c->mfns[i],e,full,nargs+1);
-            return c->mfns[i](e,full,nargs+1,line);
+                line,c->mfns[i],c->mclosures[i]?c->mclosures[i]:e,
+                full,nargs+1);
+            return c->mfns[i](c->mclosures[i]?c->mclosures[i]:e,
+                              full,nargs+1,line);
         }
     char buf[512]; snprintf(buf,sizeof buf,"الصنف ما عندوش دالة «%s».",method);
     rumh_error(line,buf); return v_nil(); }
@@ -1806,6 +1851,16 @@ static int (*p_sqlite3_step)(sqlite3_stmt*);
 static const unsigned char* (*p_sqlite3_column_text)(sqlite3_stmt*,int);
 static int (*p_sqlite3_finalize)(sqlite3_stmt*);
 static int (*p_sqlite3_close)(sqlite3*);
+static int (*p_sqlite3_bind_int64)(sqlite3_stmt*,int,long long);
+static int (*p_sqlite3_bind_double)(sqlite3_stmt*,int,double);
+static int (*p_sqlite3_bind_null)(sqlite3_stmt*,int);
+static int (*p_sqlite3_column_count)(sqlite3_stmt*);
+static const char* (*p_sqlite3_column_name)(sqlite3_stmt*,int);
+static int (*p_sqlite3_column_type)(sqlite3_stmt*,int);
+static long long (*p_sqlite3_column_int64)(sqlite3_stmt*,int);
+static double (*p_sqlite3_column_double)(sqlite3_stmt*,int);
+static const char* (*p_sqlite3_errmsg)(sqlite3*);
+static int (*p_sqlite3_changes)(sqlite3*);
 static int sqlite_load(void){
     if(sqlite_tried) return sqlite_lib!=NULL;
     sqlite_tried=1;
@@ -1820,8 +1875,22 @@ static int sqlite_load(void){
     p_sqlite3_column_text=dlsym(sqlite_lib,"sqlite3_column_text");
     p_sqlite3_finalize=dlsym(sqlite_lib,"sqlite3_finalize");
     p_sqlite3_close=dlsym(sqlite_lib,"sqlite3_close");
+    p_sqlite3_bind_int64=dlsym(sqlite_lib,"sqlite3_bind_int64");
+    p_sqlite3_bind_double=dlsym(sqlite_lib,"sqlite3_bind_double");
+    p_sqlite3_bind_null=dlsym(sqlite_lib,"sqlite3_bind_null");
+    p_sqlite3_column_count=dlsym(sqlite_lib,"sqlite3_column_count");
+    p_sqlite3_column_name=dlsym(sqlite_lib,"sqlite3_column_name");
+    p_sqlite3_column_type=dlsym(sqlite_lib,"sqlite3_column_type");
+    p_sqlite3_column_int64=dlsym(sqlite_lib,"sqlite3_column_int64");
+    p_sqlite3_column_double=dlsym(sqlite_lib,"sqlite3_column_double");
+    p_sqlite3_errmsg=dlsym(sqlite_lib,"sqlite3_errmsg");
+    p_sqlite3_changes=dlsym(sqlite_lib,"sqlite3_changes");
     if(!p_sqlite3_open||!p_sqlite3_prepare||!p_sqlite3_bind_text||!p_sqlite3_step
-       ||!p_sqlite3_column_text||!p_sqlite3_finalize||!p_sqlite3_close){
+       ||!p_sqlite3_column_text||!p_sqlite3_finalize||!p_sqlite3_close
+       ||!p_sqlite3_bind_int64||!p_sqlite3_bind_double||!p_sqlite3_bind_null
+       ||!p_sqlite3_column_count||!p_sqlite3_column_name
+       ||!p_sqlite3_column_type||!p_sqlite3_column_int64
+       ||!p_sqlite3_column_double||!p_sqlite3_errmsg||!p_sqlite3_changes){
         sqlite_lib=NULL; return 0; }
     return 1;
 }
@@ -1909,6 +1978,119 @@ static Value rumh_stored(int line,const char* key){
     return kv_stored(key);
 }
 
+
+/* --- مكتبة القاعدة: SQLite كاملة بـdlopen ---
+   افتح من القاعدة عند «ملف.db» / نفّذ عند ق و «SQL» و وسائط ?
+   استعلم عند ق و «SELECT» و وسائط — قائمة بطاقات بأنواع SQLite.
+   الوسائط تُربط (bind) لا تُدمج في النص، فالحقن مستحيل بها. */
+#define DB_MAX 64
+static sqlite3* db_handles[DB_MAX];
+static void db_require(int line){
+    if(!sqlite_load())
+        rumh_error(line,"مكتبة القاعدة خاصها libsqlite3 وما لقيناهاش في هاد الجهاز.");
+}
+static sqlite3* db_lookup(int line,Value h){
+    long long id=is_num(h)?(long long)as_double(h):0;
+    if(id<1||id>DB_MAX||!db_handles[id-1])
+        rumh_error(line,"هاد مقبض القاعدة ما مفتوحش أو تسدّ.");
+    return db_handles[id-1];
+}
+static void db_fail(int line,sqlite3* db){
+    char buf[1024]; snprintf(buf,sizeof buf,"خطأ في القاعدة: %s",
+        db&&p_sqlite3_errmsg?p_sqlite3_errmsg(db):"سبب مجهول");
+    rumh_error(line,buf);
+}
+static Value rumh_db_open(int line,Value path_v){
+    db_require(line);
+    char* path=value_to_string(path_v);
+    sqlite3* db=NULL;
+    int rc=p_sqlite3_open(path,&db); free(path);
+    if(rc!=0||!db){ if(db)p_sqlite3_close(db);
+        rumh_error(line,"ما قدرتش نفتح قاعدة البيانات. تأكد من المسار."); }
+    for(int i=0;i<DB_MAX;i++) if(!db_handles[i]){
+        db_handles[i]=db; return v_int(i+1); }
+    p_sqlite3_close(db);
+    rumh_error(line,"فتحتي قواعد بزاف في نفس الوقت."); return v_nil();
+}
+static Value rumh_db_close(Value h){
+    long long id=is_num(h)?(long long)as_double(h):0;
+    if(id>=1&&id<=DB_MAX&&db_handles[id-1]){
+        p_sqlite3_close(db_handles[id-1]); db_handles[id-1]=NULL; }
+    return v_nil();
+}
+static void db_bind(int line,sqlite3_stmt* st,Value* params,int n){
+    for(int i=0;i<n;i++){ Value v=params[i]; int rc;
+        if(v.type==0) rc=p_sqlite3_bind_null(st,i+1);
+        else if(v.type==1||v.type==2) rc=p_sqlite3_bind_int64(st,i+1,v.i);
+        else if(v.type==3) rc=p_sqlite3_bind_double(st,i+1,v.d);
+        else { char* t=value_to_string(v);
+            rc=p_sqlite3_bind_text(st,i+1,t,-1,(void(*)(void*))-1);
+            free(t); }
+        if(rc!=0) rumh_error(line,"ما قدرتش نربط وسيطاً في الاستعلام."); }
+}
+static Value db_run(int line,Value h,Value sql_v,int query,
+                    Value* params,int nparams){
+    sqlite3* db=db_lookup(line,h);
+    char* sql=value_to_string(sql_v);
+    const char* tail=sql;
+    Value rows=rumh_list(line,0);
+    int first=1;
+    while(1){
+        while(*tail==' '||*tail=='\t'||*tail=='\n'||*tail=='\r'||*tail==';') tail++;
+        if(!*tail) break;
+        sqlite3_stmt* st=NULL; const char* next=NULL;
+        int rc=p_sqlite3_prepare(db,tail,-1,&st,&next);
+        if(rc!=0||!st){ free(sql); if(st)p_sqlite3_finalize(st); db_fail(line,db); }
+        if(first&&nparams) db_bind(line,st,params,nparams);
+        else if(nparams&&!first){ p_sqlite3_finalize(st); free(sql);
+            rumh_error(line,"الوسائط المربوطة تخدم مع أمر SQL واحد فقط."); }
+        while(1){
+            rc=p_sqlite3_step(st);
+            if(rc==100){ /* صف */
+                if(query){
+                    Value card=rumh_card(line,0);
+                    int cols=p_sqlite3_column_count(st);
+                    for(int c=0;c<cols;c++){
+                        const char* name=p_sqlite3_column_name(st,c);
+                        int type=p_sqlite3_column_type(st,c);
+                        Value val;
+                        if(type==1) val=v_int(p_sqlite3_column_int64(st,c));
+                        else if(type==2) val=v_double(p_sqlite3_column_double(st,c));
+                        else if(type==5) val=v_nil();
+                        else { const unsigned char* t=
+                                p_sqlite3_column_text(st,c);
+                            val=v_str(t?(const char*)t:""); }
+                        map_set(card.map,name?name:"",val);
+                    }
+                    list_push(&rows,card);
+                }
+                continue;
+            }
+            break;
+        }
+        p_sqlite3_finalize(st);
+        if(rc!=101){ free(sql); db_fail(line,db); }
+        tail=next?next:tail+strlen(tail);
+        first=0;
+        if(query) break; /* الاستعلام أمر واحد */
+    }
+    free(sql);
+    if(query) return rows;
+    return v_int(p_sqlite3_changes(db));
+}
+static Value rumh_db_exec(int line,Value h,Value sql,int nparams,...){
+    Value params[64]; va_list ap; va_start(ap,nparams);
+    for(int i=0;i<nparams&&i<64;i++) params[i]=va_arg(ap,Value);
+    va_end(ap);
+    return db_run(line,h,sql,0,params,nparams<64?nparams:64);
+}
+static Value rumh_db_query(int line,Value h,Value sql,int nparams,...){
+    Value params[64]; va_list ap; va_start(ap,nparams);
+    for(int i=0;i<nparams&&i<64;i++) params[i]=va_arg(ap,Value);
+    va_end(ap);
+    return db_run(line,h,sql,1,params,nparams<64?nparams:64);
+}
+
 /* --- الشبكة: libcurl بـdlopen (HTTP+HTTPS+تحويلات)، وإلا مقابس HTTP --- */
 typedef struct { char* buf; size_t len,cap; } StrBuf;
 static size_t curl_write_cb(void* data,size_t size,size_t nmemb,void* user){
@@ -1924,6 +2106,8 @@ static int (*p_curl_easy_setopt)(void*,int,...);
 static int (*p_curl_easy_perform)(void*);
 static int (*p_curl_easy_getinfo)(void*,int,...);
 static void (*p_curl_easy_cleanup)(void*);
+static void* (*p_curl_slist_append)(void*,const char*);
+static void (*p_curl_slist_free_all)(void*);
 static int curl_load(void){
     if(curl_tried) return curl_lib!=NULL;
     curl_tried=1;
@@ -1936,8 +2120,11 @@ static int curl_load(void){
     p_curl_easy_perform=dlsym(curl_lib,"curl_easy_perform");
     p_curl_easy_getinfo=dlsym(curl_lib,"curl_easy_getinfo");
     p_curl_easy_cleanup=dlsym(curl_lib,"curl_easy_cleanup");
+    p_curl_slist_append=dlsym(curl_lib,"curl_slist_append");
+    p_curl_slist_free_all=dlsym(curl_lib,"curl_slist_free_all");
     if(!p_curl_easy_init||!p_curl_easy_setopt||!p_curl_easy_perform
-       ||!p_curl_easy_getinfo||!p_curl_easy_cleanup){ curl_lib=NULL; return 0; }
+       ||!p_curl_easy_getinfo||!p_curl_easy_cleanup
+       ||!p_curl_slist_append||!p_curl_slist_free_all){ curl_lib=NULL; return 0; }
     return 1;
 }
 #define RUMH_CURLOPT_URL 10002
@@ -1949,17 +2136,88 @@ static int curl_load(void){
 #define RUMH_CURLOPT_POSTFIELDSIZE 60
 #define RUMH_CURLOPT_TIMEOUT 13
 #define RUMH_CURLOPT_USERAGENT 10018
+#define RUMH_CURLOPT_HTTPHEADER 10023
+#define RUMH_CURLOPT_HEADERFUNCTION 20079
+#define RUMH_CURLOPT_HEADERDATA 10029
 #define RUMH_CURLINFO_RESPONSE_CODE 2097154
-static Value http_via_curl(int line,const char* url,const char* post_data){
+/* رؤوس الطلب: قائمة نصوص «الاسم: القيمة» أو بطاقة اسم/قيمة.
+   أسطر جديدة داخل رأس ممنوعة (حقن رؤوس). */
+static int header_bad(const char* s){
+    return strchr(s,'\r')||strchr(s,'\n'); }
+static char** http_headers_list(int line,Value headers,int* out_n){
+    *out_n=0;
+    if(headers.type==0) return NULL;
+    char** list=NULL; int n=0,cap=0;
+    #define PUSH_HEADER(txt) do{ if(n>=cap){cap=cap?cap*2:8; \
+        list=realloc(list,cap*sizeof(char*));} list[n++]=(txt); }while(0)
+    if(headers.type==5){
+        for(int i=0;i<headers.list->len;i++){
+            char* h=value_to_string(headers.list->items[i]);
+            if(header_bad(h)||!strchr(h,':')){ free(h);
+                rumh_error(line,"كل رأس خاصو يكون بحال «الاسم: القيمة» بلا سطر جديد."); }
+            PUSH_HEADER(h);
+        }
+    } else if(headers.type==6||headers.type==7){
+        for(int i=0;i<headers.map->len;i++){
+            char* val=value_to_string(headers.map->vals[i]);
+            const char* key=headers.map->keys[i];
+            if(header_bad(key)||header_bad(val)||strchr(key,':')){ free(val);
+                rumh_error(line,"اسم الرأس أو قيمته فيه حرف ممنوع."); }
+            char* h=malloc(strlen(key)+strlen(val)+3);
+            sprintf(h,"%s: %s",key,val); free(val);
+            PUSH_HEADER(h);
+        }
+    } else {
+        rumh_error(line,"الرؤوس خاصها قائمة نصوص أو بطاقة.");
+    }
+    #undef PUSH_HEADER
+    *out_n=n; return list;
+}
+static void http_headers_free(char** list,int n){
+    for(int i=0;i<n;i++) free(list[i]); free(list); }
+typedef struct { Value headers; } HeaderSink;
+static size_t curl_header_cb(void* data,size_t size,size_t nmemb,void* user){
+    HeaderSink* sink=user; size_t n=size*nmemb;
+    char* line=malloc(n+1); memcpy(line,data,n); line[n]=0;
+    while(n&&(line[n-1]=='\n'||line[n-1]=='\r')) line[--n]=0;
+    if(!strncmp(line,"HTTP/",5)){
+        /* كتلة جديدة (تحويل): الرؤوس السابقة تُنسى */
+        sink->headers=rumh_list(0,0);
+    } else if(n&&strchr(line,':')){
+        list_push(&sink->headers,v_str(line));
+    }
+    free(line); return size*nmemb;
+}
+static Value http_result(int line,long status,char* body,Value headers,
+                         int full){
+    if(!full&&status>=400){ free(body); char buf[256];
+        snprintf(buf,sizeof buf,"الخادم رجّع خطأ %ld.",status);
+        rumh_error(line,buf); }
+    if(!full) return v_str_own(body?body:xstrdup(""));
+    Value card=rumh_card(line,0);
+    map_set(card.map,"الحالة",v_int(status));
+    map_set(card.map,"النص",v_str_own(body?body:xstrdup("")));
+    map_set(card.map,"الرؤوس",headers);
+    return card;
+}
+static Value http_via_curl(int line,const char* url,const char* post_data,
+                           char** req_headers,int n_headers,int full){
     void* c=p_curl_easy_init();
     if(!c) rumh_error(line,"ما قدرتش نبدا الاتصال بالشبكة.");
     StrBuf b={0};
+    HeaderSink sink; sink.headers=rumh_list(line,0);
     p_curl_easy_setopt(c,RUMH_CURLOPT_URL,url);
     p_curl_easy_setopt(c,RUMH_CURLOPT_WRITEFUNCTION,curl_write_cb);
     p_curl_easy_setopt(c,RUMH_CURLOPT_WRITEDATA,&b);
+    p_curl_easy_setopt(c,RUMH_CURLOPT_HEADERFUNCTION,curl_header_cb);
+    p_curl_easy_setopt(c,RUMH_CURLOPT_HEADERDATA,&sink);
     p_curl_easy_setopt(c,RUMH_CURLOPT_FOLLOWLOCATION,1L);
     p_curl_easy_setopt(c,RUMH_CURLOPT_TIMEOUT,10L);
-    p_curl_easy_setopt(c,RUMH_CURLOPT_USERAGENT,"RUMH/1.0");
+    p_curl_easy_setopt(c,RUMH_CURLOPT_USERAGENT,"RUMH/1.4");
+    void* slist=NULL;
+    for(int i=0;i<n_headers;i++)
+        slist=p_curl_slist_append(slist,req_headers[i]);
+    if(slist) p_curl_easy_setopt(c,RUMH_CURLOPT_HTTPHEADER,slist);
     if(post_data){
         p_curl_easy_setopt(c,RUMH_CURLOPT_POST,1L);
         p_curl_easy_setopt(c,RUMH_CURLOPT_POSTFIELDS,post_data);
@@ -1968,13 +2226,11 @@ static Value http_via_curl(int line,const char* url,const char* post_data){
     int rc=p_curl_easy_perform(c);
     long status=0;
     p_curl_easy_getinfo(c,RUMH_CURLINFO_RESPONSE_CODE,&status);
+    if(slist) p_curl_slist_free_all(slist);
     p_curl_easy_cleanup(c);
     if(rc!=0){ free(b.buf);
         rumh_error(line,"ما قدرتش نتصل بالرابط. تأكد من الرابط والاتصال."); }
-    if(status>=400){ free(b.buf); char buf[256];
-        snprintf(buf,sizeof buf,"الخادم رجّع خطأ %ld.",status);
-        rumh_error(line,buf); }
-    return v_str_own(b.buf?b.buf:xstrdup(""));
+    return http_result(line,status,b.buf,sink.headers,full);
 }
 static char* dechunk(const char* body){
     size_t cap=strlen(body)+1,len=0; char* out=malloc(cap);
@@ -1987,7 +2243,9 @@ static char* dechunk(const char* body){
         while(*p=='\r'||*p=='\n')p++; }
     out[len]=0; return out;
 }
-static Value http_via_socket(int line,const char* url,const char* post_data,int depth){
+static Value http_via_socket(int line,const char* url,const char* post_data,
+                             char** req_headers,int n_headers,int full,
+                             int depth){
     if(!strncmp(url,"https://",8))
         rumh_error(line,"HTTPS خاصو مكتبة libcurl وما لقيناهاش في هاد الجهاز. HTTP خدام.");
     if(strncmp(url,"http://",7))
@@ -2018,19 +2276,32 @@ static Value http_via_socket(int line,const char* url,const char* post_data,int 
     }
     freeaddrinfo(res);
     if(sock<0) rumh_error(line,"ما قدرتش نتصل بالخادم.");
-    char req[8192];
+    StrBuf req={0};
+    char head[4096];
     if(post_data)
-        snprintf(req,sizeof req,
-            "POST %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: RUMH/1.0\r\n"
+        snprintf(head,sizeof head,
+            "POST %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: RUMH/1.4\r\n"
             "Content-Type: text/plain; charset=utf-8\r\n"
-            "Content-Length: %zu\r\nConnection: close\r\n\r\n%s",
-            path,hostport,strlen(post_data),post_data);
+            "Content-Length: %zu\r\n",path,hostport,strlen(post_data));
     else
-        snprintf(req,sizeof req,
-            "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: RUMH/1.0\r\n"
-            "Connection: close\r\n\r\n",path,hostport);
-    if(send(sock,req,strlen(req),0)<0){ close(sock);
-        rumh_error(line,"ما قدرتش نصيفط الطلب."); }
+        snprintf(head,sizeof head,
+            "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: RUMH/1.4\r\n",
+            path,hostport);
+    curl_write_cb(head,1,strlen(head),&req);
+    for(int i=0;i<n_headers;i++){
+        curl_write_cb(req_headers[i],1,strlen(req_headers[i]),&req);
+        curl_write_cb("\r\n",1,2,&req);
+    }
+    curl_write_cb("Connection: close\r\n\r\n",1,21,&req);
+    if(post_data) curl_write_cb((void*)post_data,1,strlen(post_data),&req);
+    size_t sent=0;
+    while(sent<req.len){
+        ssize_t w=send(sock,req.buf+sent,req.len-sent,0);
+        if(w<=0){ close(sock); free(req.buf);
+            rumh_error(line,"ما قدرتش نصيفط الطلب."); }
+        sent+=(size_t)w;
+    }
+    free(req.buf);
     StrBuf b={0}; char chunk[4096]; ssize_t n;
     while((n=recv(sock,chunk,sizeof chunk,0))>0){
         if(b.len+n+1>b.cap){ while(b.len+n+1>b.cap)b.cap=b.cap?b.cap*2:8192;
@@ -2043,6 +2314,17 @@ static Value http_via_socket(int line,const char* url,const char* post_data,int 
     char* split=strstr(b.buf,"\r\n\r\n");
     char* headers_end=split?split:b.buf;
     char* body=split?split+4:b.buf;
+    Value resp_headers=rumh_list(line,0);
+    for(char* p=b.buf;p<headers_end;){
+        char* e=strstr(p,"\r\n"); if(!e||e>headers_end)e=headers_end;
+        if(p!=b.buf&&e>p){
+            char* h=malloc(e-p+1); memcpy(h,p,e-p); h[e-p]=0;
+            if(strchr(h,':')) list_push(&resp_headers,v_str(h));
+            free(h);
+        }
+        if(e>=headers_end) break;
+        p=e+2;
+    }
     if((status==301||status==302||status==303||status==307||status==308)
        && depth<5){
         char* loc=NULL;
@@ -2060,33 +2342,53 @@ static Value http_via_socket(int line,const char* url,const char* post_data,int 
             else snprintf(next,sizeof next,"http://%s/%s",hostport,loc);
             free(loc); free(b.buf);
             return http_via_socket(line,next,
-                status==303?NULL:post_data,depth+1);
+                status==303?NULL:post_data,req_headers,n_headers,full,
+                depth+1);
         }
     }
-    if(status>=400){ free(b.buf); char buf[256];
-        snprintf(buf,sizeof buf,"الخادم رجّع خطأ %d.",status);
-        rumh_error(line,buf); }
     int chunked=0;
     for(char* p=b.buf;p<headers_end;p++)
         if(!strncasecmp(p,"Transfer-Encoding:",18)&&strcasestr(p,"chunked")
            &&strcasestr(p,"chunked")<headers_end) chunked=1;
-    Value r;
-    if(chunked){ char* plain=dechunk(body); r=v_str_own(plain); }
-    else r=v_str(body);
+    char* plain=chunked?dechunk(body):xstrdup(body);
     free(b.buf);
-    return r;
+    return http_result(line,status,plain,resp_headers,full);
 }
-static Value rumh_fetch(int line,Value url_v){
+static Value http_request(int line,Value url_v,const char* post_data,
+                          Value headers,int full){
     char* url=value_to_string(url_v);
-    Value r = curl_load() ? http_via_curl(line,url,NULL)
-                          : http_via_socket(line,url,NULL,0);
+    int n_headers=0;
+    char** req_headers=http_headers_list(line,headers,&n_headers);
+    Value r = curl_load()
+        ? http_via_curl(line,url,post_data,req_headers,n_headers,full)
+        : http_via_socket(line,url,post_data,req_headers,n_headers,full,0);
+    http_headers_free(req_headers,n_headers);
     free(url); return r;
 }
+static Value rumh_fetch(int line,Value url_v){
+    return http_request(line,url_v,NULL,v_nil(),0);
+}
+static Value rumh_fetch_headers(int line,Value url_v,Value headers){
+    return http_request(line,url_v,NULL,headers,0);
+}
+static Value rumh_fetch_full(int line,Value url_v,Value headers){
+    return http_request(line,url_v,NULL,headers,1);
+}
+static Value rumh_send_headers(int line,Value url_v,Value data_v,
+                               Value headers){
+    char* data=value_to_string(data_v);
+    Value r=http_request(line,url_v,data,headers,0);
+    free(data); return r;
+}
+static Value rumh_send_full(int line,Value url_v,Value data_v,Value headers){
+    char* data=value_to_string(data_v);
+    Value r=http_request(line,url_v,data,headers,1);
+    free(data); return r;
+}
 static void rumh_send(int line,Value v,Value url_v){
-    char* data=value_to_string(v); char* url=value_to_string(url_v);
-    Value r = curl_load() ? http_via_curl(line,url,data)
-                          : http_via_socket(line,url,data,0);
-    free(r.s); free(data); free(url);
+    char* data=value_to_string(v);
+    Value r=http_request(line,url_v,data,v_nil(),0);
+    free(r.s); free(data);
 }
 
 /* ===== خادم HTTP أصلي — عملية فرعية لكل اتصال ===== */

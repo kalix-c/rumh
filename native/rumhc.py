@@ -89,7 +89,7 @@ def _node_refs(nd):
         return {a["name"]}, {a["name"]}, set()
     if k == "method_call":
         return (set() if a["obj"] in LIBS else {a["obj"]}), set(), set()
-    if k in ("field", "dynamic_field", "set_field"):
+    if k in ("field", "dynamic_field", "set_field", "set_dynamic"):
         return ({a["obj"]} if isinstance(a["obj"], str) else set(),
                 set(), set())
     if k in ("upper", "lower", "list_append", "list_remove",
@@ -351,6 +351,8 @@ class Compiler:
         if k == "or":
             return (f"({{Value _t={self.expr(a['left'])};"
                     f"truthy(_t)?v_bool(1):v_bool(truthy({self.expr(a['right'])}));}})")
+        if k == "keys":
+            return f"rumh_card_keys({line},{self.expr(a['value'])})"
         if k == "builtin":
             return f"rumh_builtin({line},{cstr(a['name'])},{self.expr(a['value'])})"
         if k == "index":
@@ -768,6 +770,13 @@ class Compiler:
                         f"{cstr(a['field'])},{self.expr(a['value'])});"]
             return [f"{pad}rumh_set_field(env,{line},{cstr(a['obj'])},"
                     f"{cstr(a['field'])},{self.expr(a['value'])});"]
+        if k == "set_dynamic":
+            if a["obj"] in self.slots:
+                return [f"{pad}rumh_set_dynamic_value({line},"
+                        f"{self._read_name(a['obj'], line)},"
+                        f"{self.expr(a['key'])},{self.expr(a['value'])});"]
+            return [f"{pad}rumh_set_dynamic(env,{line},{cstr(a['obj'])},"
+                    f"{self.expr(a['key'])},{self.expr(a['value'])});"]
         if k == "augment":
             op = "+" if a["sign"] > 0 else "-"
             if a["name"] in self.slots:

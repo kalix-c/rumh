@@ -641,8 +641,19 @@ static void rumh_list_append(Env* e,int line,const char* name,Value item){
     Value v=env_get(e,name,line); if(v.type!=5)rumh_error(line,"أضف خاصها قائمة.");
     list_push(&v,item);
 }
+static int rumh_map_delete_field(Map* m,const char* field);
+static void rumh_delete_dynamic(int line,Value v,Value item){
+    char* k=value_to_string(item);
+    if(!rumh_map_delete_field(v.map,k)){
+        char buf[512]; snprintf(buf,sizeof buf,
+            "المعلومة «%s» ما كايناش في البطاقة. تأكد منها قبل الحذف.",k);
+        free(k); rumh_error(line,buf); }
+    free(k);
+}
 static void rumh_list_remove(Env* e,int line,const char* name,Value item){
-    Value v=env_get(e,name,line); if(v.type!=5)rumh_error(line,"احذف خاصها قائمة.");
+    Value v=env_get(e,name,line);
+    if(v.type==6||v.type==7){ rumh_delete_dynamic(line,v,item); return; }
+    if(v.type!=5)rumh_error(line,"احذف خاصها قائمة.");
     for(int i=0;i<v.list->len;i++) if(values_equal(v.list->items[i],item)){
         memmove(&v.list->items[i],&v.list->items[i+1],(v.list->len-i-1)*sizeof(Value));
         v.list->len--; return; }
@@ -668,6 +679,7 @@ static void rumh_append_last(Env* e,int line){
     list_push(&target,env_get(e,"آخر_قيمة",line));
 }
 static void rumh_list_remove_value(int line,Value v,Value item){
+    if(v.type==6||v.type==7){ rumh_delete_dynamic(line,v,item); return; }
     if(v.type!=5)rumh_error(line,"احذف خاصها قائمة.");
     for(int i=0;i<v.list->len;i++) if(values_equal(v.list->items[i],item)){
         memmove(&v.list->items[i],&v.list->items[i+1],(v.list->len-i-1)*sizeof(Value));
@@ -1136,6 +1148,30 @@ static void rumh_map_set_field(Map* m,const char* field,Value val){
     }
     map_set(m,field,val);
 }
+/* حذف معلومة بمفتاح ديناميكي، بنفس حلّ أل كما في القراءة/الكتابة */
+static int rumh_map_delete_field(Map* m,const char* field){
+    const char* cands[3]; int n=0;
+    cands[n++]=field;
+    char* alt=malloc(strlen(field)+5);
+    if(!strncmp(field,"ال",4)&&field[4]) cands[n++]=field+4;
+    else { strcpy(alt,"ال"); strcat(alt,field); cands[n++]=alt; }
+    int done=0;
+    for(int c=0;c<n&&!done;c++){
+        const char* key=intern_cached(cands[c],0);
+        if(!key)continue;
+        for(int i=0;i<m->len;i++) if(m->keys[i]==key){
+            memmove(&m->keys[i],&m->keys[i+1],(m->len-i-1)*sizeof(char*));
+            memmove(&m->vals[i],&m->vals[i+1],(m->len-i-1)*sizeof(Value));
+            m->len--; done=1; break; }
+    }
+    free(alt); return done;
+}
+static Value rumh_card_keys(int line,Value v){
+    if(v.type!=6&&v.type!=7)rumh_error(line,"«مفاتيح» خاصها بطاقة.");
+    Value r=rumh_list(line,0);
+    for(int i=0;i<v.map->len;i++)list_push(&r,v_str(v.map->keys[i]));
+    return r;
+}
 static Value rumh_field(Env* e,int line,const char* obj,const char* field){
     Value v=env_get(e,obj,line);
     if(v.type==6||v.type==7){ Value t;
@@ -1165,6 +1201,12 @@ static void rumh_set_field(Env* e,int line,const char* obj,const char* field,Val
     if(v.type==6||v.type==7){ rumh_map_set_field(v.map,field,val); return; }
     rumh_error(line,"هاد القيمة ما عندهاش معلومات.");
 }
+static void rumh_set_dynamic_value(int line,Value v,Value key,Value val){
+    char* k=value_to_string(key);
+    if(v.type==6||v.type==7){ rumh_map_set_field(v.map,k,val); free(k); return; }
+    free(k); rumh_error(line,"هاد القيمة ما عندهاش معلومات."); }
+static void rumh_set_dynamic(Env* e,int line,const char* obj,Value key,Value val){
+    rumh_set_dynamic_value(line,env_get(e,obj,line),key,val); }
 static Value rumh_method_value(Env* e,int line,Value self,
                                const char* method,int nargs,...){
     Value args[64]; va_list ap; va_start(ap,nargs);

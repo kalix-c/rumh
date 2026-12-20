@@ -32,7 +32,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
-__version__ = "2.4.0"
+__version__ = "2.5.0"
 
 # ---------------------------------------------------------------- التطبيع
 _DIACRITICS = re.compile(r"[ً-ٰٟـ]")
@@ -132,6 +132,14 @@ STDLIB_PATTERNS = [
     ("تصفية الجدول حسب العمود", 3),
     ("تجميع الجدول حسب العمود", 2),
     ("ترتيب الجدول حسب العمود", 2),
+    ("تحقق من البريد", 1),
+    ("تحقق من الرابط", 1),
+    ("تحقق من الهاتف المغربي", 1),
+    ("تحقق من الرقم", 1),
+    ("تنظيف النص", 1),
+    ("تجميع النقاط في مجموعات", 2),
+    ("تصنيف أقرب جار", 2),
+    ("تصنيف بأقرب الجيران", 3),
 ]
 
 
@@ -809,6 +817,12 @@ class ExprParser:
             return self.n("builtin", name="max", value=self.parse_factor())
         if self.accept("أصغر", "قيمة", "في"):
             return self.n("builtin", name="min", value=self.parse_factor())
+        if (tok.norm == normalize("مفاتيح")
+                and self._can_start_arg(self.peek(1))):
+            # مفاتيح البطاقة: قائمة مفاتيحها بترتيب الإدخال.
+            # بلا وسيط بعدها تبقى «مفاتيح» اسم متغير عادياً.
+            self.pos += 1
+            return self.n("keys", value=self.parse_atom())
         if self.accept("طول"):
             return self.n("builtin", name="len", value=self.parse_factor())
         if self.accept("مجموع"):
@@ -1204,6 +1218,11 @@ class Parser:
         (ضع 16 في عمر التلميذ)."""
         n = lambda kind, **a: node(kind, line, **a)  # noqa: E731
         name = p.expect_name("اسم المتغير")
+        if p.accept("عند"):
+            # ضع القيمة في البطاقة عند المفتاح: مفتاح ديناميكي
+            key = p.parse()
+            p.ensure_end()
+            return n("set_dynamic", obj=name, key=key, value=value)
         if p.accept("من"):
             obj = p.expect_name("اسم البطاقة أو الشيء")
             p.ensure_end()
@@ -3163,6 +3182,12 @@ class Interpreter:
                         f"«{name}» ماشي قائمة باش نضيف فيها.",
                         nd.raw)
                 target.append(env.get("آخر_قيمة", nd))
+            elif kind == "set_dynamic":
+                value = self.evaluate(a["value"], env)
+                key = self.evaluate(a["key"], env)
+                obj = env.get(a["obj"], nd)
+                self._set_field(nd, obj, str(key), value)
+                self._remember(env, value)
             elif kind == "set_field":
                 value = self.evaluate(a["value"], env)
                 obj = (self.evaluate(a["obj"], env)
@@ -3294,10 +3319,23 @@ class Interpreter:
             elif kind in ("list_append", "list_remove", "list_sort",
                           "list_reverse"):
                 target = env.get(a["name"], nd)
-                if not isinstance(target, list):
+                if kind == "list_remove" and isinstance(
+                        target, (dict, RumhObject)):
+                    # احذف المفتاح من البطاقة: حذف معلومة بمفتاح ديناميكي
+                    key = str(self.evaluate(a["value"], env))
+                    fields = (target if isinstance(target, dict)
+                              else target.fields)
+                    found = self._field_key(fields, key)
+                    if found is None:
+                        raise RumhRuntimeError(
+                            nd.line,
+                            f"المعلومة «{key}» ما كايناش في البطاقة. "
+                            "تأكد منها قبل الحذف.", nd.raw)
+                    del fields[found]
+                elif not isinstance(target, list):
                     raise RumhRuntimeError(
                         nd.line, f"«{a['name']}» ماشي قائمة.", nd.raw)
-                if kind == "list_append":
+                elif kind == "list_append":
                     target.append(self.evaluate(a["value"], env))
                 elif kind == "list_remove":
                     value = self.evaluate(a["value"], env)
@@ -3934,6 +3972,14 @@ class Interpreter:
                 return None if item is _GEN_DONE else item
             if kind == "card":
                 return {k: self.evaluate(v, env) for k, v in a["pairs"]}
+            if kind == "keys":
+                obj = self.evaluate(a["value"], env)
+                if isinstance(obj, dict):
+                    return list(obj.keys())
+                if isinstance(obj, RumhObject):
+                    return list(obj.fields.keys())
+                raise RumhRuntimeError(
+                    nd.line, "«مفاتيح» خاصها بطاقة.", nd.raw)
             if kind == "binop":
                 left = self.evaluate(a["left"], env)
                 right = self.evaluate(a["right"], env)

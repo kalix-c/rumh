@@ -1575,7 +1575,7 @@ class TestNative(unittest.TestCase):
             self.assertEqual(run.stdout, expected, "evaluator")
 
     def test_release_tarball_install_and_run(self):
-        # make release ينتج rumh-2.4.0.tar.gz؛ استخراج وتثبيت في
+        # make release ينتج rumh-2.5.0.tar.gz؛ استخراج وتثبيت في
         # PREFIX مؤقت وبناء مثال بالمثبّت نفسه (مترجم ذاتي افتراضياً)
         with tempfile.TemporaryDirectory() as tmp:
             dist = os.path.join(tmp, "dist")
@@ -1584,7 +1584,7 @@ class TestNative(unittest.TestCase):
                 capture_output=True, text=True, timeout=120)
             self.assertEqual(make.returncode, 0,
                              make.stdout + make.stderr)
-            tarball = os.path.join(dist, "rumh-2.4.0.tar.gz")
+            tarball = os.path.join(dist, "rumh-2.5.0.tar.gz")
             self.assertTrue(os.path.isfile(tarball))
             extract = os.path.join(tmp, "extract")
             os.makedirs(extract)
@@ -1594,7 +1594,7 @@ class TestNative(unittest.TestCase):
             self.assertEqual(untar.returncode, 0, untar.stderr)
             prefix = os.path.join(tmp, "prefix")
             install = subprocess.run(
-                [os.path.join(extract, "rumh-2.4.0", "install.sh"),
+                [os.path.join(extract, "rumh-2.5.0", "install.sh"),
                  "--prefix", prefix],
                 capture_output=True, text=True, timeout=60)
             self.assertEqual(install.returncode, 0,
@@ -1603,7 +1603,7 @@ class TestNative(unittest.TestCase):
             version = subprocess.run([rumh, "version"],
                                      capture_output=True, text=True,
                                      timeout=60)
-            self.assertEqual(version.stdout.strip(), "رُمح RUMH 2.4.0")
+            self.assertEqual(version.stdout.strip(), "رُمح RUMH 2.5.0")
             src = os.path.join(tmp, "hello.rumh")
             with open(src, "w", encoding="utf-8") as fh:
                 fh.write("دالة مربع تأخذ العدد\n"
@@ -2203,6 +2203,89 @@ class TestNative(unittest.TestCase):
                          "سارة,الدار البيضاء,9\nعمر,الرباط,7\n"
                          "ليلى,الدار البيضاء,20\n")
             prog = os.path.join(tmp, "بيانات24.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(tmp, prog, expected)
+
+    def test_dynamic_keys_validation_ml_all_layers(self):
+        # مفاتيح بطاقة ديناميكية (كتابة/قراءة/حذف/مفاتيح) بأسلوب
+        # الرسالة، ومكتبتا تحقق وتعلم آلي برُمح، في الطبقات الأربع
+        src = (
+            'إلى الكمبيوتر.\n'
+            'ضع بطاقة فارغة في التلميذ.\n'
+            'ضع «الاسم» في المفتاح.\n'
+            'من فضلك ضع «يوسف» في التلميذ عند المفتاح.\n'
+            'ثم ضع 15 في التلميذ عند «العمر».\n'
+            'اطبع قيمة المفتاح من التلميذ ثم قيمة «العمر» من التلميذ.\n'
+            'اطبع مفاتيح التلميذ ثم طول مفاتيح التلميذ.\n'
+            'ضع «سارة» في التلميذ عند المفتاح.\n'
+            'اطبع الاسم من التلميذ ثم مفاتيح التلميذ.\n'
+            'احذف المفتاح من التلميذ.\n'
+            'اطبع مفاتيح التلميذ.\n'
+            'حاول.\n'
+            'احذف «المدينة» من التلميذ.\n'
+            'اطبع «ما خاصوش».\n'
+            'وإذا وقع خطأ.\n'
+            'اطبع «حذف مفقود يلتقط».\n'
+            'نهاية المحاولة.\n'
+            'وشكراً.\n'
+        )
+        expected = "يوسف 15\n['الاسم', 'العمر'] 2\nسارة ['الاسم', 'العمر']\n['العمر']\nحذف مفقود يلتقط\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "ديناميكي.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(tmp, prog, expected)
+        src = (
+            'استورد ملف «تحقق»\n'
+            'اطبع استدعِ تحقق من البريد «youssef.ben-ali+test@example.co.ma» ثم استدعِ تحقق من البريد «youssef@example» ثم استدعِ تحقق من البريد «youssef@@example.com» ثم استدعِ تحقق من البريد «.youssef@example.com» ثم استدعِ تحقق من البريد «youssef@exam ple.com»\n'
+            'اطبع استدعِ تحقق من الرابط «https://www.example.com:8443/path?q=1» ثم استدعِ تحقق من الرابط «http://localhost:8000/» ثم استدعِ تحقق من الرابط «ftp://example.com» ثم استدعِ تحقق من الرابط «https://example» ثم استدعِ تحقق من الرابط «https://example.com:abc»\n'
+            'اطبع استدعِ تحقق من الهاتف المغربي «0612345678» ثم استدعِ تحقق من الهاتف المغربي «+212 612-345-678» ثم استدعِ تحقق من الهاتف المغربي «00212712345678» ثم استدعِ تحقق من الهاتف المغربي «0512345678» ثم استدعِ تحقق من الهاتف المغربي «0812345678» ثم استدعِ تحقق من الهاتف المغربي «061234567»\n'
+            'اطبع استدعِ تحقق من الرقم «-12.5» ثم استدعِ تحقق من الرقم «42» ثم استدعِ تحقق من الرقم «12.5.3» ثم استدعِ تحقق من الرقم «abc» ثم استدعِ تحقق من الرقم «-» ثم استدعِ تحقق من الرقم «12.»\n'
+            'اطبع استدعِ تنظيف النص «  مرحبا   بالعالم  \\n  من رُمح  »\n'
+            'استورد ملف «تعلم_آلي»\n'
+            'ضع قائمة فارغة في النقاط\n'
+            'ضع قائمة فيها 0 ثم 0 في نقطة\n'
+            'أضف نقطة إلى النقاط\n'
+            'ضع قائمة فيها 0 ثم 2 في نقطة\n'
+            'أضف نقطة إلى النقاط\n'
+            'ضع قائمة فيها 10 ثم 10 في نقطة\n'
+            'أضف نقطة إلى النقاط\n'
+            'ضع قائمة فيها 10 ثم 12 في نقطة\n'
+            'أضف نقطة إلى النقاط\n'
+            'ضع استدعِ تجميع النقاط في مجموعات النقاط و 2 في النتيجة\n'
+            'لكل مجموعة في المجموعات من النتيجة\n'
+            'اطبع طول مجموعة ثم مجموعة\n'
+            'نهاية التكرار\n'
+            'اطبع المراكز من النتيجة ثم التكرارات من النتيجة\n'
+            'ضع قائمة فارغة في الأمثلة\n'
+            'ضع قائمة فيها 0 ثم 0 في نقطة_مثال\n'
+            'ضع بطاقة فيها النقطة نقطة_مثال ثم التصنيف «قريب» في مثال\n'
+            'أضف مثال إلى الأمثلة\n'
+            'ضع قائمة فيها 0 ثم 3 في نقطة_مثال\n'
+            'ضع بطاقة فيها النقطة نقطة_مثال ثم التصنيف «قريب» في مثال\n'
+            'أضف مثال إلى الأمثلة\n'
+            'ضع قائمة فيها 10 ثم 10 في نقطة_مثال\n'
+            'ضع بطاقة فيها النقطة نقطة_مثال ثم التصنيف «بعيد» في مثال\n'
+            'أضف مثال إلى الأمثلة\n'
+            'ضع قائمة فيها 10 ثم 13 في نقطة_مثال\n'
+            'ضع بطاقة فيها النقطة نقطة_مثال ثم التصنيف «بعيد» في مثال\n'
+            'أضف مثال إلى الأمثلة\n'
+            'ضع قائمة فيها 1 ثم 10 في نقطة_مثال\n'
+            'ضع بطاقة فيها النقطة نقطة_مثال ثم التصنيف «بعيد» في مثال\n'
+            'أضف مثال إلى الأمثلة\n'
+            'اطبع استدعِ تصنيف أقرب جار الأمثلة و قائمة فيها 1 ثم 1\n'
+            'اطبع استدعِ تصنيف بأقرب الجيران الأمثلة و قائمة فيها 1 ثم 1 و 3\n'
+            'اطبع استدعِ تصنيف بأقرب الجيران الأمثلة و قائمة فيها 9 ثم 11 و 3\n'
+            'حاول\n'
+            'اطبع استدعِ تجميع النقاط في مجموعات النقاط و 9\n'
+            'وإذا وقع خطأ\n'
+            'اطبع «عدد مجموعات خاطئ يلتقط»\n'
+            'نهاية المحاولة\n'
+        )
+        expected = 'صحيح خطأ خطأ خطأ خطأ\nصحيح صحيح خطأ خطأ خطأ\nصحيح صحيح صحيح صحيح خطأ خطأ\nصحيح صحيح خطأ خطأ خطأ خطأ\nمرحبا بالعالم من رُمح\n2 [[0, 0], [0, 2]]\n2 [[10, 10], [10, 12]]\n[[0.0, 1.0], [10.0, 11.0]] 3\nقريب\nقريب\nبعيد\nعدد مجموعات خاطئ يلتقط\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "تحقق_وتعلم.rumh")
             with open(prog, "w", encoding="utf-8") as fh:
                 fh.write(src)
             self._run_all_layers(tmp, prog, expected)

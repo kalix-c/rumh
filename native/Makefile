@@ -1,6 +1,6 @@
 # رُمح RUMH — أمر واحد
 PREFIX ?= /usr/local
-VERSION := 1.4.0
+VERSION := 1.6.0
 DIST ?= dist
 
 .PHONY: test install release

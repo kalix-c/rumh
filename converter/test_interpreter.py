@@ -229,7 +229,7 @@ class TestModules(unittest.TestCase):
             result = run_rumh(
                 "استورد ملف «helpers.rumh»\n"
                 "استورد ملف «حساب»\n"
-                "اطبع ضعف عند 21 ثم عاملي عند 5\n",
+                "اطبع ضعف عند 21 ثم استدعِ حساب عاملي العدد 5\n",
                 base_dir=tmp)
             self.assertEqual(result.stdout, "42 120\n")
             with open(os.path.join(tmp, "a.rumh"), "w", encoding="utf-8") as fh:
@@ -272,9 +272,9 @@ class TestServerNamespaceStdlib(unittest.TestCase):
             result = run_rumh(
                 "استورد ملف «ملفات» باسم ملفات\n"
                 "استورد ملف «وقت» باسم وقت\n"
-                f"اكتب_في_ملف من ملفات عند «{path}» و «سلام»\n"
-                f"اطبع اقرأ_ملف من ملفات عند «{path}»\n"
-                "اطبع تاريخ_اليوم من وقت عند\n")
+                f"كتابة_النص_في_ملف من ملفات عند «{path}» و «سلام»\n"
+                f"اطبع قراءة_محتوى_ملف من ملفات عند «{path}»\n"
+                "اطبع معرفة_تاريخ_اليوم من وقت عند\n")
             lines = result.stdout.splitlines()
             self.assertEqual(lines[0], "سلام")
             self.assertRegex(lines[1], r"^\d{4}-\d{2}-\d{2}$")

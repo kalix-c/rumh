@@ -306,28 +306,106 @@ def package_command(rest) -> int:
     return 2
 
 
-OPENERS = ("إذا", "لكل", "كرر", "طالما", "دالة", "حاول", "صنف", "خادم")
+OPENERS = ("إذا", "لكل", "كرر", "طالما", "دالة", "حاول", "صنف", "خادم",
+           "طابق")
+REPL_KEYWORDS = (
+    "ضع اطبع إذا وإلا إذن لكل من إلى في كرر مرات طالما نهاية الشرط "
+    "التكرار الدالة دالة تأخذ أرجع حاول وإذا وقع خطأ المحاولة صنف عنده "
+    "جديد يرث اسأل وضع الجواب قائمة فيها بطاقة ثم زائد ناقص مضروب "
+    "مقسوم أكبر أصغر يساوي مختلف صحيح خطأ لاشيء استعمل مكتبة استورد "
+    "ملف باسم خادم على المنفذ عند طلب أرجع صفحة عنوانها طول مجموع "
+    "تقريب مطلق اخرج تابع زد نقص بمقدار اخرج :مساعدة").split()
+REPL_HELP = (
+    "أوامر الوضع التفاعلي:\n"
+    "  :مساعدة   هاد المساعدة\n"
+    "  اخرج      الخروج\n"
+    "اكتب تعليمات رُمح سطراً سطراً؛ الكتل (إذا/لكل/دالة...) تكمل "
+    "بموجّه «...» حتى «نهاية ...».\n"
+    "لصق عدة أسطر يخدم: تُنفَّذ بالترتيب. Tab يكمل الكلمات المفتاحية "
+    "والأسماء المعرّفة، والسجل يتحفظ في ~/.rumh_history "
+    "(أو RUMH_HISTORY).")
+
+
+def _repl_setup(interp) -> str:
+    """سجل محفوظ وإكمال Tab بالكلمات المفتاحية والأسماء المعرّفة."""
+    history = os.environ.get(
+        "RUMH_HISTORY",
+        os.path.join(os.path.expanduser("~"), ".rumh_history"))
+    try:
+        import readline
+    except ImportError:
+        return history
+    try:
+        readline.read_history_file(history)
+    except (OSError, IOError):
+        pass
+    readline.set_history_length(1000)
+
+    def completer(text, state):
+        names = list(REPL_KEYWORDS)
+        try:
+            names += list(interp.globals.vars)
+        except Exception:
+            pass
+        matches = [w for w in dict.fromkeys(names)
+                   if w.startswith(text)]
+        return matches[state] if state < len(matches) else None
+
+    readline.set_completer(completer)
+    readline.set_completer_delims(" \t\n")
+    try:
+        readline.parse_and_bind("tab: complete")
+    except Exception:
+        pass
+    return history
+
+
+def _repl_save_history(history: str) -> None:
+    try:
+        import readline
+        readline.write_history_file(history)
+    except Exception:
+        pass
 
 
 def repl() -> int:
-    """وضع تفاعلي: سطر بسطر، بيئة محفوظة، كتل متعددة الأسطر."""
+    """وضع تفاعلي: سطر بسطر، بيئة محفوظة، كتل متعددة الأسطر،
+    سجل محفوظ، إكمال Tab، وأمر :مساعدة. لصق عدة أسطر يُنفَّذ
+    بالترتيب لأن كل سطر يُقرأ ويُعالج وحده."""
     interp = Interpreter()
-    print("رُمح RUMH — وضع تفاعلي. اكتب «اخرج» للخروج.")
+    history = _repl_setup(interp)
+    print("رُمح RUMH — وضع تفاعلي. اكتب «:مساعدة» للمساعدة "
+          "و«اخرج» للخروج.")
     buffer = []
     depth = 0
+    dot_mode = False
+    incomplete_endings = ("في", "من", "إلى", "ثم", "و", "عند", "تأخذ",
+                          "إذن", "أو", "زائد", "ناقص")
     while True:
         try:
             line = input("... " if buffer else "رُمح> ")
         except EOFError:
             print()
+            _repl_save_history(history)
             return 0
         except KeyboardInterrupt:
             print()
             buffer, depth = [], 0
             continue
+        if line.strip() and not sys.stdin.isatty():
+            # الإدخال الموجّه/الملصق لا يمر بـreadline، فنسجّله يدوياً
+            try:
+                import readline
+                readline.add_history(line)
+            except Exception:
+                pass
         stripped = line.strip()
         if not buffer and stripped in ("اخرج", "خروج", "quit", "exit"):
+            _repl_save_history(history)
             return 0
+        if not buffer and stripped in (":مساعدة", "مساعدة", ":help"):
+            print(REPL_HELP)
+            continue
         if not stripped and not buffer:
             continue
         buffer.append(line)
@@ -337,6 +415,14 @@ def repl() -> int:
         elif stripped.startswith("نهاية"):
             depth -= 1
         if depth > 0:
+            continue
+        # أسلوب الرسالة: جملة تنتهي بنقطة وقد تمتد على أسطر؛
+        # بعد أول جملة منقّطة نجمع حتى النقطة، وسطر ينتهي
+        # برابط ناقص (في/من/ثم...) يُجمَع أيضاً قبل أي نقطة.
+        if stripped.endswith("."):
+            dot_mode = True
+        elif dot_mode or (stripped.split()
+                          and stripped.split()[-1] in incomplete_endings):
             continue
         source = "\n".join(buffer)
         buffer, depth = [], 0

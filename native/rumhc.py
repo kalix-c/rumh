@@ -20,8 +20,8 @@ from rumh_interpreter import parse_rumh, RumhError, Node  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIBS = {"الرياضيات", "العشوائي", "الوقت", "النظام", "الشبكة",
         "التشفير", "التاريخ", "البيانات", "القاعدة", "الأنماط", "المقابس",
-        "الربط"}
-PREDEFINED = {"وسائط_البرنامج"}
+        "الربط", "المقابس_الحية"}
+PREDEFINED = {"وسائط_البرنامج", "آخر_قيمة", "آخر_اسم"}
 SERVER_PREDEFINED = {"المسار", "الطريقة", "الجسم", "الاستعلام"}
 
 
@@ -128,6 +128,8 @@ def _analyze_body(body, params, outer, is_method=False, is_main=False,
                 candidates.append(nd.args["name"])
         if nd.kind in ("function_def", "class_def"):
             bindings.add(nd.args["name"])
+            if nd.args.get("alias"):
+                bindings.add(nd.args["alias"])
         if nd.kind == "match":
             # اسم يربطه نمط يُكتب في البيئة، فلا يؤهل بمؤشر
             for pattern, _body in nd.args["cases"]:
@@ -183,6 +185,8 @@ def _top_level_names(program):
         if nd.kind in ("assign", "augment", "for_range", "for_each",
                        "ask", "function_def", "class_def"):
             names.add(nd.args["name"])
+            if nd.args.get("alias"):
+                names.add(nd.args["alias"])
         if nd.kind == "match":
             for pattern, _b in nd.args["cases"]:
                 names |= _pattern_binds(pattern)
@@ -500,6 +504,10 @@ class Compiler:
                 return f"rumh_csv_parse({line},{self.expr(args[0])})"
             if m == "نص_جدول" and len(args) == 1:
                 return f"rumh_csv_write({line},{self.expr(args[0])})"
+            if m in ("حلّل_XML", "حلل_XML") and len(args) == 1:
+                return f"rumh_xml_parse({line},{self.expr(args[0])})"
+            if m == "نص_XML" and len(args) == 1:
+                return f"rumh_xml_write({line},{self.expr(args[0])})"
         if obj == "التاريخ":
             if m in ("وقت_الآن", "الآن") and len(args) == 0:
                 return "rumh_date_now()"
@@ -594,6 +602,16 @@ class Compiler:
                 return f"rumh_sock_recv({line},{self.expr(args[0])},{limit})"
             if m in ("أغلق", "اغلق") and len(args) == 1:
                 return f"rumh_sock_close({self.expr(args[0])})"
+        if obj == "المقابس_الحية":
+            if m in ("اتصل", "افتح") and len(args) == 1:
+                return f"rumh_ws_connect({line},{self.expr(args[0])})"
+            if m in ("ابعث", "أرسل", "ارسل") and len(args) == 2:
+                return (f"rumh_ws_send({line},{self.expr(args[0])},"
+                        f"{self.expr(args[1])})")
+            if m == "استقبل" and len(args) == 1:
+                return f"rumh_ws_recv({line},{self.expr(args[0])})"
+            if m in ("أغلق", "اغلق") and len(args) == 1:
+                return f"rumh_ws_close({self.expr(args[0])})"
         if obj == "الربط":
             if m == "افتح" and len(args) == 1:
                 return f"rumh_ffi_open({line},{self.expr(args[0])})"
@@ -671,9 +689,29 @@ class Compiler:
         pad = "    " * indent
         k, a, line = nd.kind, nd.args, nd.line
         if k == "assign":
-            if a["name"] in self.slots:
-                return [f"{pad}{self.slots[a['name']]}={self.expr(a['value'])};"]
-            return [f"{pad}env_set(env,{cstr(a['name'])},{self.expr(a['value'])});"]
+            self.counter += 1
+            t = self.counter
+            target = (self.slots[a["name"]] if a["name"] in self.slots
+                      else None)
+            store = (f"{target}=_lv{t};" if target else
+                     f"env_set(env,{cstr(a['name'])},_lv{t});")
+            return [f"{pad}{{ Value _lv{t}={self.expr(a['value'])}; {store}"
+                    f" env_set(env,{cstr('آخر_قيمة')},_lv{t});"
+                    f" if(_lv{t}.type==5)env_set(env,{cstr('آخر_اسم')},"
+                    f"v_str({cstr(a['name'])})); }}"]
+        if k == "append_last":
+            # القائمة قد تسكن مؤشراً محلياً: زامنه مع البيئة حول النداء
+            sync = "".join(
+                f"env_define(env,{cstr(n)},{c});"
+                if n in self.param_slots else
+                f"if({c}.type!=10)env_define(env,{cstr(n)},{c});"
+                for n, c in self.slots.items())
+            back = "".join(
+                f"{{Value _rb;if(env_lookup(env,{cstr(n)},&_rb))"
+                f"{c}=_rb;}}"
+                for n, c in self.slots.items())
+            return [f"{pad}{{ {sync}rumh_append_last(env,{line});"
+                    f"{back} }}"]
         if k == "set_field":
             if a["obj"] in self.slots:
                 return [f"{pad}rumh_set_field_value({line},"
@@ -696,11 +734,14 @@ class Compiler:
                              [self.expr(v) for v in a["values"]])
             return [f"{pad}(void){call};"]
         if k == "ask":
-            if a["name"] in self.slots:
-                return [f"{pad}{self.slots[a['name']]}=rumh_ask_value({line},"
-                        f"{cstr(a['prompt'])},{1 if a['numeric'] else 0});"]
-            return [f"{pad}rumh_ask(env,{line},{cstr(a['prompt'])},"
-                    f"{1 if a['numeric'] else 0},{cstr(a['name'])});"]
+            self.counter += 1
+            t = self.counter
+            store = (f"{self.slots[a['name']]}=_lv{t};"
+                     if a["name"] in self.slots else
+                     f"env_set(env,{cstr(a['name'])},_lv{t});")
+            return [f"{pad}{{ Value _lv{t}=rumh_ask_value({line},"
+                    f"{cstr(a['prompt'])},{1 if a['numeric'] else 0});"
+                    f" {store} env_set(env,{cstr('آخر_قيمة')},_lv{t}); }}"]
         if k == "if":
             lines = []
             for i, (cond, body) in enumerate(a["branches"]):
@@ -796,6 +837,13 @@ class Compiler:
                 lines.append(
                     f"{pad}rumh_apply_decorator(env,{line},{cstr(dec)},"
                     f"{cstr(a['name'])});")
+            if a.get("alias"):
+                # الاسم المختصر (أول كلمة) ما لم يكن معرفاً قبلاً
+                lines.append(
+                    f"{pad}{{ Value _av,_fv;"
+                    f" if(!env_lookup(env,{cstr(a['alias'])},&_av)"
+                    f"&&env_lookup(env,{cstr(a['name'])},&_fv))"
+                    f"env_define(env,{cstr(a['alias'])},_fv); }}")
             return lines
         if k == "class_def":
             fields = ",".join(cstr(f) for f in a["fields"])
@@ -821,6 +869,19 @@ class Compiler:
                     lines.append(
                         f"{pad}  rumh_class_apply_decorator(env,{m.line},"
                         f"_cls{t},{cstr(m.args['name'])},{cstr(dec)});")
+                alias = m.args.get("alias")
+                if alias and alias not in {
+                        x.args["name"] for x in a["methods"]}:
+                    lines.append(
+                        f"{pad}  class_add_method_gen(_cls{t},"
+                        f"{cstr(alias)},{c_name},"
+                        f"{len(m.args['params'])},"
+                        f"{1 if m.args.get('generator') else 0});")
+                    for dec in reversed(m.args.get("decorators") or []):
+                        lines.append(
+                            f"{pad}  rumh_class_apply_decorator(env,"
+                            f"{m.line},_cls{t},{cstr(alias)},"
+                            f"{cstr(dec)});")
             lines.append(f"{pad}}}")
             return lines
         if k == "match":
@@ -870,7 +931,10 @@ class Compiler:
             return [f"{pad}rumh_serve({line},env,{self.expr(a['port'])},"
                     f"{len(a['routes'])}{',' + args if args else ''},{fb});"]
         if k == "expr_stmt":
-            return [f"{pad}(void){self.expr(a['value'])};"]
+            self.counter += 1
+            t = self.counter
+            return [f"{pad}{{ Value _lv{t}={self.expr(a['value'])};"
+                    f" env_set(env,{cstr('آخر_قيمة')},_lv{t}); }}"]
         if k == "list_append":
             if a["name"] in self.slots:
                 return [f"{pad}rumh_list_append_value({line},"
@@ -977,12 +1041,16 @@ class Compiler:
             if st.kind in ("function_def", "class_def", "assign"):
                 if st.args["name"] not in defined:
                     defined.append(st.args["name"])
+                fn_alias = st.args.get("alias")
+                if fn_alias and fn_alias not in defined:
+                    defined.append(fn_alias)
         mapping = {name: f"{alias}__{name}" for name in defined}
 
         def walk(obj):
             if isinstance(obj, Node):
                 a = obj.args
-                for key in ("name", "obj", "class_name", "parent"):
+                for key in ("name", "obj", "class_name", "parent",
+                            "alias"):
                     if key in a and isinstance(a[key], str) and a[key] in mapping:
                         a[key] = mapping[a[key]]
                 for v in a.values():

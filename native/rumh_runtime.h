@@ -626,6 +626,17 @@ static int cmp_values_qsort(const void* a,const void* b){
 }
 static void rumh_list_append_value(int line,Value v,Value item){
     if(v.type!=5)rumh_error(line,"أضف خاصها قائمة."); list_push(&v,item); }
+/* ضعه فيها: أضف آخر_قيمة إلى القائمة التي اسمها في آخر_اسم */
+static void rumh_append_last(Env* e,int line){
+    Value name_v=env_get(e,"آخر_اسم",line);
+    if(!is_str(name_v)||!str_cstr(name_v)[0])
+        rumh_error(line,"«ضعه فيها» خاصها قائمة عيّنتها قبل بـ«ضع».");
+    char* name=value_to_string(name_v);
+    Value target=env_get(e,name,line); free(name);
+    if(target.type!=5)
+        rumh_error(line,"آخر قائمة عيّنتها ما بقاتش قائمة باش نضيف فيها.");
+    list_push(&target,env_get(e,"آخر_قيمة",line));
+}
 static void rumh_list_remove_value(int line,Value v,Value item){
     if(v.type!=5)rumh_error(line,"احذف خاصها قائمة.");
     for(int i=0;i<v.list->len;i++) if(values_equal(v.list->items[i],item)){
@@ -1058,6 +1069,7 @@ static void collect_fields(RumhClass* c,Map* m){
     for(int i=0;i<c->nfields;i++){ Value t; if(!map_get(m,c->fields[i],&t))map_set(m,c->fields[i],v_nil()); }
 }
 static Value v_class(RumhClass* c){ Value v={0}; v.type=8; v.klass=c; return v; }
+static void rumh_map_set_field(Map* m,const char* field,Value val);
 static Value rumh_new(Env* e,int line,const char* class_name,int n,...){
     RumhClass* c=NULL; Value cv;
     for(Env* cur=e;cur;cur=cur->parent)
@@ -1069,20 +1081,42 @@ static Value rumh_new(Env* e,int line,const char* class_name,int n,...){
     collect_fields(c,v.map);
     va_list ap; va_start(ap,n);
     for(int i=0;i<n;i++){ const char* k=va_arg(ap,const char*); Value val=va_arg(ap,Value);
-        map_set(v.map,k,val); }
+        rumh_map_set_field(v.map,k,val); }
     va_end(ap); return v;
+}
+/* معلومة بأل أو بلا أل: عمر التلميذ يجد العمر، ولغة الكتاب يجد لغة */
+static int rumh_map_get_field(Map* m,const char* field,Value* out){
+    if(map_get(m,field,out))return 1;
+    if(!strncmp(field,"ال",4)&&field[4])
+        return map_get(m,field+4,out);
+    char* alt=malloc(strlen(field)+5);
+    strcpy(alt,"ال"); strcat(alt,field);
+    int found=map_get(m,alt,out); free(alt); return found;
+}
+static void rumh_map_set_field(Map* m,const char* field,Value val){
+    Value t;
+    if(map_get(m,field,&t)){ map_set(m,field,val); return; }
+    if(!strncmp(field,"ال",4)&&field[4]&&map_get(m,field+4,&t)){
+        map_set(m,field+4,val); return; }
+    if(strncmp(field,"ال",4)){
+        char* alt=malloc(strlen(field)+5);
+        strcpy(alt,"ال"); strcat(alt,field);
+        if(map_get(m,alt,&t)){ map_set(m,alt,val); free(alt); return; }
+        free(alt);
+    }
+    map_set(m,field,val);
 }
 static Value rumh_field(Env* e,int line,const char* obj,const char* field){
     Value v=env_get(e,obj,line);
     if(v.type==6||v.type==7){ Value t;
-        if(map_get(v.map,field,&t))return t;
+        if(rumh_map_get_field(v.map,field,&t))return t;
         char buf[512]; snprintf(buf,sizeof buf,"ما كايناش معلومة «%s» هنا.",field);
         rumh_error(line,buf); }
     rumh_error(line,"هاد القيمة ما عندهاش معلومات."); return v_nil();
 }
 static Value rumh_field_value(int line,Value v,const char* field){
     if(v.type==6||v.type==7){ Value t;
-        if(map_get(v.map,field,&t))return t;
+        if(rumh_map_get_field(v.map,field,&t))return t;
         char buf[512]; snprintf(buf,sizeof buf,"ما كايناش معلومة «%s» هنا.",field);
         rumh_error(line,buf); }
     rumh_error(line,"هاد القيمة ما عندهاش معلومات."); return v_nil(); }
@@ -1090,7 +1124,7 @@ static Value rumh_field_dynamic_value(int line,Value v,Value key){
     char* k=value_to_string(key);
     Value r=rumh_field_value(line,v,k); free(k); return r; }
 static void rumh_set_field_value(int line,Value v,const char* field,Value val){
-    if(v.type==6||v.type==7){ map_set(v.map,field,val); return; }
+    if(v.type==6||v.type==7){ rumh_map_set_field(v.map,field,val); return; }
     rumh_error(line,"هاد القيمة ما عندهاش معلومات."); }
 static Value rumh_field_dynamic(Env* e,int line,const char* obj,Value key){
     char* k=value_to_string(key);
@@ -1098,7 +1132,7 @@ static Value rumh_field_dynamic(Env* e,int line,const char* obj,Value key){
 }
 static void rumh_set_field(Env* e,int line,const char* obj,const char* field,Value val){
     Value v=env_get(e,obj,line);
-    if(v.type==6||v.type==7){ map_set(v.map,field,val); return; }
+    if(v.type==6||v.type==7){ rumh_map_set_field(v.map,field,val); return; }
     rumh_error(line,"هاد القيمة ما عندهاش معلومات.");
 }
 static Value rumh_method_value(Env* e,int line,Value self,
@@ -1735,13 +1769,535 @@ static Value rumh_sock_close(Value sock){
     if(sock.type==2&&sock.i>=0)close((int)sock.i);
     return v_nil();
 }
+
+/* --- مكتبة المقابس الحية: عميل WebSocket (ws://) ---
+   مصافحة HTTP مع تحقق Sec-WebSocket-Accept (SHA-1 + base64
+   بتنفيذ خاص)، إطارات نصية مقنّعة كما يفرض البروتوكول على
+   الزبون، تجميع الشظايا، رد ping بـpong، وإغلاق نظيف.
+   wss:// (TLS) غير مدعوم بعد ويعطي خطأ عربياً واضحاً. */
+static void rumh_sha1(const unsigned char* data,size_t len,
+                      unsigned char out[20]){
+    unsigned int h[5]={0x67452301u,0xEFCDAB89u,0x98BADCFEu,
+                       0x10325476u,0xC3D2E1F0u};
+    size_t total=((len+9+63)/64)*64;
+    unsigned char* msg=calloc(1,total);
+    memcpy(msg,data,len); msg[len]=0x80;
+    unsigned long long bits=(unsigned long long)len*8;
+    for(int i=0;i<8;i++)msg[total-1-i]=(unsigned char)(bits>>(8*i));
+    for(size_t off=0;off<total;off+=64){
+        unsigned int w[80];
+        for(int i=0;i<16;i++)
+            w[i]=((unsigned)msg[off+4*i]<<24)|((unsigned)msg[off+4*i+1]<<16)
+                |((unsigned)msg[off+4*i+2]<<8)|msg[off+4*i+3];
+        for(int i=16;i<80;i++){
+            unsigned x=w[i-3]^w[i-8]^w[i-14]^w[i-16];
+            w[i]=(x<<1)|(x>>31);
+        }
+        unsigned a=h[0],b=h[1],c=h[2],d=h[3],e=h[4];
+        for(int i=0;i<80;i++){
+            unsigned f,k;
+            if(i<20){ f=(b&c)|(~b&d); k=0x5A827999u; }
+            else if(i<40){ f=b^c^d; k=0x6ED9EBA1u; }
+            else if(i<60){ f=(b&c)|(b&d)|(c&d); k=0x8F1BBCDCu; }
+            else { f=b^c^d; k=0xCA62C1D6u; }
+            unsigned tmp=((a<<5)|(a>>27))+f+e+k+w[i];
+            e=d; d=c; c=(b<<30)|(b>>2); b=a; a=tmp;
+        }
+        h[0]+=a; h[1]+=b; h[2]+=c; h[3]+=d; h[4]+=e;
+    }
+    free(msg);
+    for(int i=0;i<5;i++)for(int j=0;j<4;j++)
+        out[4*i+j]=(unsigned char)(h[i]>>(24-8*j));
+}
+static char* rumh_b64(const unsigned char* data,size_t len){
+    static const char* T=
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    char* out=malloc(((len+2)/3)*4+1); size_t o=0;
+    for(size_t i=0;i<len;i+=3){
+        int rem=(int)(len-i); if(rem>3)rem=3;
+        unsigned v=(unsigned)data[i]<<16;
+        if(rem>1)v|=(unsigned)data[i+1]<<8;
+        if(rem>2)v|=data[i+2];
+        out[o++]=T[(v>>18)&63]; out[o++]=T[(v>>12)&63];
+        out[o++]=rem>1?T[(v>>6)&63]:'=';
+        out[o++]=rem>2?T[v&63]:'=';
+    }
+    out[o]=0; return out;
+}
+static void rumh_random_bytes(unsigned char* buf,size_t n){
+    FILE* f=fopen("/dev/urandom","rb");
+    if(f){ size_t got=fread(buf,1,n,f); fclose(f);
+        if(got==n)return; }
+    srand((unsigned)(time(NULL)^getpid()));
+    for(size_t i=0;i<n;i++)buf[i]=(unsigned char)rand();
+}
+typedef struct { int fd; unsigned char* buf; size_t len,cap,pos; } WsConn;
+#define WS_MAX 64
+static WsConn ws_conns[WS_MAX];
+static WsConn* ws_find(int line,Value v){
+    int fd=(int)v.i;
+    for(int i=0;i<WS_MAX;i++)
+        if(ws_conns[i].fd==fd&&fd>0)return &ws_conns[i];
+    rumh_error(line,"هاد اتصال المقبس الحي ما مفتوحش أو تسدّ.");
+    return NULL;
+}
+static int ws_fill(WsConn* c){
+    if(c->pos>0){ memmove(c->buf,c->buf+c->pos,c->len-c->pos);
+        c->len-=c->pos; c->pos=0; }
+    if(c->len+4096>c->cap){
+        c->cap=(c->len+4096)*2;
+        c->buf=realloc(c->buf,c->cap);
+    }
+    ssize_t r=recv(c->fd,c->buf+c->len,c->cap-c->len,0);
+    if(r<=0)return 0;
+    c->len+=(size_t)r; return 1;
+}
+static int ws_read_exact(WsConn* c,unsigned char* dst,size_t n){
+    size_t got=0;
+    while(got<n){
+        size_t avail=c->len-c->pos;
+        if(avail){
+            size_t take=avail<n-got?avail:n-got;
+            memcpy(dst+got,c->buf+c->pos,take);
+            c->pos+=take; got+=take;
+        } else if(!ws_fill(c))return 0;
+    }
+    return 1;
+}
+static void ws_send_all(int line,int fd,const void* data,size_t n){
+    const char* p=data; size_t sent=0;
+    while(sent<n){
+        ssize_t r=send(fd,p+sent,n-sent,0);
+        if(r<=0)rumh_error(line,"فشل إرسال المعطيات في المقبس الحي.");
+        sent+=(size_t)r;
+    }
+}
+static void ws_send_frame(int line,int fd,int opcode,
+                          const unsigned char* payload,size_t len){
+    unsigned char head[14]; int hn=0;
+    head[hn++]=(unsigned char)(0x80|opcode);
+    if(len<126)head[hn++]=(unsigned char)(0x80|len);
+    else if(len<=65535){ head[hn++]=0x80|126;
+        head[hn++]=(unsigned char)(len>>8); head[hn++]=(unsigned char)len; }
+    else { head[hn++]=0x80|127;
+        for(int i=7;i>=0;i--)head[hn++]=(unsigned char)(len>>(8*i)); }
+    unsigned char mask[4]; rumh_random_bytes(mask,4);
+    memcpy(head+hn,mask,4); hn+=4;
+    ws_send_all(line,fd,head,(size_t)hn);
+    if(len){
+        unsigned char* masked=malloc(len);
+        for(size_t i=0;i<len;i++)masked[i]=payload[i]^mask[i%4];
+        ws_send_all(line,fd,masked,len);
+        free(masked);
+    }
+}
+static Value rumh_ws_connect(int line,Value url_v){
+    char* url=value_to_string(url_v);
+    if(!strncmp(url,"wss://",6)){ free(url);
+        rumh_error(line,"المقابس الحية المشفرة wss:// ما مدعوماش بعد: "
+                        "استعمل ws://."); }
+    if(strncmp(url,"ws://",5)){ free(url);
+        rumh_error(line,"رابط المقبس الحي خاصو يبدأ بـws:// بحال "
+                        "ws://127.0.0.1:9000/مسار."); }
+    char* rest=url+5;
+    char* slash=strchr(rest,'/');
+    char* path=xstrdup(slash?slash:"/");
+    char* authority=xstrdup(rest);
+    if(slash)authority[slash-rest]=0;
+    char host[512]; int port=80;
+    if(authority[0]=='['){
+        char* closeb=strchr(authority,']');
+        if(!closeb||(size_t)(closeb-authority-1)>=sizeof host){
+            free(url); free(path); free(authority);
+            rumh_error(line,"رابط المقبس الحي ما صحيحش."); }
+        memcpy(host,authority+1,(size_t)(closeb-authority-1));
+        host[closeb-authority-1]=0;
+        if(closeb[1]==':')port=atoi(closeb+2);
+    } else {
+        char* colon=strrchr(authority,':');
+        if(colon){ *colon=0; port=atoi(colon+1); }
+        snprintf(host,sizeof host,"%s",authority);
+    }
+    if(!host[0]||port<1||port>65535){ free(url); free(path); free(authority);
+        rumh_error(line,"رابط المقبس الحي ما صحيحش: خاص مضيف ومنفذ."); }
+    Value fd_v=rumh_sock_connect(line,v_str(host),v_int(port));
+    int fd=(int)fd_v.i;
+    unsigned char nonce[16]; rumh_random_bytes(nonce,16);
+    char* key=rumh_b64(nonce,16);
+    char req[4096];
+    int rn=snprintf(req,sizeof req,
+        "GET %s HTTP/1.1\r\nHost: %s:%d\r\nUpgrade: websocket\r\n"
+        "Connection: Upgrade\r\nSec-WebSocket-Key: %s\r\n"
+        "Sec-WebSocket-Version: 13\r\n\r\n",path,host,port,key);
+    free(url); free(path); free(authority);
+    if(rn<0||rn>=(int)sizeof req){ close(fd); free(key);
+        rumh_error(line,"رابط المقبس الحي طويل بزاف."); }
+    ws_send_all(line,fd,req,(size_t)rn);
+    WsConn* conn=NULL;
+    for(int i=0;i<WS_MAX;i++)if(!ws_conns[i].fd){ conn=&ws_conns[i]; break; }
+    if(!conn){ close(fd); free(key);
+        rumh_error(line,"فتحتي مقابس حية كثيرة بزاف (الحد 64)."); }
+    conn->fd=fd; conn->buf=NULL; conn->len=conn->cap=conn->pos=0;
+    /* قراءة ترويسات الرد حتى سطر فارغ، والباقي يبقى في المخزن */
+    size_t hcap=8192,hlen=0; char* head=malloc(hcap);
+    int done=0;
+    while(!done){
+        if(conn->len==conn->pos&&!ws_fill(conn))break;
+        while(conn->pos<conn->len){
+            if(hlen+2>=hcap){ hcap*=2; head=realloc(head,hcap); }
+            head[hlen++]=(char)conn->buf[conn->pos++];
+            if(hlen>=4&&!memcmp(head+hlen-4,"\r\n\r\n",4)){ done=1; break; }
+            if(hlen>65536)break;
+        }
+        if(hlen>65536)break;
+    }
+    head[hlen]=0;
+    char accept_src[256];
+    snprintf(accept_src,sizeof accept_src,
+             "%s258EAFA5-E914-47DA-95CA-C5AB0DC85B11",key);
+    unsigned char digest[20];
+    rumh_sha1((unsigned char*)accept_src,strlen(accept_src),digest);
+    char* expected=rumh_b64(digest,20);
+    int ok=done&&strstr(head," 101")!=NULL&&strstr(head,expected)!=NULL;
+    free(head); free(key); free(expected);
+    if(!ok){ close(fd); free(conn->buf); conn->fd=0; conn->buf=NULL;
+        conn->len=conn->cap=conn->pos=0;
+        rumh_error(line,"المصافحة مع خادم المقبس الحي فشلات: "
+                        "تأكد أنه خادم WebSocket."); }
+    return v_int(fd);
+}
+static Value rumh_ws_send(int line,Value sock,Value data){
+    WsConn* c=ws_find(line,sock);
+    char* s=value_to_string(data);
+    ws_send_frame(line,c->fd,1,(unsigned char*)s,strlen(s));
+    long long n=(long long)strlen(s); free(s);
+    return v_int(n);
+}
+static Value rumh_ws_recv(int line,Value sock){
+    WsConn* c=ws_find(line,sock);
+    size_t cap=4096,len=0; char* msg=malloc(cap);
+    for(;;){
+        unsigned char h[2];
+        if(!ws_read_exact(c,h,2)){ free(msg); return v_str(""); }
+        int fin=(h[0]&0x80)!=0, opcode=h[0]&0x0F;
+        int masked=(h[1]&0x80)!=0;
+        unsigned long long plen=h[1]&0x7F;
+        if(plen==126){ unsigned char e[2];
+            if(!ws_read_exact(c,e,2)){ free(msg); return v_str(""); }
+            plen=((unsigned)e[0]<<8)|e[1]; }
+        else if(plen==127){ unsigned char e[8];
+            if(!ws_read_exact(c,e,8)){ free(msg); return v_str(""); }
+            plen=0; for(int i=0;i<8;i++)plen=(plen<<8)|e[i]; }
+        if(plen>16*1024*1024){ free(msg);
+            rumh_error(line,"رسالة المقبس الحي كبيرة بزاف (الحد 16MB)."); }
+        unsigned char mask[4]={0,0,0,0};
+        if(masked&&!ws_read_exact(c,mask,4)){ free(msg); return v_str(""); }
+        unsigned char* payload=malloc(plen?plen:1);
+        if(plen&&!ws_read_exact(c,payload,(size_t)plen)){
+            free(payload); free(msg); return v_str(""); }
+        if(masked)for(unsigned long long i=0;i<plen;i++)
+            payload[i]^=mask[i%4];
+        if(opcode==9){ /* ping -> pong */
+            ws_send_frame(line,c->fd,10,payload,(size_t)plen);
+            free(payload); continue; }
+        if(opcode==10){ free(payload); continue; } /* pong */
+        if(opcode==8){ /* close */
+            ws_send_frame(line,c->fd,8,NULL,0);
+            free(payload); free(msg); return v_str(""); }
+        if(opcode==1||opcode==2||opcode==0){
+            if(len+plen+1>cap){ while(len+plen+1>cap)cap*=2;
+                msg=realloc(msg,cap); }
+            memcpy(msg+len,payload,(size_t)plen); len+=(size_t)plen;
+            free(payload);
+            if(fin){ msg[len]=0; return v_str_own(msg); }
+            continue;
+        }
+        free(payload);
+        free(msg);
+        rumh_error(line,"إطار مقبس حي غير معروف من الخادم.");
+    }
+}
+static Value rumh_ws_close(Value sock){
+    int fd=(int)sock.i;
+    for(int i=0;i<WS_MAX;i++)if(ws_conns[i].fd==fd&&fd>0){
+        ws_send_frame(0,fd,8,NULL,0);
+        close(fd); free(ws_conns[i].buf);
+        ws_conns[i].fd=0; ws_conns[i].buf=NULL;
+        ws_conns[i].len=ws_conns[i].cap=ws_conns[i].pos=0;
+        return v_nil();
+    }
+    if(sock.type==2&&fd>=0)close(fd);
+    return v_nil();
+}
+
+/* --- XML في مكتبة البيانات: حلّل_XML / نص_XML ---
+   البطاقة: الوسم، الخصائص (بطاقة)، النص، الأبناء (قائمة بطاقات).
+   المحلل يقبل إعلان <?xml?> والتعليقات وDOCTYPE وCDATA
+   والكيانات &amp; &lt; &gt; &quot; &apos; &#رقم; والوسوم
+   ذاتية الإغلاق. النص حول الأبناء يُقصّ من أطرافه. */
+typedef struct { const char* p; int line; } XmlP;
+static void xml_skip_ws(XmlP* x){
+    while(*x->p==' '||*x->p=='\t'||*x->p=='\n'||*x->p=='\r')x->p++;
+}
+static void xml_buf_put(char** buf,size_t* len,size_t* cap,
+                        const char* s,size_t n){
+    if(*len+n+1>*cap){ while(*len+n+1>*cap)*cap*=2;
+        *buf=realloc(*buf,*cap); }
+    memcpy(*buf+*len,s,n); *len+=n; (*buf)[*len]=0;
+}
+static void xml_put_utf8(char** buf,size_t* len,size_t* cap,
+                         unsigned cp){
+    char tmp[4]; int n=0;
+    if(cp<0x80)tmp[n++]=(char)cp;
+    else if(cp<0x800){ tmp[n++]=(char)(0xC0|(cp>>6));
+        tmp[n++]=(char)(0x80|(cp&63)); }
+    else if(cp<0x10000){ tmp[n++]=(char)(0xE0|(cp>>12));
+        tmp[n++]=(char)(0x80|((cp>>6)&63)); tmp[n++]=(char)(0x80|(cp&63)); }
+    else { tmp[n++]=(char)(0xF0|(cp>>18));
+        tmp[n++]=(char)(0x80|((cp>>12)&63));
+        tmp[n++]=(char)(0x80|((cp>>6)&63)); tmp[n++]=(char)(0x80|(cp&63)); }
+    xml_buf_put(buf,len,cap,tmp,(size_t)n);
+}
+static char* xml_decode(XmlP* x,const char* s,size_t n){
+    size_t cap=n+16,len=0; char* buf=malloc(cap); buf[0]=0;
+    size_t i=0;
+    while(i<n){
+        if(s[i]=='&'){
+            size_t j=i+1; while(j<n&&s[j]!=';'&&j-i<12)j++;
+            if(j<n&&s[j]==';'){
+                char ent[16]; size_t en=j-i-1;
+                memcpy(ent,s+i+1,en); ent[en]=0;
+                const char* rep=NULL;
+                if(!strcmp(ent,"amp"))rep="&";
+                else if(!strcmp(ent,"lt"))rep="<";
+                else if(!strcmp(ent,"gt"))rep=">";
+                else if(!strcmp(ent,"quot"))rep="\"";
+                else if(!strcmp(ent,"apos"))rep="'";
+                if(rep){ xml_buf_put(&buf,&len,&cap,rep,1); i=j+1; continue; }
+                if(ent[0]=='#'){
+                    unsigned cp=(unsigned)strtoul(
+                        ent+1+(ent[1]=='x'||ent[1]=='X'),
+                        NULL,(ent[1]=='x'||ent[1]=='X')?16:10);
+                    if(cp){ xml_put_utf8(&buf,&len,&cap,cp);
+                        i=j+1; continue; }
+                }
+                free(buf);
+                rumh_error(x->line,"كيان XML غير معروف في النص.");
+            }
+        }
+        xml_buf_put(&buf,&len,&cap,s+i,1); i++;
+    }
+    return buf;
+}
+static int xml_name_char(unsigned char ch){
+    return ch>=0x80||isalnum(ch)||ch=='_'||ch=='-'||ch=='.'||ch==':';
+}
+static char* xml_read_name(XmlP* x){
+    const char* start=x->p;
+    while(xml_name_char((unsigned char)*x->p))x->p++;
+    if(x->p==start)rumh_error(x->line,"XML ما صحيحش: كنتسنى اسم وسم.");
+    size_t n=(size_t)(x->p-start);
+    char* name=malloc(n+1); memcpy(name,start,n); name[n]=0;
+    return name;
+}
+static void xml_skip_misc(XmlP* x){
+    for(;;){
+        xml_skip_ws(x);
+        if(!strncmp(x->p,"<?",2)){
+            const char* end=strstr(x->p,"?>");
+            if(!end)rumh_error(x->line,"XML ما صحيحش: إعلان ما تسدّش.");
+            x->p=end+2; continue;
+        }
+        if(!strncmp(x->p,"<!--",4)){
+            const char* end=strstr(x->p,"-->");
+            if(!end)rumh_error(x->line,"XML ما صحيحش: تعليق ما تسدّش.");
+            x->p=end+3; continue;
+        }
+        if(!strncmp(x->p,"<!DOCTYPE",9)||!strncmp(x->p,"<!doctype",9)){
+            int depth=0;
+            while(*x->p){
+                if(*x->p=='[')depth++;
+                else if(*x->p==']')depth--;
+                else if(*x->p=='>'&&depth<=0){ x->p++; break; }
+                x->p++;
+            }
+            continue;
+        }
+        break;
+    }
+}
+static Value xml_parse_element(XmlP* x,int depth){
+    if(depth>256)rumh_error(x->line,"XML متداخل بزاف (الحد 256).");
+    if(*x->p!='<')rumh_error(x->line,"XML ما صحيحش: كنتسنى «<».");
+    x->p++;
+    char* tag=xml_read_name(x);
+    Value card={0}; card.type=6; card.map=calloc(1,sizeof(Map));
+    Value attrs={0}; attrs.type=6; attrs.map=calloc(1,sizeof(Map));
+    Value children=rumh_list(x->line,0);
+    size_t tcap=64,tlen=0; char* text=malloc(tcap); text[0]=0;
+    for(;;){
+        xml_skip_ws(x);
+        if(!strncmp(x->p,"/>",2)){ x->p+=2; goto done; }
+        if(*x->p=='>'){ x->p++; break; }
+        if(!*x->p){ free(tag);
+            rumh_error(x->line,"XML ما صحيحش: وسم ما تسدّش."); }
+        char* aname=xml_read_name(x);
+        xml_skip_ws(x);
+        if(*x->p!='='){ free(tag); free(aname);
+            rumh_error(x->line,"XML ما صحيحش: خاصية بلا «=»."); }
+        x->p++; xml_skip_ws(x);
+        char quote=*x->p;
+        if(quote!='"'&&quote!='\''){ free(tag); free(aname);
+            rumh_error(x->line,"XML ما صحيحش: قيمة خاصية بلا اقتباس."); }
+        x->p++;
+        const char* vstart=x->p;
+        while(*x->p&&*x->p!=quote)x->p++;
+        if(!*x->p){ free(tag); free(aname);
+            rumh_error(x->line,"XML ما صحيحش: اقتباس ما تسدّش."); }
+        char* aval=xml_decode(x,vstart,(size_t)(x->p-vstart));
+        x->p++;
+        map_set(attrs.map,aname,v_str_own(aval));
+        free(aname);
+    }
+    for(;;){
+        if(!*x->p){ free(tag);
+            rumh_error(x->line,"XML ما صحيحش: عنصر ما تسدّش."); }
+        if(!strncmp(x->p,"</",2)){
+            x->p+=2;
+            char* close_name=xml_read_name(x);
+            xml_skip_ws(x);
+            if(*x->p!='>'||strcmp(close_name,tag)){
+                char msg[512];
+                snprintf(msg,sizeof msg,
+                    "XML ما صحيحش: إغلاق «%s» ما كيطابقش «%s».",
+                    close_name,tag);
+                free(close_name); free(tag);
+                rumh_error(x->line,msg);
+            }
+            free(close_name); x->p++; break;
+        }
+        if(!strncmp(x->p,"<!--",4)||!strncmp(x->p,"<?",2)){
+            xml_skip_misc(x); continue;
+        }
+        if(!strncmp(x->p,"<![CDATA[",9)){
+            x->p+=9;
+            const char* end=strstr(x->p,"]]>");
+            if(!end){ free(tag);
+                rumh_error(x->line,"XML ما صحيحش: CDATA ما تسدّش."); }
+            xml_buf_put(&text,&tlen,&tcap,x->p,(size_t)(end-x->p));
+            x->p=end+3; continue;
+        }
+        if(*x->p=='<'){
+            list_push(&children,xml_parse_element(x,depth+1));
+            continue;
+        }
+        const char* tstart=x->p;
+        while(*x->p&&*x->p!='<')x->p++;
+        char* chunk=xml_decode(x,tstart,(size_t)(x->p-tstart));
+        xml_buf_put(&text,&tlen,&tcap,chunk,strlen(chunk));
+        free(chunk);
+    }
+done:;
+    /* قصّ أطراف النص */
+    while(tlen&&(text[tlen-1]==' '||text[tlen-1]=='\t'
+                 ||text[tlen-1]=='\n'||text[tlen-1]=='\r'))
+        text[--tlen]=0;
+    size_t lead=0;
+    while(text[lead]==' '||text[lead]=='\t'
+          ||text[lead]=='\n'||text[lead]=='\r')lead++;
+    map_set(card.map,"الوسم",v_str(tag));
+    map_set(card.map,"الخصائص",attrs);
+    map_set(card.map,"النص",v_str(text+lead));
+    map_set(card.map,"الأبناء",children);
+    free(tag); free(text);
+    return card;
+}
+static Value rumh_xml_parse(int line,Value v){
+    char* s=value_to_string(v);
+    XmlP x={s,line};
+    if(!strncmp(x.p,"\xEF\xBB\xBF",3))x.p+=3;
+    xml_skip_misc(&x);
+    if(*x.p!='<'){ free(s);
+        rumh_error(line,"XML ما صحيحش: ما كاين حتى عنصر جذر."); }
+    Value root=xml_parse_element(&x,0);
+    xml_skip_misc(&x);
+    if(*x.p){ free(s);
+        rumh_error(line,"XML ما صحيحش: معطيات زائدة بعد الجذر."); }
+    free(s);
+    return root;
+}
+static void xml_escape_into(char** buf,size_t* len,size_t* cap,
+                            const char* s,int attr){
+    for(const char* p=s;*p;p++){
+        const char* rep=NULL;
+        if(*p=='&')rep="&amp;";
+        else if(*p=='<')rep="&lt;";
+        else if(*p=='>')rep="&gt;";
+        else if(attr&&*p=='"')rep="&quot;";
+        if(rep)xml_buf_put(buf,len,cap,rep,strlen(rep));
+        else xml_buf_put(buf,len,cap,p,1);
+    }
+}
+static void xml_write_into(int line,Value v,char** buf,
+                           size_t* len,size_t* cap,int depth){
+    if(depth>256)rumh_error(line,"بطاقة XML متداخلة بزاف (الحد 256).");
+    if(v.type!=6&&v.type!=7)
+        rumh_error(line,"نص_XML خاصو بطاقة فيها الوسم.");
+    Value tag_v;
+    if(!map_get(v.map,"الوسم",&tag_v))
+        rumh_error(line,"نص_XML خاصو بطاقة فيها الوسم.");
+    char* tag=value_to_string(tag_v);
+    if(!tag[0]){ free(tag);
+        rumh_error(line,"وسم XML خاوي."); }
+    xml_buf_put(buf,len,cap,"<",1);
+    xml_buf_put(buf,len,cap,tag,strlen(tag));
+    Value attrs;
+    if(map_get(v.map,"الخصائص",&attrs)
+       &&(attrs.type==6||attrs.type==7)){
+        for(int i=0;i<attrs.map->len;i++){
+            xml_buf_put(buf,len,cap," ",1);
+            xml_buf_put(buf,len,cap,attrs.map->keys[i],
+                        strlen(attrs.map->keys[i]));
+            xml_buf_put(buf,len,cap,"=\"",2);
+            char* aval=value_to_string(attrs.map->vals[i]);
+            xml_escape_into(buf,len,cap,aval,1);
+            free(aval);
+            xml_buf_put(buf,len,cap,"\"",1);
+        }
+    }
+    Value text_v,children;
+    char* text=NULL;
+    if(map_get(v.map,"النص",&text_v)&&text_v.type!=0)
+        text=value_to_string(text_v);
+    int has_children=map_get(v.map,"الأبناء",&children)
+        &&children.type==5&&children.list->len>0;
+    if(!has_children&&(!text||!text[0])){
+        xml_buf_put(buf,len,cap,"/>",2);
+        free(tag); free(text); return;
+    }
+    xml_buf_put(buf,len,cap,">",1);
+    if(text&&text[0])xml_escape_into(buf,len,cap,text,0);
+    if(has_children)
+        for(int i=0;i<children.list->len;i++)
+            xml_write_into(line,children.list->items[i],
+                           buf,len,cap,depth+1);
+    xml_buf_put(buf,len,cap,"</",2);
+    xml_buf_put(buf,len,cap,tag,strlen(tag));
+    xml_buf_put(buf,len,cap,">",1);
+    free(tag); free(text);
+}
+static Value rumh_xml_write(int line,Value v){
+    size_t cap=256,len=0; char* buf=malloc(cap); buf[0]=0;
+    xml_write_into(line,v,&buf,&len,&cap,0);
+    return v_str_own(buf);
+}
 /* --- مطابقة الأنماط: مساعدات شرط النمط --- */
 static int rumh_is_list_len(Value v,int n){
     return v.type==5&&v.list->len==n;
 }
 static int rumh_has_field(Value v,const char* field){
     if(v.type!=6&&v.type!=7)return 0;
-    Value t; return map_get(v.map,field,&t);
+    Value t; return rumh_map_get_field(v.map,field,&t);
 }
 /* --- مكتبة الربط: نداء دوال C من مكتبات مشتركة بـdlopen ---
    توقيعات محدودة ومقصودة (بلا libffi): ناد_عشري حتى 4 وسائط
@@ -2629,6 +3185,8 @@ static void rumh_init_args(int argc,char** argv){
     Value args={0}; args.type=5; args.list=calloc(1,sizeof(List));
     for(int i=1;i<argc;i++) list_push(&args,v_str(argv[i]));
     env_define(global_env,"وسائط_البرنامج",args);
+    env_define(global_env,"آخر_قيمة",v_nil());
+    env_define(global_env,"آخر_اسم",v_nil());
 }
 static void rumh_init(void){ rumh_init_args(0,NULL); }
 #endif

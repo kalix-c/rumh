@@ -32,7 +32,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
-__version__ = "1.4.0"
+__version__ = "1.6.0"
 
 # ---------------------------------------------------------------- التطبيع
 _DIACRITICS = re.compile(r"[ً-ٰٟـ]")
@@ -64,9 +64,142 @@ RESERVED = {
         "احذف رتب يحتوي بحروف كبيرة صغيرة احفظ ملف محتوى اجلب صفحة خزّن "
         "مخزنة بقيمة حوّل يرث قسّم اجمع استبدل اعكس أرسل اليوم عنوانها "
         "عنوان كبير فقرة زر استعمل مكتبة انتظر ثواني الآن الوقت لا استورد باسم خادم المنفذ طلب الخادم "
-        "طابق عندما المطابقة أي حيث مولدة أعط مزخرفة"
+        "طابق عندما المطابقة أي حيث مولدة أعط مزخرفة استدعِ"
     ).split()
 }
+
+# أسماء محجوزة في سياق واحد لكنها صالحة أسماءَ متغيرات/وسائط في
+# سياق آخر: بطاقةً/قائمةً/قيمةً/عدداً/ملفاً وسائط، وجسم الدالة
+# يرجع إليها عارية (حوّل بطاقة إلى نص، مجموع قائمة، قيمة مفتاح
+# من بطاقة). البنى الحرفية (بطاقة فيها، قائمة فيها/فارغة/من كل،
+# قيمة المفتاح من البطاقة، عدد عشوائي) تُفحص قبل الاسم العاري.
+ALLOWED_NAMES = {normalize(w) for w in "بطاقة قائمة قيمة عدد ملف".split()}
+
+# مكتبات الجملة الفعلية: حلّل النص من البيانات، sqrt 144 من الرياضيات
+LIBRARY_NAMES = {
+    "الرياضيات", "العشوائي", "الوقت", "النظام", "الشبكة", "التشفير",
+    "التاريخ", "البيانات", "القاعدة", "الأنماط", "المقابس",
+    "المقابس_الحية", "الربط",
+}
+
+# أنماط مكتبة رُمح القياسية بصيغة المصدر/الإضافة، لنداء استدعِ/ناد
+# من كود المستعمل دون فحص مسبق لملفات المكتبة: (العبارة، عدد الوسائط).
+# الاسم الداخلي هو كلمات العبارة مربوطة بـ_ كما في التعريف نفسه.
+STDLIB_PATTERNS = [
+    ("تحويل البطاقة إلى نص", 1),
+    ("قراءة النص في البطاقة", 1),
+    ("أخذ قيمة المفتاح من البطاقة أو البديل", 3),
+    ("التأكد من الشرط وإلا الرسالة", 2),
+    ("مقارنة الفعلي بالمتوقع وإلا الرسالة", 3),
+    ("تلخيص الاختبار", 0),
+    ("حساب عاملي العدد", 1),
+    ("فحص أولية العدد", 1),
+    ("إيجاد القاسم المشترك بين عددين", 2),
+    ("حساب فيبوناتشي العدد", 1),
+    ("حساب متوسط القائمة", 1),
+    ("عدّ مرات القيمة في القائمة", 2),
+    ("إزالة المكرر من القائمة", 1),
+    ("عكس ترتيب القائمة", 1),
+    ("عكس النص", 1),
+    ("تكرار النص", 2),
+    ("عدّ كلمات النص", 1),
+    ("فحص بداية النص", 2),
+    ("كتابة النص في ملف", 2),
+    ("قراءة محتوى ملف", 1),
+    ("إضافة النص إلى ملف", 2),
+    ("جلب نص الرابط", 1),
+    ("إرسال النص إلى الرابط", 2),
+    ("جلب بطاقة الرابط", 1),
+    ("جلب الرابط برؤوس", 2),
+    ("جلب الرد الكامل برؤوس", 2),
+    ("تسجيل النداء", 1),
+    ("قياس الوقت", 1),
+    ("معرفة الوقت الآن", 0),
+    ("معرفة تاريخ اليوم", 0),
+    ("الانتظار ثواني", 1),
+]
+
+
+def _strip_tanwin(text: str) -> str:
+    """بطاقةً ← بطاقة، نصاً ← نص، أولاً ← أول، فعلياً ← فعلي."""
+    if "ً" in text:  # تنوين فتح: احذف الحركات وألف التنوين الأخيرة
+        bare = _DIACRITICS.sub("", text)
+        return bare[:-1] if bare.endswith("ا") and len(bare) > 1 else bare
+    return _DIACRITICS.sub("", text) if any(
+        ch in text for ch in "ٌٍ") else text
+
+
+def _is_definite(tok) -> bool:
+    """كلمة معرّفة بأل صالحة موضعَ وسيط في عبارة فعلية أو مضافاً إليه."""
+    return (tok is not None and not tok.is_string and not tok.is_number
+            and tok.norm.startswith("ال") and len(tok.norm) > 2
+            and tok.norm not in RESERVED)
+
+
+def _parse_param_tokens(tokens):
+    """وسائط بعد «تأخذ»: تفصلها ثم أو و أو و ملتصقة، والتنوين يُجرَّد.
+    «تأخذ لا شيء» تعني صفر وسائط."""
+    norms = [t.norm for t in tokens]
+    if norms in ([normalize("لا"), normalize("شيء")], [normalize("لاشيء")]):
+        return []
+    params = []
+    after_param = False  # و ملتصقة لا تُجرَّد إلا بعد وسيط بلا فاصل صريح
+    for tok in tokens:
+        if tok.norm in (normalize("ثم"), normalize("و")):
+            after_param = False
+            continue
+        text = tok.text
+        if after_param and text.startswith("و") and len(text) > 1:
+            text = text[1:]
+        name = _strip_tanwin(text)
+        if (tok.is_string or tok.is_number or not name
+                or (normalize(name) in RESERVED
+                    and normalize(name) not in ALLOWED_NAMES)):
+            raise RumhSyntaxError(
+                tok.line, f"«{tok.text}» ما صالحاش اسم وسيط بعد «تأخذ».")
+        params.append(name)
+        after_param = True
+    return params
+
+
+def _analyze_def(phrase_tokens, param_tokens):
+    """تعريف دالة بعبارة كاملة. يعيد (الاسم الداخلي، الوسائط، الاسم
+    المختصر). مع «تأخذ» العبارة اسم حرفي (مصدر/إضافة)؛ بلا «تأخذ»
+    وعبارة متعددة: عبارة فعلية، الكلمات المعرّفة بعد الأولى مواضع
+    وسائط وباقي الكلمات حرفية (حوّل البطاقة إلى نص)."""
+    if param_tokens is not None:
+        params = _parse_param_tokens(param_tokens)
+    elif len(phrase_tokens) > 1:
+        params = [t.text for t in phrase_tokens[1:] if _is_definite(t)]
+    else:
+        params = []
+    name = "_".join(_strip_tanwin(t.text) for t in phrase_tokens)
+    alias = (_strip_tanwin(phrase_tokens[0].text)
+             if len(phrase_tokens) > 1 else None)
+    if alias == name:
+        alias = None
+    return name, params, alias
+
+
+def _pattern_of(phrase_tokens, param_tokens):
+    """نمط نداء من تعريف: (كلمات مطبّعة، مواضع وسائط، الاسم الداخلي،
+    عدد الوسائط، عبارة فعلية؟)."""
+    name, params, _alias = _analyze_def(phrase_tokens, param_tokens)
+    if param_tokens is None and len(phrase_tokens) > 1:
+        slots = tuple(i > 0 and _is_definite(t)
+                      for i, t in enumerate(phrase_tokens))
+        return (tuple(t.norm for t in phrase_tokens), slots, name,
+                len(params), True)
+    return (tuple(t.norm for t in phrase_tokens),
+            tuple(False for _ in phrase_tokens), name, len(params), False)
+
+
+_STDLIB_PATTERN_OBJS = [
+    (tuple(normalize(w) for w in phrase.split()),
+     tuple(False for _ in phrase.split()),
+     "_".join(phrase.split()), count, False)
+    for phrase, count in STDLIB_PATTERNS
+]
 
 
 # ---------------------------------------------------------------- الأخطاء
@@ -154,10 +287,20 @@ def _tokenize_line(number: int, raw: str) -> list:
         text = m.group(0)
         if text.isspace():
             continue
+        if text in ("،", "؛", "؟"):
+            continue  # ترقيم داخل الجملة يُتسامح فيه خارج النصوص
+        # النقطة تبقى رمزاً: قد تكون خاتمة جملة (وضع الجمل في Parser)
         if _HINDI.search(text) and not text.startswith(("«", '"')):
             raise RumhSyntaxError(
                 number, "الأرقام في هذه اللغة هي 0123456789 فقط.", raw.strip()
             )
+        # ،؛؟ ملتصقة بكلمة (الكمبيوتر،) تُفصل عنها وتُهمل
+        if not text.startswith(("«", '"')) and any(
+                ch in text for ch in "،؛؟"):
+            for part in re.split(r"[،؛؟]", text):
+                if part:
+                    tokens.append(Token(part, normalize(part), number))
+            continue
         tokens.append(Token(text, normalize(text), number))
     return tokens
 
@@ -181,12 +324,15 @@ def node(kind, line_obj, **args):
 class ExprParser:
     """يحلّل تعبيراً عربياً بالكلمات إلى عقد AST، لا إلى نص."""
 
-    def __init__(self, line: LogicalLine, tokens=None, allow_in=True):
+    def __init__(self, line: LogicalLine, tokens=None, allow_in=True,
+                 patterns=None):
         self.line = line
         self.tokens = tokens if tokens is not None else line.tokens
         self.pos = 0
         self.allow_in = allow_in
         self.no_field = 0
+        self.no_lib_field = 0  # داخل وسائط جملة مكتبة: من+مكتبة ليست معلومة
+        self.patterns = patterns or []
 
     def peek(self, ahead=0):
         i = self.pos + ahead
@@ -214,7 +360,9 @@ class ExprParser:
 
     def expect_name(self, what="اسم"):
         tok = self.peek()
-        if tok is None or tok.is_string or tok.is_number or tok.norm in RESERVED:
+        if (tok is None or tok.is_string or tok.is_number
+                or (tok.norm in RESERVED
+                    and tok.norm not in ALLOWED_NAMES)):
             raise self.error(f"كنت أنتظر {what} هنا.")
         self.pos += 1
         return tok.text
@@ -324,6 +472,127 @@ class ExprParser:
             args.append(self.parse_additive())
         return args
 
+    # -- نداءات العبارات الكاملة وجمل المكتبات (1.6.0)
+    def _phrase_args(self, count):
+        """وسائط بعد عبارة استدعِ/ناد: عند <وسيط> و <وسيط>، أو عارية
+        بعدد وسائط التعريف مفصولة بـو."""
+        if self.accept("عند"):
+            if count == 0:
+                return []
+            args = [self.parse_additive()]
+            while len(args) < count and (self.accept("و")
+                                         or self.accept("ثم")):
+                args.append(self.parse_additive())
+            return args
+        args = []
+        for i in range(count):
+            if i:
+                self.accept("و")
+            args.append(self.parse_additive())
+        return args
+
+    def _match_literal_phrase(self, patterns):
+        """عبارة حرفية كاملة عند الموضع الحالي (الأطول أولاً)."""
+        best = None
+        for pat in patterns:
+            words = pat[0]
+            got = [self.tokens[self.pos + i].norm
+                   if self.pos + i < len(self.tokens) else None
+                   for i in range(len(words))]
+            if got == list(words) and (best is None
+                                       or len(words) > len(best[0])):
+                best = pat
+        return best
+
+    def _try_verb_pattern(self, pat):
+        """عبارة فعلية عارية: حوّل بطاقتي إلى نص. يعيد عقدة أو None
+        مع إرجاع الموضع عند عدم المطابقة."""
+        words, slots, name, _count, _verb = pat
+        tok = self.peek()
+        if tok is None or tok.norm != words[0]:
+            return None
+        saved = self.pos
+        self.pos += 1
+        args = []
+        try:
+            for word, is_slot in zip(words[1:], slots[1:]):
+                if is_slot:
+                    args.append(self.parse_additive())
+                elif not self.accept(word):
+                    self.pos = saved
+                    return None
+        except RumhSyntaxError:
+            self.pos = saved
+            return None
+        return self.n("call", name=name, args=args)
+
+    def _try_phrase_call(self, include_stdlib=True):
+        """بعد استدعِ/ناد: عبارة معرفة في نفس المصدر أو من أنماط
+        المكتبة القياسية، ثم الوسائط. None عند عدم المطابقة."""
+        patterns = list(self.patterns)
+        if include_stdlib:
+            patterns += _STDLIB_PATTERN_OBJS
+        pat = self._match_literal_phrase(patterns)
+        if pat is not None:
+            self.pos += len(pat[0])
+            return self.n("call", name=pat[2],
+                          args=self._phrase_args(pat[3]))
+        verb = [p for p in self.patterns if p[4]]
+        for pat in sorted(verb, key=lambda p: -len(p[0])):
+            node_ = self._try_verb_pattern(pat)
+            if node_ is not None:
+                return node_
+        return None
+
+    _ARG_STOPS = {normalize(w) for w in (
+        "ثم و أو إلى في من عند إذن يساوي أكبر أصغر مختلف لا يحتوي "
+        "زائد مضروب مقسوم باقي أس بحروف جديد مرات مرة نهاية وإلا "
+        "حيث فيها على بـ بقيمة بمقدار").split()}
+
+    def _can_start_arg(self, tok):
+        if tok is None:
+            return False
+        if tok.is_number or tok.is_string:
+            return True
+        if tok.text in ("(", "-"):
+            return True
+        return tok.norm not in self._ARG_STOPS and tok.text not in (
+            ")", ">", "<", ">=", "<=", "==", "!=")
+
+    def _try_library_sentence(self):
+        """<أسلوب> <وسيط> (و <وسيط>)* من <مكتبة>:
+        حلّل النص من البيانات، طابق النص و النمط من الأنماط."""
+        tok = self.peek()
+        if (tok is None or tok.is_string or tok.is_number
+                or tok.norm in {normalize(w) for w in (
+                    "قيمة العنصر محتوى نتيجة سرد ناتج ابدأ قائمة بطاقة "
+                    "إذا كرر لكل طالما دالة حاول صنف خادم عندما وإلا "
+                    "نهاية ضع اطبع اسأل أرجع اخرج تابع أعط أنهِ زد نقص "
+                    "ناد استدعِ صحيح خطأ لاشيء ليس").split()}
+                or not self._can_start_arg(self.peek(1))):
+            return None
+        saved = self.pos
+        method = tok.text
+        self.pos += 1
+        try:
+            self.no_lib_field += 1
+            try:
+                args = [self.parse_additive()]
+                while self.accept("و"):
+                    args.append(self.parse_additive())
+            finally:
+                self.no_lib_field -= 1
+            if self.accept("من"):
+                lib = self.peek()
+                if lib is not None and lib.text in LIBRARY_NAMES:
+                    self.pos += 1
+                    return self.n("method_call", method=method,
+                                  obj=lib.text, args=args)
+        except RumhSyntaxError:
+            pass
+        self.pos = saved
+        return None
+
     def parse_atom(self):
         tok = self.peek()
         if tok is None:
@@ -347,6 +616,43 @@ class ExprParser:
             return self.n("literal", value=False)
         if self.accept("لاشيء"):
             return self.n("literal", value=None)
+        if tok.norm == normalize("استدعِ"):
+            self.pos += 1
+            call = self._try_phrase_call()
+            if call is not None:
+                return call
+            name = self.expect_name("عبارة الدالة بعد «استدعِ»")
+            args = self._call_args() if self.accept("عند") else []
+            return self.n("call", name=name, args=args)
+        # عبارة فعلية معرفة في نفس المصدر تسبق المدمجات والإضافة:
+        # حوّل بطاقتي إلى نص، خذ قيمة_المفتاح أو «مجهول»
+        verb = [p for p in self.patterns if p[4]]
+        for pat in sorted(verb, key=lambda p: -len(p[0])):
+            call = self._try_verb_pattern(pat)
+            if call is not None:
+                return call
+        # احسب مجموع أرقامي: أمر حساب تعبير ما لم تعرّف عبارة احسب
+        if (tok.norm == normalize("احسب")
+                and self._can_start_arg(self.peek(1))):
+            self.pos += 1
+            return self.parse_additive()
+        if tok.norm in {normalize(w) for w in
+                        "احسبه احسبها خذه خذها إياه إياها".split()}:
+            self.pos += 1
+            return self.n("name", name="آخر_قيمة")
+        lib_call = self._try_library_sentence()
+        if lib_call is not None:
+            return lib_call
+        # حلّل النص عارية = تحليل JSON من البيانات، ما لم تكن معرفة
+        # دالة مستخدم (العبارة أعلاه) أو نداء عند/من مكتبة صريحاً
+        nxt = self.peek(1)
+        if (tok.norm in (normalize("حلّل"), normalize("حلل"))
+                and nxt is not None
+                and nxt.norm not in (normalize("من"), normalize("عند"))
+                and self._can_start_arg(nxt)):
+            self.pos += 1
+            return self.n("method_call", method="حلّل", obj="البيانات",
+                          args=[self.parse_additive()])
         if self.accept("قائمة", "فارغة"):
             return self.n("list", items=[])
         if self.accept("قائمة", "من", "كل"):
@@ -365,6 +671,8 @@ class ExprParser:
             while self.accept("ثم"):
                 items.append(self.parse_additive())
             return self.n("list", items=items)
+        if self.accept("بطاقة", "فارغة"):
+            return self.n("card", pairs=[])
         if self.accept("بطاقة", "فيها"):
             pairs = []
             while True:
@@ -475,7 +783,11 @@ class ExprParser:
             self.expect("عند", hint="اكتب: قيمة من القاعدة عند «المفتاح».")
             return self.n("method_call", method="قيمة", obj=obj,
                           args=self._call_args())
-        if self.accept("قيمة"):
+        # قيمة عارية متغير (وسيط قيمةً) ما لم تتبعها قيمة مفتاح:
+        # قيمة مفتاح من بطاقة ديناميكية، وقيمة وحدها/قبل عامل اسم
+        if (tok.norm == normalize("قيمة")
+                and self._can_start_arg(self.peek(1))):
+            self.pos += 1
             self.no_field += 1
             try:
                 key = self.parse_additive()
@@ -523,13 +835,108 @@ class ExprParser:
             return self.n("upper", name=name)
         if self.accept("بحروف", "صغيرة"):
             return self.n("lower", name=name)
-        if not self.no_field and self.accept("من"):
-            obj = self.expect_name("اسم البطاقة أو الشيء")
-            if self.accept("عند"):
-                return self.n("method_call", method=name, obj=obj,
-                              args=self._call_args())
-            return self.n("field", field=name, obj=obj)
+        if not self.no_field and self.peek() is not None \
+                and self.peek().norm == normalize("من"):
+            obj_tok = self.peek(1)
+            after = self.peek(2)
+            # داخل وسائط جملة مكتبة، «من البيانات» خاتمة الجملة لا
+            # معلومة، ما لم تتبعها عند (نداء مكتبة صريح متداخل)
+            lib_tail = (self.no_lib_field and obj_tok is not None
+                        and obj_tok.text in LIBRARY_NAMES
+                        and not (after is not None
+                                 and after.norm == normalize("عند")))
+            if not lib_tail:
+                self.pos += 1
+                obj = self.expect_name("اسم البطاقة أو الشيء")
+                if self.accept("عند"):
+                    return self.n("method_call", method=name, obj=obj,
+                                  args=self._call_args())
+                return self.n("field", field=name, obj=obj)
+        # إضافة: عمر التلميذ، اسم البطاقة، لغة الكتاب
+        obj_tok = self.peek()
+        after = self.peek(1)
+        verb_starts = {p[0][0] for p in self.patterns if p[4]}
+        if ((_is_definite(obj_tok)
+                or (obj_tok is not None
+                    and obj_tok.norm == normalize("نفسه")))
+                and not name.startswith("ال")
+                and normalize(name) not in verb_starts
+                and not (after is not None
+                         and after.norm == normalize("عند"))):
+            self.pos += 1
+            return self.n("field", field=name, obj=obj_tok.text)
         return self.n("name", name=name)
+
+
+# ---------------------------------------------------------------- أسلوب الرسالة
+# أريد أن تطبع ← اطبع، أرجو أن تضع ← ضع...
+_SECOND_PERSON = {
+    normalize(k): v for k, v in [
+        ("تطبع", "اطبع"), ("تضع", "ضع"), ("تزيد", "زد"),
+        ("تنقص", "نقص"), ("تسأل", "اسأل"), ("ترجع", "أرجع"),
+        ("تضيف", "أضف"), ("تحذف", "احذف"), ("ترتب", "رتب"),
+        ("تعكس", "اعكس"), ("تحفظ", "احفظ"), ("تخزن", "خزّن"),
+        ("تستورد", "استورد"), ("تستعمل", "استعمل"),
+        ("تنتظر", "انتظر"), ("ترسل", "أرسل"), ("تستدعي", "استدعِ"),
+        ("تنادي", "ناد"), ("تكرر", "كرر"), ("تخرج", "اخرج"),
+        ("تتابع", "تابع"), ("تعطي", "أعط"), ("تنهي", "أنهِ"),
+        ("تحسب", "احسب"),
+    ]
+}
+_STATEMENT_STARTERS = {normalize(w) for w in (
+    "اطبع ضع زد نقص اسأل أرجع أضف احذف رتب اعكس احفظ خزّن استورد "
+    "استعمل انتظر أرسل استدعِ ناد كرر اخرج تابع أعط أنهِ احسب خذ "
+    "حلّل إذا لكل طالما حاول أريد أرجو اطبعه اطبعها ضعه ضعها "
+    "احسبه احسبها خذه خذها أضفه أضفها").split()}
+_CONNECTORS = [
+    tuple(normalize(w) for w in phrase.split())
+    for phrase in ("بعد ذلك", "في البداية", "من فضلك", "أولاً", "ثم",
+                   "أخيراً", "وبعدها")
+]
+_SALUTATIONS = [
+    tuple(normalize(w) for w in phrase.split())
+    for phrase in ("إلى الكمبيوتر", "إلى الحاسوب", "أيها الكمبيوتر",
+                   "أيها الحاسوب")
+]
+_CLOSINGS = {
+    tuple(normalize(w) for w in phrase.split())
+    for phrase in ("وشكراً", "شكراً", "انتهت الرسالة", "مع السلامة")
+}
+
+
+def _letter_tokens(tokens):
+    """تحية وختام وروابط بداية الجملة وأريد أن وفاء النتيجة، تُجرَّد
+    من أول السطر قبل التحليل. يعيد [] لسطر يُتخطى كله."""
+    while tokens:
+        norms = tuple(t.norm for t in tokens)
+        if norms in _CLOSINGS:
+            return []
+        stripped = False
+        for phrase in _SALUTATIONS + _CONNECTORS:
+            if norms[:len(phrase)] == phrase:
+                tokens = tokens[len(phrase):]
+                stripped = True
+                break
+        if stripped:
+            continue
+        if (len(tokens) > 2
+                and norms[:2] in ((normalize("أريد"), normalize("أن")),
+                                  (normalize("أرجو"), normalize("أن")))
+                and norms[2] in _SECOND_PERSON):
+            imp = _SECOND_PERSON[norms[2]]
+            tokens = [Token(imp, normalize(imp), tokens[0].line)] \
+                + tokens[3:]
+            continue
+        first = tokens[0]
+        if (len(first.text) > 1 and first.text.startswith("ف")
+                and not first.is_string
+                and normalize(first.text[1:]) in _STATEMENT_STARTERS):
+            rest = first.text[1:]
+            tokens = [Token(rest, normalize(rest), first.line)] \
+                + tokens[1:]
+            continue
+        break
+    return tokens
 
 
 # ---------------------------------------------------------------- محلّل التعليمات
@@ -538,7 +945,7 @@ class Parser:
 
     def __init__(self, source: str):
         self.raw_lines = source.splitlines()
-        self.lines = []
+        tokenized = []
         for i, raw in enumerate(self.raw_lines, start=1):
             stripped = raw.strip()
             if not stripped or stripped.startswith("#"):
@@ -547,8 +954,70 @@ class Parser:
             if tokens and tokens[0].norm == normalize("ملاحظة"):
                 continue
             if tokens:
-                self.lines.append(LogicalLine(i, raw, tokens))
+                tokenized.append((i, raw, tokens))
+        self.lines = []
+        # وضع الجمل: نقطة قائمة بذاتها خارج النصوص والأعداد العشرية
+        # خاتمةُ جملة كالفاصلة المنقوطة، والجملة قد تمتد أسطراً
+        # والأسطر الجديدة مسافات. فاتحات الكتل وخاتماتها جمل وحدها
+        # (إذا ... إذن. / نهاية الشرط.). بلا نقاط: التحليل بالأسطر.
+        if any(t.text == "." for _i, _r, toks in tokenized for t in toks):
+            chunk = []
+            chunks = []
+            for _i, _raw, toks in tokenized:
+                for tok in toks:
+                    if tok.text == ".":
+                        chunks.append(chunk)
+                        chunk = []
+                    else:
+                        chunk.append(tok)
+            chunks.append(chunk)
+            for chunk in chunks:
+                tokens = _letter_tokens(chunk)
+                if tokens:
+                    raw = " ".join(t.text for t in chunk)
+                    self.lines.append(
+                        LogicalLine(chunk[0].line, raw, tokens))
+        else:
+            for i, raw, toks in tokenized:
+                tokens = _letter_tokens(toks)
+                if tokens:
+                    self.lines.append(LogicalLine(i, raw, tokens))
         self.pos = 0
+        self.patterns = self._prescan()
+
+    def _prescan(self):
+        """أنماط عبارات الدوال المعرفة في نفس المصدر، لندائها جملةً
+        قبل بلوغ تعريفها. أساليب الأصناف تبقى بالاسم الواحد فتُتخطى."""
+        patterns = []
+        class_depth = 0
+        for line in self.lines:
+            if line.head("صنف"):
+                class_depth += 1
+                continue
+            if line.head("نهاية", "الصنف"):
+                class_depth = max(0, class_depth - 1)
+                continue
+            if class_depth or not line.head("دالة"):
+                continue
+            rest = line.tokens[1:]
+            if rest and rest[0].norm == normalize("مولدة"):
+                continue
+            split = next((i for i, t in enumerate(rest)
+                          if t.norm == normalize("تأخذ")), None)
+            phrase = rest if split is None else rest[:split]
+            params = None if split is None else rest[split + 1:]
+            if not phrase:
+                continue
+            try:
+                pattern = _pattern_of(phrase, params)
+            except RumhSyntaxError:
+                continue  # parse_function سيرفع الخطأ الصحيح لاحقاً
+            patterns = [p for p in patterns if p[2] != pattern[2]]
+            patterns.append(pattern)
+        return patterns
+
+    def _expr(self, line, tokens=None):
+        return ExprParser(line, tokens=tokens, patterns=self.patterns)
 
     def current(self):
         return self.lines[self.pos] if self.pos < len(self.lines) else None
@@ -579,6 +1048,38 @@ class Parser:
             raise self.error(opener, f"نسيتي «نهاية {kind}» باش تسدّ هاد الكتلة.")
         self.pos += 1
 
+    def _try_library_statement(self, line):
+        p = self._expr(line)
+        call = p._try_library_sentence()
+        if call is not None and p.at_end():
+            self.pos += 1
+            return node("expr_stmt", line, value=call)
+        return None
+
+    def _assign_target(self, p, line, value):
+        """هدف ضع/ضعه بعد «في»: متغير، أو معلومة من شيء، أو إضافة
+        (ضع 16 في عمر التلميذ)."""
+        n = lambda kind, **a: node(kind, line, **a)  # noqa: E731
+        name = p.expect_name("اسم المتغير")
+        if p.accept("من"):
+            obj = p.expect_name("اسم البطاقة أو الشيء")
+            p.ensure_end()
+            return n("set_field", field=name, obj=obj, value=value)
+        obj_tok = p.peek()
+        after = p.peek(1)
+        if ((_is_definite(obj_tok)
+                or (obj_tok is not None
+                    and obj_tok.norm == normalize("نفسه")))
+                and not name.startswith("ال")
+                and not (after is not None
+                         and after.norm == normalize("عند"))):
+            p.pos += 1
+            p.ensure_end()
+            return n("set_field", field=name, obj=obj_tok.text,
+                     value=value)
+        p.ensure_end()
+        return n("assign", name=name, value=value)
+
     def parse_statement(self):
         line = self.current()
         if line.head("إذا"):
@@ -594,25 +1095,39 @@ class Parser:
         if line.head("خادم"):
             return self.parse_server()
         if line.head("طابق"):
+            # طابق النص و النمط من الأنماط جملة مكتبة، ما لم تتبعها
+            # حالات عندما (مطابقة)
+            nxt = self.lines[self.pos + 1] \
+                if self.pos + 1 < len(self.lines) else None
+            if nxt is None or not nxt.head("عندما"):
+                stmt = self._try_library_statement(line)
+                if stmt is not None:
+                    return stmt
             return self.parse_match()
+        if line.head("أرسل") or line.head("خزّن") \
+                or line.head("احذف") or line.head("أضف"):
+            stmt = self._try_library_statement(line)
+            if stmt is not None:
+                return stmt
         if line.head("وإلا") or line.head("نهاية") or line.head("عندما"):
             raise self.error(
                 line, "هاد السطر ما عندوش كتلة مفتوحة قبلو. راجع «نهاية» و«وإلا»."
             )
         self.pos += 1
-        p = ExprParser(line)
+        p = self._expr(line)
         n = lambda kind, **a: node(kind, line, **a)  # noqa: E731
+        if p.accept("ضعه") or p.accept("ضعها"):
+            if p.accept("فيها"):
+                p.ensure_end()
+                return n("append_last")
+            value = n("name", name="آخر_قيمة")
+            p.expect("في", hint="اكتب: ضعه في اسم المتغير، أو ضعه فيها.")
+            return self._assign_target(p, line, value)
         if p.accept("ضع"):
             p.allow_in = False
             value = p.parse()
             p.expect("في", hint="اكتب: ضع القيمة في اسم المتغير.")
-            name = p.expect_name("اسم المتغير")
-            if p.accept("من"):
-                obj = p.expect_name("اسم البطاقة أو الشيء")
-                p.ensure_end()
-                return n("set_field", field=name, obj=obj, value=value)
-            p.ensure_end()
-            return n("assign", name=name, value=value)
+            return self._assign_target(p, line, value)
         if p.accept("زد") or p.accept("نقص"):
             delta_sign = 1 if line.tokens[0].norm == normalize("زد") else -1
             name = p.expect_name("اسم المتغير")
@@ -620,6 +1135,12 @@ class Parser:
             value = p.parse()
             p.ensure_end()
             return n("augment", name=name, sign=delta_sign, value=value)
+        if p.accept("اطبعه") or p.accept("اطبعها"):
+            values = [n("name", name="آخر_قيمة")]
+            while p.accept("ثم"):
+                values.append(p.parse())
+            p.ensure_end()
+            return n("print", values=values)
         if p.accept("اطبع"):
             values = [p.parse()]
             while p.accept("ثم"):
@@ -658,6 +1179,10 @@ class Parser:
             p.ensure_end()
             return n("exit", value=code)
         if p.accept("ناد"):
+            call = p._try_phrase_call()
+            if call is not None:
+                p.ensure_end()
+                return n("expr_stmt", value=call)
             name = p.expect_name("اسم الدالة")
             args = []
             if p.accept("عند"):
@@ -666,6 +1191,16 @@ class Parser:
                     args.append(p.parse_additive())
             p.ensure_end()
             return n("expr_stmt", value=n("call", name=name, args=args))
+        if p.accept("أضفه") or p.accept("أضفها"):
+            value = n("name", name="آخر_قيمة")
+            p.expect("إلى", hint="اكتب: أضفه إلى اسم القائمة.")
+            if p.accept("ملف"):
+                path = self._path_expr(p, line)
+                p.ensure_end()
+                return n("append_file", value=value, path=path)
+            name = p.expect_name("اسم القائمة")
+            p.ensure_end()
+            return n("list_append", name=name, value=value)
         if p.accept("أضف"):
             value = p.parse_additive()
             p.expect("إلى", hint="اكتب: أضف القيمة إلى القائمة.")
@@ -739,7 +1274,7 @@ class Parser:
 
     def parse_server(self):
         line = self.current()
-        p = ExprParser(line)
+        p = self._expr(line)
         p.expect("خادم", "على", "المنفذ")
         port = p.parse_additive()
         p.ensure_end()
@@ -751,7 +1286,7 @@ class Parser:
                 raise self.error(line, "نسيتي «نهاية الخادم» باش تسدّ هاد الكتلة.")
             if nxt.head("نهاية", "الخادم"):
                 break
-            rp = ExprParser(nxt)
+            rp = self._expr(nxt)
             if nxt.head("عند", "طلب"):
                 rp.expect("عند", "طلب")
                 path = rp.expect_string(
@@ -772,29 +1307,77 @@ class Parser:
         return node("server", line, port=port, routes=routes,
                     fallback=fallback)
 
+    def _split_consequence(self, tokens, start):
+        """إذا <شرط> ف<تعليمة> في سطر واحد: يقسم عند فاء النتيجة
+        (ملتصقة بأمر أو وحدها) أو إذن متبوعة بتعليمة."""
+        for i in range(start + 1, len(tokens)):
+            tok = tokens[i]
+            if tok.is_string or tok.is_number:
+                continue
+            if tok.norm == normalize("ف") and i + 1 < len(tokens):
+                return tokens[start:i], tokens[i + 1:]
+            if tok.norm == normalize("إذن") and i + 1 < len(tokens):
+                return tokens[start:i], tokens[i + 1:]
+            if (len(tok.text) > 1 and tok.text.startswith("ف")
+                    and normalize(tok.text[1:]) in _STATEMENT_STARTERS):
+                return tokens[start:i], tokens[i:]
+        return None
+
+    def _single_statement(self, line, stmt_tokens):
+        synthetic = LogicalLine(line.number, line.raw,
+                                _letter_tokens(list(stmt_tokens)))
+        self.lines.insert(self.pos, synthetic)
+        return self.parse_statement()
+
     def parse_if(self):
         opener = self.current()
         branches = []
         line = opener
         first = True
+        need_end = False
         while True:
-            p = ExprParser(line)
-            if first:
-                p.expect("إذا")
-            elif line.head("وإلا", "إذا"):
-                p.expect("وإلا", "إذا")
-            else:
-                p.expect("وإلا")
+            if not first and line.head("وإلا") \
+                    and not line.head("وإلا", "إذا"):
+                rest = line.tokens[1:]
+                if rest and (rest[0].norm == normalize("ف")
+                             or (len(rest[0].text) > 1
+                                 and rest[0].text.startswith("ف")
+                                 and normalize(rest[0].text[1:])
+                                 in _STATEMENT_STARTERS)):
+                    stmt = rest[1:] if rest[0].norm == normalize("ف") \
+                        else rest
+                    self.pos += 1
+                    branches.append(
+                        (None, [self._single_statement(line, stmt)]))
+                else:
+                    p = self._expr(line)
+                    p.expect("وإلا")
+                    p.ensure_end()
+                    self.pos += 1
+                    body = self.parse_block(
+                        stops=(("نهاية", "الشرط"),))
+                    branches.append((None, body))
+                    need_end = True
+                break
+            start = 1 if first else 2
+            split = self._split_consequence(line.tokens, start)
+            if split is not None:
+                cond_tokens, stmt_tokens = split
+                p = self._expr(line, tokens=cond_tokens)
+                cond = p.parse()
                 p.ensure_end()
                 self.pos += 1
-                body = self.parse_block(stops=(("نهاية", "الشرط"),))
-                branches.append((None, body))
-                break
-            cond = p.parse()
-            p.accept("إذن")
-            p.ensure_end()
-            self.pos += 1
-            body = self.parse_block(stops=(("وإلا",), ("نهاية", "الشرط")))
+                body = [self._single_statement(line, stmt_tokens)]
+            else:
+                p = self._expr(line)
+                p.pos = start
+                cond = p.parse()
+                p.accept("إذن")
+                p.ensure_end()
+                self.pos += 1
+                body = self.parse_block(
+                    stops=(("وإلا",), ("نهاية", "الشرط")))
+                need_end = True
             branches.append((cond, body))
             first = False
             nxt = self.current()
@@ -802,12 +1385,16 @@ class Parser:
                 line = nxt
                 continue
             break
-        self.expect_end("الشرط", opener)
+        if need_end:
+            self.expect_end("الشرط", opener)
+        elif self.current() is not None \
+                and self.current().head("نهاية", "الشرط"):
+            self.pos += 1  # خاتمة اختيارية بعد صيغة السطر الواحد
         return node("if", opener, branches=branches)
 
     def parse_loop(self):
         line = self.current()
-        p = ExprParser(line)
+        p = self._expr(line)
         if p.accept("كرر"):
             count = p.parse()
             if not (p.accept("مرات") or p.accept("مرة")):
@@ -847,7 +1434,7 @@ class Parser:
         decorators = []
         while self.current() is not None and self.current().head("مزخرفة"):
             dline = self.current()
-            dp = ExprParser(dline)
+            dp = self._expr(dline)
             dp.expect("مزخرفة")
             tok = dp.peek()
             if tok is None:
@@ -859,7 +1446,9 @@ class Parser:
                 name = name[2:]
             elif name.startswith("ب") and len(name) > 1:
                 name = name[1:]
-            if not name or normalize(name) in RESERVED:
+            if not name or normalize(name) in {
+                    normalize(w) for w in
+                    "إذا نهاية وإلا عندما دالة تأخذ ثم و".split()}:
                 raise self.error(
                     dline, "اكتب: مزخرفة بـاسم_الدالة_المغلفة.")
             dp.ensure_end()
@@ -870,22 +1459,33 @@ class Parser:
             raise self.error(
                 line or dline,
                 "«مزخرفة» خاصها تجي قبل تعريف «دالة» مباشرة.")
-        p = ExprParser(line)
+        p = self._expr(line)
         p.expect("دالة")
         generator = p.accept("مولدة")
-        name = p.expect_name("اسم الدالة")
-        params = []
-        if p.accept("تأخذ"):
-            params.append(p.expect_name("اسم الوسيط"))
-            while p.accept("ثم"):
-                params.append(p.expect_name("اسم الوسيط"))
-        p.ensure_end()
+        rest = line.tokens[p.pos:]
+        split = next((i for i, t in enumerate(rest)
+                      if t.norm == normalize("تأخذ")), None)
+        phrase = rest if split is None else rest[:split]
+        param_tokens = None if split is None else rest[split + 1:]
+        if (not phrase or any(t.is_string or t.is_number for t in phrase)
+                or phrase[0].norm in {normalize(w) for w in
+                                      "إذا نهاية وإلا عندما ثم و".split()}):
+            raise self.error(
+                line, "اكتب: دالة اسم أو عبارة كاملة، مثل: "
+                "دالة قراءة النص في البطاقة تأخذ بطاقةً.")
+        if param_tokens is not None and not param_tokens:
+            raise self.error(
+                line, "بعد «تأخذ» اكتب الوسائط أو «لا شيء».")
+        try:
+            name, params, alias = _analyze_def(phrase, param_tokens)
+        except RumhSyntaxError as exc:
+            raise self.error(line, exc.message) from exc
         self.pos += 1
         body = self.parse_block(stops=(("نهاية", "الدالة"),))
         self.expect_end("الدالة", line)
         return node("function_def", line, name=name, params=params,
                     body=body, generator=generator,
-                    decorators=decorators)
+                    decorators=decorators, alias=alias)
 
     def parse_try(self):
         line = self.current()
@@ -931,7 +1531,7 @@ class Parser:
 
     def parse_match(self):
         opener = self.current()
-        p = ExprParser(opener)
+        p = self._expr(opener)
         p.expect("طابق")
         subject = p.parse()
         p.ensure_end()
@@ -953,13 +1553,13 @@ class Parser:
                 raise self.error(
                     line, "«وإلا» خاصها تكون آخر حالة في المطابقة.")
             if line.head("عندما"):
-                cp = ExprParser(line)
+                cp = self._expr(line)
                 cp.expect("عندما")
                 pattern = self._parse_pattern(cp)
                 cp.expect("إذن", hint="اكتب: عندما النمط إذن.")
                 cp.ensure_end()
             elif line.head("وإلا"):
-                cp = ExprParser(line)
+                cp = self._expr(line)
                 cp.expect("وإلا")
                 cp.ensure_end()
                 pattern = ("any",)
@@ -975,7 +1575,7 @@ class Parser:
 
     def parse_class(self):
         line = self.current()
-        p = ExprParser(line)
+        p = self._expr(line)
         p.expect("صنف")
         name = p.expect_name("اسم الصنف")
         parent = None
@@ -995,7 +1595,7 @@ class Parser:
                 continue
             if not nxt.head("عنده"):
                 raise self.error(nxt, "داخل الصنف اكتب: عنده الاسم ثم النقط.")
-            fp = ExprParser(nxt)
+            fp = self._expr(nxt)
             fp.expect("عنده")
             fields.append(fp.expect_name("اسم المعلومة"))
             while fp.accept("ثم"):
@@ -1171,6 +1771,7 @@ def _load_libraries():
         "الأنماط": re,
         "المقابس": socket,
         "الربط": "ffi",
+        "المقابس_الحية": "websocket",
     })
     return _LIBRARIES
 
@@ -1200,6 +1801,8 @@ class Interpreter:
                  base_dir=None, program_args=None):
         self.globals = Env()
         self.globals.define("وسائط_البرنامج", list(program_args or []))
+        self.globals.define("آخر_قيمة", None)
+        self.globals.define("آخر_اسم", None)
         self.input_fn = input_fn
         self.output_fn = output_fn if output_fn is not None else (
             lambda text: print(text, end="")
@@ -1268,7 +1871,23 @@ class Interpreter:
         kind, a = nd.kind, nd.args
         try:
             if kind == "assign":
-                env.set(a["name"], self.evaluate(a["value"], env))
+                value = self.evaluate(a["value"], env)
+                env.set(a["name"], value)
+                self._remember(env, value, a["name"])
+            elif kind == "append_last":
+                name = env.get("آخر_اسم", nd)
+                if not isinstance(name, str) or not name:
+                    raise RumhRuntimeError(
+                        nd.line,
+                        "«ضعه فيها» خاصها قائمة عيّنتها قبل بـ«ضع».",
+                        nd.raw)
+                target = env.get(name, nd)
+                if not isinstance(target, list):
+                    raise RumhRuntimeError(
+                        nd.line,
+                        f"«{name}» ماشي قائمة باش نضيف فيها.",
+                        nd.raw)
+                target.append(env.get("آخر_قيمة", nd))
             elif kind == "set_field":
                 value = self.evaluate(a["value"], env)
                 obj = env.get(a["obj"], nd)
@@ -1294,6 +1913,7 @@ class Interpreter:
                             nd.raw,
                         )
                 env.set(a["name"], answer)
+                self._remember(env, answer, a["name"])
             elif kind == "if":
                 for cond, body in a["branches"]:
                     if cond is None or truthy(self.evaluate(cond, env)):
@@ -1358,6 +1978,9 @@ class Interpreter:
                             f"المزخرفة «{dec_name}» خاصها ترجع دالة مغلفة.",
                             nd.raw)
                 env.define(a["name"], fn)
+                alias = a.get("alias")
+                if alias and alias not in env.vars:
+                    env.define(alias, fn)
             elif kind == "yield":
                 self._yield(nd, self.evaluate(a["value"], env))
             elif kind == "class_def":
@@ -1389,7 +2012,8 @@ class Interpreter:
                         if a["value"] is not None else 0)
                 raise SystemExit(int(code))
             elif kind == "expr_stmt":
-                self.evaluate(a["value"], env)
+                self._remember(
+                    env, self.evaluate(a["value"], env))
             elif kind in ("list_append", "list_remove", "list_sort",
                           "list_reverse"):
                 target = env.get(a["name"], nd)
@@ -1865,33 +2489,74 @@ class Interpreter:
                         f"المزخرفة «{dec_name}» خاصها ترجع دالة مغلفة.",
                         m.raw)
             methods[m.args["name"]] = fn
+            alias = m.args.get("alias")
+            if alias and alias not in methods:
+                methods[alias] = fn
         return RumhClass(a["name"], fields, methods, parent)
+
+    def _obj_value(self, nd, env, name):
+        """شيء معلومة/أسلوب: متغير معرف، أو مكتبة معروفة باسمها
+        في الجملة نفسها بلا حاجة إلى «استعمل مكتبة» قبلها."""
+        cur = env
+        while cur is not None:
+            if name in cur.vars:
+                return cur.vars[name]
+            cur = cur.parent
+        libs = _load_libraries()
+        if name in libs:
+            return libs[name]
+        return env.get(name, nd)
+
+    def _remember(self, env, value, name=None):
+        """ضمير آخر قيمة: ضع/اسأل/تعليمة تعبير تحدّث آخر_قيمة،
+        وتعيين قائمة يحدّث آخر_اسم لـ«ضعه فيها»."""
+        env.set("آخر_قيمة", value)
+        if name is not None and isinstance(value, list):
+            env.set("آخر_اسم", name)
+
+    @staticmethod
+    def _field_key(mapping, field_name):
+        """مفتاح المعلومة: كما هو، ثم بأل، ثم بلا أل، حتى تجد
+        «عمر التلميذ» مفتاح «العمر» و«لغة الكتاب» مفتاح «لغة»."""
+        candidates = [field_name]
+        if field_name.startswith("ال") and len(field_name) > 2:
+            candidates.append(field_name[2:])
+        else:
+            candidates.append("ال" + field_name)
+        for key in candidates:
+            if key in mapping:
+                return key
+        return None
 
     def _set_field(self, nd, obj, field_name, value):
         if isinstance(obj, dict):
-            obj[field_name] = value
+            obj[self._field_key(obj, field_name) or field_name] = value
         elif isinstance(obj, RumhObject):
-            obj.fields[field_name] = value
+            key = self._field_key(obj.fields, field_name) or field_name
+            obj.fields[key] = value
         else:
             raise RumhRuntimeError(
                 nd.line, "هاد الشي ما عندوش معلومات تتبدل بـ«من».", nd.raw)
 
     def _get_field(self, nd, obj, field_name):
         if isinstance(obj, RumhModule):
-            if field_name in obj.env.vars:
-                return obj.env.vars[field_name]
+            key = self._field_key(obj.env.vars, field_name)
+            if key is not None:
+                return obj.env.vars[key]
             raise RumhRuntimeError(
                 nd.line,
                 f"الوحدة «{obj.name}» ما عندهاش «{field_name}».", nd.raw)
         if isinstance(obj, dict):
-            if field_name not in obj:
+            key = self._field_key(obj, field_name)
+            if key is None:
                 raise RumhRuntimeError(
                     nd.line,
                     f"المعلومة «{field_name}» ما كايناش في البطاقة.", nd.raw)
-            return obj[field_name]
+            return obj[key]
         if isinstance(obj, RumhObject):
-            if field_name in obj.fields:
-                return obj.fields[field_name]
+            key = self._field_key(obj.fields, field_name)
+            if key is not None:
+                return obj.fields[key]
             raise RumhRuntimeError(
                 nd.line,
                 f"«{obj.klass.name}» ما عندوش معلومة «{field_name}».",
@@ -2007,10 +2672,12 @@ class Interpreter:
                         "وقت_الآن", "تاريخ_اليوم"):
                     return self._library_call(nd, "التاريخ",
                                               a["field"], [])
-                return self._get_field(nd, env.get(a["obj"], nd), a["field"])
+                return self._get_field(
+                    nd, self._obj_value(nd, env, a["obj"]), a["field"])
             if kind == "dynamic_field":
                 key = self.evaluate(a["key"], env)
-                return self._get_field(nd, env.get(a["obj"], nd), str(key))
+                return self._get_field(
+                    nd, self._obj_value(nd, env, a["obj"]), str(key))
             if kind == "upper":
                 return str(env.get(a["name"], nd)).upper()
             if kind == "lower":
@@ -2085,12 +2752,13 @@ class Interpreter:
                         nd.line, f"«{a['class_name']}» ماشي صنف.", nd.raw)
                 fields = {f: None for f in klass.fields}
                 for key, value_node in a["fields"]:
-                    if key not in fields:
+                    real = self._field_key(fields, key)
+                    if real is None:
                         raise RumhRuntimeError(
                             nd.line,
                             f"الصنف «{klass.name}» ما عندوش معلومة «{key}».",
                             nd.raw)
-                    fields[key] = self.evaluate(value_node, env)
+                    fields[real] = self.evaluate(value_node, env)
                 return RumhObject(klass, fields)
             if kind == "call":
                 fn = env.get(a["name"], nd)
@@ -2176,16 +2844,17 @@ class Interpreter:
                          if not isinstance(args[1], str) else args[1]))
                     db.commit()
                     return None
-                if a["obj"] in ("التاريخ", "المقابس", "الربط", "الشبكة") or (
+                if a["obj"] in ("التاريخ", "المقابس", "المقابس_الحية", "الربط", "الشبكة") or (
                         a["obj"] == "القاعدة" and a["method"] in (
                             "افتح", "نفّذ", "نفذ", "استعلم",
                             "أغلق", "اغلق")) or (
                         a["obj"] == "البيانات" and a["method"] in (
-                            "اقرأ_جدول", "اقرا_جدول", "نص_جدول")):
+                            "اقرأ_جدول", "اقرا_جدول", "نص_جدول",
+                            "حلّل_XML", "حلل_XML", "نص_XML")):
                     args = [self.evaluate(x, env) for x in a["args"]]
                     return self._library_call(nd, a["obj"],
                                               a["method"], args)
-                obj = env.get(a["obj"], nd)
+                obj = self._obj_value(nd, env, a["obj"])
                 args = [self.evaluate(x, env) for x in a["args"]]
                 if isinstance(obj, RumhObject):
                     method = obj.find_method(a["method"])
@@ -2197,7 +2866,7 @@ class Interpreter:
                             nd.raw)
                     return self._call(nd, method, [obj] + args, a["method"])
                 aliases = {"حلّل": "loads", "حلل": "loads", "نص": "dumps",
-                           "اجلب": "urlopen"}
+                           "اجلب": "urlopen", "بصمة": "sha256"}
                 method = aliases.get(a["method"], a["method"])
                 fn = self._get_field(nd, obj, method)
                 result = self._call(nd, fn, args, a["method"])
@@ -2418,6 +3087,56 @@ class Interpreter:
                         format_value(card[h]) if h in card else ""
                         for h in headers])
                 return out.getvalue()
+        if lib == "البيانات" and method in (
+                "حلّل_XML", "حلل_XML", "نص_XML"):
+            import xml.etree.ElementTree as ET
+            if method == "نص_XML":
+                def build(card):
+                    if not isinstance(card, dict) or not card.get("الوسم"):
+                        raise RumhRuntimeError(
+                            nd.line, "نص_XML خاصو بطاقة فيها الوسم.",
+                            nd.raw)
+                    el = ET.Element(str(card["الوسم"]))
+                    attrs = card.get("الخصائص") or {}
+                    if isinstance(attrs, dict):
+                        for k, v in attrs.items():
+                            el.set(str(k), format_value(v)
+                                   if not isinstance(v, str) else v)
+                    text = card.get("النص")
+                    if text:
+                        el.text = str(text)
+                    for child in card.get("الأبناء") or []:
+                        el.append(build(child))
+                    return el
+                def write(el):
+                    def esc(text, attr=False):
+                        text = (text.replace("&", "&amp;")
+                                .replace("<", "&lt;")
+                                .replace(">", "&gt;"))
+                        return text.replace('"', "&quot;") if attr else text
+                    attrs = "".join(
+                        f' {k}="{esc(v, True)}"'
+                        for k, v in el.attrib.items())
+                    inner = esc(el.text or "") + "".join(
+                        write(c) for c in el)
+                    if not inner:
+                        return f"<{el.tag}{attrs}/>"
+                    return f"<{el.tag}{attrs}>{inner}</{el.tag}>"
+                return write(build(args[0]))
+            def convert(el):
+                return {
+                    "الوسم": el.tag,
+                    "الخصائص": dict(el.attrib),
+                    "النص": ((el.text or "") + "".join(
+                        c.tail or "" for c in el)).strip(),
+                    "الأبناء": [convert(c) for c in el],
+                }
+            try:
+                root = ET.fromstring(str(args[0]).lstrip("\ufeff"))
+            except ET.ParseError as exc:
+                raise RumhRuntimeError(
+                    nd.line, f"XML ما صحيحش: {exc}", nd.raw) from exc
+            return convert(root)
         if lib == "المقابس":
             def register(sock):
                 sock.settimeout(10)
@@ -2465,6 +3184,164 @@ class Interpreter:
             except Exception as exc:
                 raise RumhRuntimeError(
                     nd.line, f"خطأ في المقبس: {exc}", nd.raw) from exc
+        if lib == "المقابس_الحية":
+            # عميل WebSocket ws://: مصافحة بتحقق القبول، إطارات
+            # نصية مقنّعة، تجميع شظايا، ping/pong. wss غير مدعوم.
+            import base64
+            import hashlib
+            import os as _os
+            import struct
+            from urllib.parse import urlparse
+            if not hasattr(self, "_ws_conns"):
+                self._ws_conns = {}
+                self._ws_seq = 0
+            def ws_lookup(handle):
+                conn = self._ws_conns.get(int(handle))
+                if conn is None:
+                    raise RumhRuntimeError(
+                        nd.line,
+                        "هاد اتصال المقبس الحي ما مفتوحش أو تسدّ.",
+                        nd.raw)
+                return conn
+            def ws_read(conn, n):
+                sock, buf = conn
+                while len(buf) < n:
+                    chunk = sock.recv(4096)
+                    if not chunk:
+                        return None
+                    buf += chunk
+                conn[1] = buf[n:]
+                return buf[:n]
+            def ws_send_frame(conn, opcode, payload):
+                mask = _os.urandom(4)
+                head = bytes([0x80 | opcode])
+                ln = len(payload)
+                if ln < 126:
+                    head += bytes([0x80 | ln])
+                elif ln <= 65535:
+                    head += bytes([0x80 | 126]) + struct.pack(">H", ln)
+                else:
+                    head += bytes([0x80 | 127]) + struct.pack(">Q", ln)
+                masked = bytes(b ^ mask[i % 4]
+                               for i, b in enumerate(payload))
+                conn[0].sendall(head + mask + masked)
+            try:
+                if method in ("اتصل", "افتح"):
+                    url = str(args[0])
+                    if url.startswith("wss://"):
+                        raise RumhRuntimeError(
+                            nd.line,
+                            "المقابس الحية المشفرة wss:// ما مدعوماش "
+                            "بعد: استعمل ws://.", nd.raw)
+                    parsed = urlparse(url)
+                    if parsed.scheme != "ws" or not parsed.hostname:
+                        raise RumhRuntimeError(
+                            nd.line,
+                            "رابط المقبس الحي خاصو يبدأ بـws:// بحال "
+                            "ws://127.0.0.1:9000/مسار.", nd.raw)
+                    port = parsed.port or 80
+                    path = parsed.path or "/"
+                    if parsed.query:
+                        path += "?" + parsed.query
+                    sock = socket.create_connection(
+                        (parsed.hostname, port), timeout=10)
+                    sock.settimeout(10)
+                    key = base64.b64encode(_os.urandom(16)).decode()
+                    request = (
+                        f"GET {path} HTTP/1.1\r\n"
+                        f"Host: {parsed.hostname}:{port}\r\n"
+                        "Upgrade: websocket\r\n"
+                        "Connection: Upgrade\r\n"
+                        f"Sec-WebSocket-Key: {key}\r\n"
+                        "Sec-WebSocket-Version: 13\r\n\r\n")
+                    sock.sendall(request.encode())
+                    buf = b""
+                    while b"\r\n\r\n" not in buf:
+                        chunk = sock.recv(4096)
+                        if not chunk:
+                            break
+                        buf += chunk
+                    head, _, rest = buf.partition(b"\r\n\r\n")
+                    accept = base64.b64encode(hashlib.sha1(
+                        (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+                        .encode()).digest()).decode()
+                    if b" 101" not in head.split(b"\r\n")[0] or \
+                            accept.encode() not in head:
+                        sock.close()
+                        raise RumhRuntimeError(
+                            nd.line,
+                            "المصافحة مع خادم المقبس الحي فشلات: "
+                            "تأكد أنه خادم WebSocket.", nd.raw)
+                    self._ws_seq += 1
+                    self._ws_conns[self._ws_seq] = [sock, rest]
+                    return self._ws_seq
+                if method in ("ابعث", "أرسل", "ارسل"):
+                    data = str(args[1]).encode("utf-8")
+                    ws_send_frame(ws_lookup(args[0]), 1, data)
+                    return len(data)
+                if method == "استقبل":
+                    conn = ws_lookup(args[0])
+                    message = b""
+                    while True:
+                        head = ws_read(conn, 2)
+                        if head is None:
+                            return ""
+                        fin = head[0] & 0x80
+                        opcode = head[0] & 0x0F
+                        masked = head[1] & 0x80
+                        plen = head[1] & 0x7F
+                        if plen == 126:
+                            plen = struct.unpack(
+                                ">H", ws_read(conn, 2))[0]
+                        elif plen == 127:
+                            plen = struct.unpack(
+                                ">Q", ws_read(conn, 8))[0]
+                        if plen > 16 * 1024 * 1024:
+                            raise RumhRuntimeError(
+                                nd.line,
+                                "رسالة المقبس الحي كبيرة بزاف "
+                                "(الحد 16MB).", nd.raw)
+                        mask = ws_read(conn, 4) if masked else None
+                        payload = ws_read(conn, plen) if plen else b""
+                        if payload is None:
+                            return ""
+                        if mask:
+                            payload = bytes(
+                                b ^ mask[i % 4]
+                                for i, b in enumerate(payload))
+                        if opcode == 9:
+                            ws_send_frame(conn, 10, payload)
+                            continue
+                        if opcode == 10:
+                            continue
+                        if opcode == 8:
+                            ws_send_frame(conn, 8, b"")
+                            return ""
+                        if opcode in (0, 1, 2):
+                            message += payload
+                            if fin:
+                                return message.decode(
+                                    "utf-8", "replace")
+                            continue
+                        raise RumhRuntimeError(
+                            nd.line,
+                            "إطار مقبس حي غير معروف من الخادم.",
+                            nd.raw)
+                if method in ("أغلق", "اغلق"):
+                    conn = self._ws_conns.pop(int(args[0]), None)
+                    if conn is not None:
+                        try:
+                            ws_send_frame(conn, 8, b"")
+                        except Exception:
+                            pass
+                        conn[0].close()
+                    return None
+            except RumhError:
+                raise
+            except Exception as exc:
+                raise RumhRuntimeError(
+                    nd.line, f"خطأ في المقبس الحي: {exc}",
+                    nd.raw) from exc
         if lib == "الربط":
             # توقيعات محدودة كما في الأصلي: عشري/صحيح حتى 4 وسائط،
             # نصي وسيط نصي واحد يرجع صحيحاً. بلا مؤشرات ولا بنى.

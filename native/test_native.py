@@ -253,10 +253,10 @@ class TestNative(unittest.TestCase):
         src = (
             "استورد ملف «نصوص»\nاستورد ملف «قوائم»\n"
             "استورد ملف «حساب»\n"
-            "اطبع عكس_النص عند «رُمح» ثم عدد_الكلمات عند «اكتب بالعربية»\n"
+            "اطبع استدعِ عكس النص «رُمح» ثم استدعِ عدّ كلمات النص «اكتب بالعربية»\n"
             "ضع قائمة فيها 10 ثم 20 ثم 20 في الأعداد\n"
-            "اطبع متوسط عند الأعداد ثم فريد عند الأعداد\n"
-            "اطبع عاملي عند 5 ثم أولي عند 7 ثم فيبوناتشي عند 10\n")
+            "اطبع استدعِ حساب متوسط القائمة الأعداد ثم استدعِ إزالة المكرر من القائمة الأعداد\n"
+            "اطبع استدعِ حساب عاملي العدد 5 ثم استدعِ فحص أولية العدد 7 ثم استدعِ حساب فيبوناتشي العدد 10\n")
         r = compile_and_run(source=src)
         self.assertEqual(
             r.stdout,
@@ -375,9 +375,9 @@ class TestNative(unittest.TestCase):
                 "دالة عكس_النص تأخذ النص\nأرجع «ديالي»\nنهاية الدالة\n"
                 "اطبع عكس_النص عند «abc» ثم "
                 "عكس_النص من نصوص عند «abc»\n"
-                f"اكتب_في_ملف من ملفات عند «{path}» و «سلام»\n"
-                f"اطبع اقرأ_ملف من ملفات عند «{path}»\n"
-                "اطبع تاريخ_اليوم من وقت عند\n")
+                f"كتابة_النص_في_ملف من ملفات عند «{path}» و «سلام»\n"
+                f"اطبع قراءة_محتوى_ملف من ملفات عند «{path}»\n"
+                "اطبع معرفة_تاريخ_اليوم من وقت عند\n")
             r = compile_and_run(source=src)
             lines = r.stdout.splitlines()
             self.assertEqual(lines[:2], ["ديالي cba", "سلام"])
@@ -495,11 +495,11 @@ class TestNative(unittest.TestCase):
         try:
             src = ("استورد ملف «شبكة» باسم شبكة\n"
                    "استورد ملف «معطيات» باسم بيانات\n"
-                   f"ضع اجلب_بطاقة من شبكة عند «http://127.0.0.1:{port}/» في الرد\n"
+                   f"ضع جلب_بطاقة_الرابط من شبكة عند «http://127.0.0.1:{port}/» في الرد\n"
                    "اطبع الحالة من الرد\n"
-                   f"اطبع أرسل_نص من شبكة عند «http://127.0.0.1:{port}/» و «سلام»\n"
+                   f"اطبع إرسال_النص_إلى_الرابط من شبكة عند «http://127.0.0.1:{port}/» و «سلام»\n"
                    "ضع بطاقة فيها النقط 50 في اللاعب\n"
-                   "اطبع قيمة_أو من بيانات عند اللاعب و «العمر» و 18\n")
+                   "اطبع أخذ_قيمة_المفتاح_من_البطاقة_أو_البديل من بيانات عند اللاعب و «العمر» و 18\n")
             r = compile_and_run(source=src)
         finally:
             server.shutdown(); server.server_close()
@@ -688,13 +688,13 @@ class TestNative(unittest.TestCase):
                 "إذا العدد أصغر من أو يساوي 1 إذن\nأرجع 1\nنهاية الشرط\n"
                 "أرجع العدد مضروب في عاملي عند العدد ناقص 1\n"
                 "نهاية الدالة\nاطبع عاملي عند 10\n"
-                "ضع قائمة فيها 14 ثم 9 ثم 17 في النقط\n"
+                "ضع قائمة فيها 14 ثم 10 ثم 18 في النقط\n"
                 "ضع بطاقة فيها الاسم «يوسف» ثم العمر 15 في التلميذ\n"
                 "اطبع الاسم من التلميذ ثم مجموع النقط\n"
                 "حاول\nاطبع 1 مقسوم على 0\n"
                 "وإذا وقع خطأ\nاطبع «التقطنا الخطأ»\nنهاية المحاولة\n")
             r = rumh_compile_and_run(fact)
-            self.assertEqual(r.stdout, "3628800\nيوسف 40\nالتقطنا الخطأ\n")
+            self.assertEqual(r.stdout, "3628800\nيوسف 42\nالتقطنا الخطأ\n")
             r = rumh_compile_and_run(
                 os.path.join(EXAMPLES, "example_v7.rumh"))
             lines = r.stdout.splitlines()
@@ -1571,7 +1571,7 @@ class TestNative(unittest.TestCase):
             self.assertEqual(run.stdout, expected, "evaluator")
 
     def test_release_tarball_install_and_run(self):
-        # make release ينتج rumh-1.4.0.tar.gz؛ استخراج وتثبيت في
+        # make release ينتج rumh-1.6.0.tar.gz؛ استخراج وتثبيت في
         # PREFIX مؤقت وبناء مثال بالمثبّت نفسه (مترجم ذاتي افتراضياً)
         with tempfile.TemporaryDirectory() as tmp:
             dist = os.path.join(tmp, "dist")
@@ -1580,7 +1580,7 @@ class TestNative(unittest.TestCase):
                 capture_output=True, text=True, timeout=120)
             self.assertEqual(make.returncode, 0,
                              make.stdout + make.stderr)
-            tarball = os.path.join(dist, "rumh-1.4.0.tar.gz")
+            tarball = os.path.join(dist, "rumh-1.6.0.tar.gz")
             self.assertTrue(os.path.isfile(tarball))
             extract = os.path.join(tmp, "extract")
             os.makedirs(extract)
@@ -1590,7 +1590,7 @@ class TestNative(unittest.TestCase):
             self.assertEqual(untar.returncode, 0, untar.stderr)
             prefix = os.path.join(tmp, "prefix")
             install = subprocess.run(
-                [os.path.join(extract, "rumh-1.4.0", "install.sh"),
+                [os.path.join(extract, "rumh-1.6.0", "install.sh"),
                  "--prefix", prefix],
                 capture_output=True, text=True, timeout=60)
             self.assertEqual(install.returncode, 0,
@@ -1599,7 +1599,7 @@ class TestNative(unittest.TestCase):
             version = subprocess.run([rumh, "version"],
                                      capture_output=True, text=True,
                                      timeout=60)
-            self.assertEqual(version.stdout.strip(), "رُمح RUMH 1.4.0")
+            self.assertEqual(version.stdout.strip(), "رُمح RUMH 1.6.0")
             src = os.path.join(tmp, "hello.rumh")
             with open(src, "w", encoding="utf-8") as fh:
                 fh.write("دالة مربع تأخذ العدد\n"
@@ -1836,6 +1836,228 @@ class TestNative(unittest.TestCase):
                 if proc.poll() is None:
                     proc.kill()
 
+
+    def test_websocket_client_all_layers(self):
+        # عميل WebSocket: مصافحة بتحقق القبول، إطار مقنّع، ping
+        # من الخادم يُردّ بـpong، ورسالة مشظاة تُجمَع — الطبقات الأربع
+        import base64
+        import hashlib
+        import struct
+        echo = socket.socket()
+        echo.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        echo.bind(("127.0.0.1", 0))
+        echo.listen(8)
+        port = echo.getsockname()[1]
+
+        def serve_ws():
+            for _ in range(4):
+                conn, _addr = echo.accept()
+                conn.settimeout(30)
+                buf = b""
+                while b"\r\n\r\n" not in buf:
+                    buf += conn.recv(4096)
+                head, _sep, buf = buf.partition(b"\r\n\r\n")
+                key = [line.split(b":", 1)[1].strip()
+                       for line in head.split(b"\r\n")
+                       if line.lower().startswith(b"sec-websocket-key")][0]
+                accept = base64.b64encode(hashlib.sha1(
+                    key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+                ).digest())
+                conn.sendall(
+                    b"HTTP/1.1 101 Switching Protocols\r\n"
+                    b"Upgrade: websocket\r\nConnection: Upgrade\r\n"
+                    b"Sec-WebSocket-Accept: " + accept + b"\r\n\r\n")
+
+                def read(n):
+                    nonlocal buf
+                    while len(buf) < n:
+                        data = conn.recv(4096)
+                        if not data:
+                            return None
+                        buf += data
+                    out, buf = buf[:n], buf[n:]
+                    return out
+
+                while True:
+                    head2 = read(2)
+                    if head2 is None:
+                        break
+                    opcode = head2[0] & 0x0F
+                    masked = head2[1] & 0x80
+                    plen = head2[1] & 0x7F
+                    if plen == 126:
+                        plen = struct.unpack(">H", read(2))[0]
+                    elif plen == 127:
+                        plen = struct.unpack(">Q", read(8))[0]
+                    mask = read(4) if masked else None
+                    payload = read(plen) if plen else b""
+                    if mask:
+                        payload = bytes(b ^ mask[i % 4]
+                                        for i, b in enumerate(payload))
+                    if opcode == 8:
+                        conn.sendall(bytes([0x88, 0]))
+                        break
+                    if opcode == 10:
+                        continue  # pong رداً على ping الخادم
+                    if opcode in (1, 2):
+                        conn.sendall(bytes([0x89, 2]) + b"hi")  # ping
+                        data = "رد: ".encode("utf-8") + payload
+                        half = len(data) // 2
+                        conn.sendall(bytes([0x01, half]) + data[:half])
+                        conn.sendall(bytes([0x80, len(data) - half])
+                                     + data[half:])
+                conn.close()
+            echo.close()
+
+        thread = threading.Thread(target=serve_ws, daemon=True)
+        thread.start()
+        client = (
+            "استعمل مكتبة المقابس_الحية\n"
+            f"ضع اتصل من المقابس_الحية عند «ws://127.0.0.1:{port}/صدى» "
+            "في الاتصال\n"
+            "ضع ابعث من المقابس_الحية عند الاتصال و «مرحبا رُمح» "
+            "في المبعوث\n"
+            "اطبع استقبل من المقابس_الحية عند الاتصال\n"
+            "ضع أغلق من المقابس_الحية عند الاتصال في المهمل\n"
+            "حاول\n"
+            "ضع اتصل من المقابس_الحية عند «wss://127.0.0.1/» في المشفر\n"
+            "اطبع «ما خاصوش يطبع»\n"
+            "وإذا وقع خطأ\n"
+            "اطبع «wss مرفوض»\n"
+            "نهاية المحاولة\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "حي.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(client)
+            self._run_all_layers(tmp, prog, "رد: مرحبا رُمح\nwss مرفوض\n")
+        thread.join(timeout=30)
+        self.assertFalse(thread.is_alive())
+
+    def test_xml_all_layers(self):
+        # XML: تحليل لبطاقات (وسم/خصائص/نص/أبناء)، كيانات،
+        # ذهاب وإياب نص_XML، وخطأ إغلاق غير مطابق يلتقطه حاول
+        src = (
+            "استعمل مكتبة البيانات\n"
+            "ضع حلّل_XML من البيانات عند «<?xml version=\\\"1.0\\\"?>"
+            "<مكتبة><كتاب لغة=\\\"عربية\\\">"
+            "<عنوان>رُمح &amp; العربية</عنوان><صفحات>120</صفحات>"
+            "</كتاب><كتاب><عنوان>ثانٍ</عنوان><فارغ/></كتاب>"
+            "</مكتبة>» في الوثيقة\n"
+            "اطبع الوسم من الوثيقة\n"
+            "ضع الأبناء من الوثيقة في أبناء_الوثيقة\n"
+            "اطبع طول أبناء_الوثيقة\n"
+            "ضع العنصر 1 من أبناء_الوثيقة في الأول\n"
+            "ضع الخصائص من الأول في خصائص_الأول\n"
+            "اطبع لغة من خصائص_الأول\n"
+            "ضع الأبناء من الأول في أبناء_الأول\n"
+            "ضع العنصر 1 من أبناء_الأول في العنوان\n"
+            "اطبع النص من العنوان\n"
+            "اطبع نص_XML من البيانات عند الوثيقة\n"
+            "ضع بطاقة فيها الوسم «سلام» ثم النص «أهلا <رُمح>» "
+            "في بطاقة_يدوية\n"
+            "اطبع نص_XML من البيانات عند بطاقة_يدوية\n"
+            "حاول\n"
+            "ضع حلّل_XML من البيانات عند «<أ><ب></أ>» في الخاطئ\n"
+            "اطبع «ما خاصوش يطبع»\n"
+            "وإذا وقع خطأ\n"
+            "اطبع «XML خاطئ تلتقط»\n"
+            "نهاية المحاولة\n"
+        )
+        expected = (
+            "مكتبة\n2\nعربية\nرُمح & العربية\n"
+            "<مكتبة><كتاب لغة=\"عربية\">"
+            "<عنوان>رُمح &amp; العربية</عنوان><صفحات>120</صفحات>"
+            "</كتاب><كتاب><عنوان>ثانٍ</عنوان><فارغ/></كتاب>"
+            "</مكتبة>\n"
+            "<سلام>أهلا &lt;رُمح&gt;</سلام>\n"
+            "XML خاطئ تلتقط\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "وثيقة.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(tmp, prog, expected)
+
+    def test_repl_history_help_paste(self):
+        # REPL: :مساعدة، لصق عدة أسطر (كتلة كاملة)، وسجل محفوظ
+        with tempfile.TemporaryDirectory() as tmp:
+            history = os.path.join(tmp, "history")
+            proc = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"), "repl"],
+                input=(":مساعدة\nضع 7 في العدد\n"
+                       "إذا العدد أكبر من 3 إذن\nاطبع «كبير»\n"
+                       "نهاية الشرط\nالعدد زائد 1\nاخرج\n"),
+                capture_output=True, text=True, timeout=30,
+                env=dict(os.environ, RUMH_HISTORY=history))
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("أوامر الوضع التفاعلي", proc.stdout)
+            self.assertIn("كبير", proc.stdout)
+            self.assertIn("8", proc.stdout)
+            with open(history, encoding="utf-8") as fh:
+                saved = fh.read()
+            self.assertIn("ضع 7 في العدد", saved)
+            self.assertIn("نهاية الشرط", saved)
+
+    def test_arabic_sentence_order_all_layers(self):
+        # ترتيب الجملة العربية: عبارات مصدر وفعلية، تنوين ووسائط
+        # بـ«و»، إضافة، نداء مكتبة بجملة، والصيغة القديمة تبقى
+        src = (
+            "دالة قراءة النص في البطاقة تأخذ نصاً\n"
+            "استعمل مكتبة البيانات\n"
+            "أرجع حلّل نص\n"
+            "نهاية الدالة\n"
+            "دالة خذ القيمة أو البديل\n"
+            "أرجع القيمة\n"
+            "نهاية الدالة\n"
+            "دالة جمع الأعداد تأخذ أولاً وثانياً\n"
+            "أرجع أول زائد ثاني\n"
+            "نهاية الدالة\n"
+            "ضع بطاقة فيها الاسم «يوسف» ثم العمر 15 في التلميذ\n"
+            "اطبع اسم التلميذ ثم عمر التلميذ\n"
+            "ضع 16 في عمر التلميذ\n"
+            "اطبع عمر التلميذ\n"
+            "اطبع خذ «مرحباً» أو «مجهول»\n"
+            "اطبع استدعِ جمع الأعداد 20 و 22\n"
+            "ضع استدعِ قراءة النص في البطاقة «{\"الحالة\": \"خدام\"}» في الرد\n"
+            "اطبع حالة الرد\n"
+            "استعمل مكتبة الرياضيات\n"
+            "اطبع sqrt 144 من الرياضيات\n"
+            "اطبع sqrt من الرياضيات عند 81\n"
+        )
+        expected = "يوسف 15\n16\nمرحباً\n42\nخدام\n12.0\n9.0\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "جملة.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(tmp, prog, expected)
+
+    def test_letter_dot_style_all_layers(self):
+        # رسالة للكمبيوتر: تحية وخاتمة وروابط وأدب وضمير وفاء
+        # جزاء ونقطة فاصلة للجمل الممتدة على أسطر
+        src = (
+            "إلى الكمبيوتر.\n"
+            "استورد ملف «معطيات».\n"
+            "أولاً ضع قائمة فيها 14 ثم 10 ثم 18 في النقط.\n"
+            "ثم ضع مجموع النقط في المجموع.\n"
+            "اطبعه.\n"
+            "بعد ذلك ضع المجموع مقسوم على طول النقط في المعدل.\n"
+            "من فضلك اطبع «المعدل» ثم المعدل.\n"
+            "إذا المعدل أكبر من أو يساوي 10 فاطبع «التقدير ناجح».\n"
+            "أريد أن تضع بطاقة فيها المعدل المعدل\n"
+            "ثم التقدير «ناجح» في النتيجة.\n"
+            "أخيراً احفظ استدعِ تحويل البطاقة إلى نص النتيجة "
+            "في ملف «النتيجة.txt».\n"
+            "اطبع استدعِ أخذ قيمة المفتاح من البطاقة أو البديل "
+            "النتيجة و «الاسم» و «بلا اسم».\n"
+            "وشكراً.\n"
+        )
+        expected = ("42\nالمعدل 14.0\n"
+                    "التقدير ناجح\nبلا اسم\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "رسالة.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(tmp, prog, expected)
 
     def test_negative_literals_all_layers(self):
         # أعداد سالبة بـ«-» وبـ«ناقص» في كل موضع: وسائط بعد «و»،
@@ -2191,7 +2413,7 @@ class TestNative(unittest.TestCase):
 
     def test_decorators_all_layers(self):
         # مزخرفة بـاسم قبل دالة وأسلوب، وتكديس مزخرفتين،
-        # ومكتبة مزخرفات القياسية (سجّل)
+        # ومكتبة مزخرفات القياسية (تسجيل)
         src = (
             "استورد ملف «مزخرفات»\n"
             "دالة تتبع تأخذ الأصلية\n"
@@ -2204,7 +2426,7 @@ class TestNative(unittest.TestCase):
             "أرجع مغلفة\n"
             "نهاية الدالة\n"
             "مزخرفة بـتتبع\n"
-            "مزخرفة بـسجّل\n"
+            "مزخرفة بـتسجيل\n"
             "دالة ضعف تأخذ س\n"
             "أرجع س مضروب في 2\n"
             "نهاية الدالة\n"
@@ -2238,7 +2460,7 @@ class TestNative(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             prog = os.path.join(tmp, "مكسورة.rumh")
             with open(prog, "w", encoding="utf-8") as fh:
-                fh.write("مزخرفة بـسجّل\nاطبع 1\n")
+                fh.write("مزخرفة بـتسجيل\nاطبع 1\n")
             env = dict(os.environ, RUMH_CACHE=os.path.join(tmp, "cache"))
             build = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumh.py"),

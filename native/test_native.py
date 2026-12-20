@@ -766,9 +766,14 @@ class TestNative(unittest.TestCase):
         import re
         lessons = os.path.join(HERE, "..", "docs", "دروس.md")
         text = open(lessons, encoding="utf-8").read()
+        pairs = re.findall(
+            r"```rumh\n(.*?)```\s*الناتج المتوقع:([^\n]*)\n\s*"
+            r"```text\n(.*?)```", text, re.S)
         blocks = re.findall(r"```rumh\n(.*?)```", text, re.S)
         self.assertGreaterEqual(len(blocks), 12)
-        for i, block in enumerate(blocks):
+        # كل مثال درس له ناتج متوقع مكتوب تحته (2.9.0)
+        self.assertEqual(len(pairs), len(blocks))
+        for i, (block, note, expected) in enumerate(pairs):
             with self.subTest(lesson_block=i):
                 r = compile_and_run(
                     source=block, stdin="سارة\n15\n")
@@ -776,6 +781,10 @@ class TestNative(unittest.TestCase):
                     r.returncode, 0,
                     f"block {i}: {r.stderr}\n{block}")
                 self.assertTrue(r.stdout.strip(), f"block {i} no output")
+                if not note.strip():
+                    self.assertEqual(
+                        r.stdout, expected,
+                        f"block {i} expected output drifted")
 
     def test_reference_examples_run_native(self):
         # كل مثال rumh في docs/مرجع.md يُترجم أصلياً ويشتغل،
@@ -947,14 +956,17 @@ class TestNative(unittest.TestCase):
 
     def test_selfhost_strict_syntax_rejected(self):
         # صياغة صارمة: برامج مكسورة تُرفض بعربية ورقم سطر وخروج غير صفري
+        # نهاية الكتلة الأخيرة تُستنتج من نهاية الملف (2.9.0)،
+        # فالمكسور هنا نهاية خاطئة لا نهاية مفقودة أخيرة
         broken = [
-            ("إذا صحيح إذن\nاطبع «نعم»\n", "نهاية الشرط"),
-            ("لكل رقم من 1 إلى 3\nاطبع رقم\n", "نهاية التكرار"),
-            ("دالة حساب تأخذ س\nأرجع س\n", "نهاية الدالة"),
-            ("صنف لاعب\nعنده الاسم\n", "نهاية الصنف"),
-            ("حاول\nاطبع 1\nوإذا وقع خطأ\nاطبع 2\n", "نهاية المحاولة"),
-            ("خادم على المنفذ 8000\nعند طلب «/» أرجع «سلام»\n",
-             "نهاية الخادم"),
+            ("إذا صحيح إذن\nاطبع «نعم»\nنهاية التكرار\n", "نهاية"),
+            ("لكل رقم من 1 إلى 3\nاطبع رقم\nنهاية الشرط\n", "نهاية"),
+            ("دالة حساب تأخذ س\nأرجع س\nنهاية الشرط\n", "نهاية"),
+            ("صنف لاعب\nعنده الاسم\nنهاية الشرط\n", "نهاية"),
+            ("حاول\nاطبع 1\nوإذا وقع خطأ\nاطبع 2\nنهاية الشرط\n",
+             "نهاية"),
+            ("خادم على المنفذ 8000\nعند طلب «/» أرجع «سلام»\n"
+             "نهاية الشرط\n", "نهاية"),
             ("إذا صحيح\nاطبع «نعم»\nنهاية الشرط\n", "إذن"),
             ("ضع 5 العمر\n", "في"),
             ("اطبع 1 زائد\n", "قيمة"),
@@ -1056,9 +1068,9 @@ class TestNative(unittest.TestCase):
             self.assertIn("تحذير في السطر 2", chk.stdout)
             self.assertIn("مهجور", chk.stdout)
             self.assertIn("تحذير في السطر 5", chk.stdout)
-            self.assertIn("ما غاديش توصل", chk.stdout)
+            self.assertIn("لن تُنفَّذ", chk.stdout)
             self.assertIn("تحذير في السطر 3", chk.stdout)
-            self.assertIn("كيظلّل", chk.stdout)
+            self.assertIn("يظلّل", chk.stdout)
             clean = os.path.join(tmp, "clean.rumh")
             with open(clean, "w", encoding="utf-8") as fh:
                 fh.write("ضع 5 في العمر\nاطبع العمر\n")
@@ -1068,17 +1080,17 @@ class TestNative(unittest.TestCase):
                 capture_output=True, text=True, env=env, cwd=tmp,
                 timeout=300)
             self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
-            self.assertIn("ما كاين حتى تحذير", chk.stdout)
+            self.assertIn("لا يوجد أي تحذير", chk.stdout)
             broken = os.path.join(tmp, "broken.rumh")
             with open(broken, "w", encoding="utf-8") as fh:
-                fh.write("إذا صحيح إذن\nاطبع 1\n")
+                fh.write("إذا صحيح إذن\nاطبع 1\nنهاية التكرار\n")
             chk = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumh.py"),
                  "check", broken],
                 capture_output=True, text=True, env=env, cwd=tmp,
                 timeout=300)
             self.assertEqual(chk.returncode, 2)
-            self.assertIn("نهاية الشرط", chk.stdout)
+            self.assertIn("نهاية", chk.stdout)
 
 
 
@@ -1104,7 +1116,7 @@ class TestNative(unittest.TestCase):
             with open(os.path.join(tests_dir, "اختبار_فاشل.rumh"), "w",
                       encoding="utf-8") as fh:
                 fh.write("استورد ملف «اختبار»\n"
-                         "ضع تأكد عند (2 زائد 2 يساوي 5) و «الجمع غلط» "
+                         "ضع تأكد عند (2 زائد 2 يساوي 5) و «الجمع خاطئ» "
                          "في مهمل\n")
             run = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumh.py"),
@@ -1113,7 +1125,7 @@ class TestNative(unittest.TestCase):
                 timeout=300)
             self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
             self.assertIn("✗ اختبار_فاشل.rumh", run.stdout)
-            self.assertIn("فشل التأكيد: الجمع غلط", run.stdout)
+            self.assertIn("فشل التأكيد: الجمع خاطئ", run.stdout)
             self.assertIn("1 ناجح، 1 فاشل", run.stdout)
             empty = os.path.join(tmp, "فارغ")
             os.makedirs(empty)
@@ -1522,10 +1534,10 @@ class TestNative(unittest.TestCase):
             "حاول\n"
             "اطبع نتيجة مهمة 5\n"
             "وإذا وقع خطأ\n"
-            "اطبع «ماشي مهمة»\n"
+            "اطبع «ليس مهمة»\n"
             "نهاية المحاولة\n"
         )
-        expected = "42 20\n42\n11\n1\nتلقط خطأ المهمة\nماشي مهمة\n"
+        expected = "42 20\n42\n11\n1\nتلقط خطأ المهمة\nليس مهمة\n"
         import time
         with tempfile.TemporaryDirectory() as tmp:
             prog = os.path.join(tmp, "مهام.rumh")
@@ -1575,7 +1587,7 @@ class TestNative(unittest.TestCase):
             self.assertEqual(run.stdout, expected, "evaluator")
 
     def test_release_tarball_install_and_run(self):
-        # make release ينتج rumh-2.8.0.tar.gz؛ استخراج وتثبيت في
+        # make release ينتج rumh-2.10.0.tar.gz؛ استخراج وتثبيت في
         # PREFIX مؤقت وبناء مثال بالمثبّت نفسه (مترجم ذاتي افتراضياً)
         with tempfile.TemporaryDirectory() as tmp:
             dist = os.path.join(tmp, "dist")
@@ -1584,7 +1596,7 @@ class TestNative(unittest.TestCase):
                 capture_output=True, text=True, timeout=120)
             self.assertEqual(make.returncode, 0,
                              make.stdout + make.stderr)
-            tarball = os.path.join(dist, "rumh-2.8.0.tar.gz")
+            tarball = os.path.join(dist, "rumh-2.10.0.tar.gz")
             self.assertTrue(os.path.isfile(tarball))
             extract = os.path.join(tmp, "extract")
             os.makedirs(extract)
@@ -1594,7 +1606,7 @@ class TestNative(unittest.TestCase):
             self.assertEqual(untar.returncode, 0, untar.stderr)
             prefix = os.path.join(tmp, "prefix")
             install = subprocess.run(
-                [os.path.join(extract, "rumh-2.8.0", "install.sh"),
+                [os.path.join(extract, "rumh-2.10.0", "install.sh"),
                  "--prefix", prefix],
                 capture_output=True, text=True, timeout=60)
             self.assertEqual(install.returncode, 0,
@@ -1603,7 +1615,7 @@ class TestNative(unittest.TestCase):
             version = subprocess.run([rumh, "version"],
                                      capture_output=True, text=True,
                                      timeout=60)
-            self.assertEqual(version.stdout.strip(), "رُمح RUMH 2.8.0")
+            self.assertEqual(version.stdout.strip(), "رُمح RUMH 2.10.0")
             src = os.path.join(tmp, "hello.rumh")
             with open(src, "w", encoding="utf-8") as fh:
                 fh.write("دالة مربع تأخذ العدد\n"
@@ -1679,8 +1691,9 @@ class TestNative(unittest.TestCase):
         self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
         run = subprocess.run(
             [munafidh, prog], capture_output=True, text=True, cwd=tmp,
-            env=dict(os.environ, **(env_extra or {}),
-                     RUMH_STDLIB=os.path.join(HERE, "stdlib")),
+            env={**os.environ,
+                 "RUMH_STDLIB": os.path.join(HERE, "stdlib"),
+                 **(env_extra or {})},
             timeout=120)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertEqual(run.stdout, expected, "evaluator")
@@ -2734,7 +2747,7 @@ class TestNative(unittest.TestCase):
             self._run_all_layers(tmp, prog, expected)
         # صياغة مكسورة تُرفض برسالة عربية ورقم سطر
         broken = [
-            "طابق 1\nعندما 1 إذن\nاطبع 1\n",
+            "طابق 1\nعندما 1 إذن\nاطبع 1\nنهاية الشرط\n",
             "طابق 1\nعندما 1\nاطبع 1\nنهاية المطابقة\n",
             "طابق 1\nوإلا\nاطبع 1\nعندما 1 إذن\nاطبع 2\n"
             "نهاية المطابقة\n",
@@ -3247,6 +3260,160 @@ class TestNative(unittest.TestCase):
                     fh.write(src)
                 self._run_all_layers(
                     tmp, prog, "مرحبا يوسف\n1\n2\n3\n")
+
+    def test_negation_fronted_2_9_all_layers(self):
+        # 2.9.0: نفي لم/لن/لا/ما، تقديم المفعول، اسم فاعل بعد
+        # ضمير، لام ملتصقة — نفس البرنامج بثلاث صياغات
+        expected = ("يوسف\nسارة\nصغير\nلا رسالة\nيوسف\n"
+                    "[1, 2, 3]\n15\n[1, 2, 3, 5, 6]\n")
+        ways = [
+            "إلى الكمبيوتر.\nاجعل الاسم «يوسف».\nاجعل العمر 15.\n"
+            "ضع بطاقة فيها الاسم «سارة» في التلميذ.\n"
+            "ضع بطاقة فارغة في التحديث.\n"
+            "اطبع الاسم.\nاطبع اسم التلميذ.\n"
+            "إذا ليس العمر أكبر من 18 فاطبع «صغير».\n"
+            "إذا ليس وجد حقل الرسالة في التحديث فاطبع «لا رسالة».\n"
+            "اطبع الاسم.\n"
+            "ضع قائمة فيها 3 ثم 1 ثم 2 في الأرقام.\nرتب الأرقام.\n"
+            "اطبع الأرقام.\nاجعل العداد 10.\nزد العداد بمقدار 5.\n"
+            "اطبع العداد.\nأضف 5 إلى الأرقام.\nأضف 6 إلى الأرقام.\n"
+            "اطبع الأرقام.\nوشكراً.\n",
+            "إلى الكمبيوتر.\nاجعل الاسم «يوسف».\nاجعل العمر 15.\n"
+            "ضع بطاقة فيها الاسم «سارة» في التلميذ.\n"
+            "ضع بطاقة فارغة في التحديث.\n"
+            "الاسم اطبع.\nاسم التلميذ اطبع.\n"
+            "إذا لم يكن العمر أكبر من 18 فاطبع «صغير».\n"
+            "إذا لا يوجد حقل الرسالة في التحديث فاطبع «لا رسالة».\n"
+            "لا تطبع «محظور».\nهو طابع الاسم.\n"
+            "ضع قائمة فيها 3 ثم 1 ثم 2 في الأرقام.\nالأرقام رتب.\n"
+            "الأرقام اطبع.\nاجعل العداد 10.\nالعداد زد بمقدار 5.\n"
+            "العداد اطبع.\n5 أضف إلى الأرقام.\n6 أضف للأرقام.\n"
+            "الأرقام اطبع.\nوشكراً.\n",
+            "إلى الكمبيوتر.\nجعل الاسم «يوسف».\nجعل العمر 15.\n"
+            "وضع بطاقة فيها الاسم «سارة» في التلميذ.\n"
+            "وضع بطاقة فارغة في التحديث.\n"
+            "طباعة الاسم.\nاسم التلميذ طباعة.\n"
+            "إن لن يكون العمر أكبر من 18 فطباعة «صغير».\n"
+            "إن ما وجد حقل الرسالة في التحديث فطباعة «لا رسالة».\n"
+            "لم يطبع «محظور».\nما طبع «محظور».\nأنا طابع الاسم.\n"
+            "وضع قائمة فيها 3 ثم 1 ثم 2 في الأرقام.\nالأرقام رتب.\n"
+            "الأرقام طباعة.\nجعل العداد 10.\nالعداد زد بمقدار 5.\n"
+            "العداد طباعة.\n5 أضف للأرقام.\n6 أضف إلى الأرقام.\n"
+            "الأرقام طباعة.\nوشكراً.\n",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            for i, src in enumerate(ways):
+                prog = os.path.join(tmp, f"نفي{i}.rumh")
+                with open(prog, "w", encoding="utf-8") as fh:
+                    fh.write(src)
+                self._run_all_layers(tmp, prog, expected)
+
+    def test_simplest_sentence_2_9_all_layers(self):
+        # أبسط صورة: جملة عربية طبيعية بلا حذف كلمات مفتاحية
+        expected = "يوسف 15\nكبير\nصغير\n1\nسلام\nسلام\nسلام\nنهاية مستنتجة\n"
+        ways = [
+            "إلى الكمبيوتر.\nاجعل الاسم «يوسف».\nاجعل العمر 15.\n"
+            "اطبع الاسم ثم العمر.\n"
+            "إذا العمر أكبر من 10 فاطبع «كبير».\n"
+            "إذا العمر أصغر من 18 فاطبع «صغير».\n"
+            "اجعل العداد 0.\nزد العداد بمقدار 1.\nاطبع العداد.\n"
+            "كرر 3 مرات.\nاطبع «سلام».\nنهاية التكرار.\n"
+            "إذا العمر أكبر من 10 إذن.\nاطبع «نهاية مستنتجة».\n"
+            "نهاية الشرط.\nوشكراً.\n",
+            "الاسم هو «يوسف».\nالعمر هو 15.\n"
+            "اطبع الاسم والعمر.\n"
+            "هل العمر أكبر من 10 فاطبع «كبير».\n"
+            "إن كان العمر أصغر من 18 فاطبع «صغير».\n"
+            "العداد هو 0.\nزد العداد 1.\nاطبع العداد.\n"
+            "كرر ثلاث مرات.\nاطبع «سلام».\nنهاية التكرار.\n"
+            "إذا العمر أكبر من 10 إذن.\nاطبع «نهاية مستنتجة».\n",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            for i, src in enumerate(ways):
+                prog = os.path.join(tmp, f"أبسط{i}.rumh")
+                with open(prog, "w", encoding="utf-8") as fh:
+                    fh.write(src)
+                self._run_all_layers(tmp, prog, expected)
+
+    def test_intent_sentences_2_9_all_layers(self):
+        # اختبار رؤية المالك: إنشاء عربي يأمر الكمبيوتر
+        expected = "36\nمرحباً يوسف\n1\n2\n3\n4\n5\nسلام\n"
+        ways = [
+            "إلى الكمبيوتر.\n"
+            "النقط هي قائمة فيها 10 ثم 12 ثم 14.\n"
+            "أريد أن تحسب لي مجموع النقط.\n"
+            "ضع بطاقة فيها الاسم «يوسف» في التلميذ.\n"
+            "أريد أن ترحب بالتلميذ.\n"
+            "أريد أن تعد لي من 1 إلى 5.\n"
+            "أريد أن تراجع الدرس معي.\n"
+            "اطبع «سلام» من فضلك.\nوشكراً.\n",
+            "اجعل النقط قائمة فيها 10 ثم 12 ثم 14.\n"
+            "اطبع مجموع النقط.\n"
+            "اجعل التلميذ بطاقة فيها الاسم «يوسف».\n"
+            "اطبع «مرحباً » زائد اسم التلميذ.\n"
+            "لكل رقم من 1 إلى 5.\nاطبع رقم.\nنهاية التكرار.\n"
+            "اطبع «سلام».\n",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            for i, src in enumerate(ways):
+                prog = os.path.join(tmp, f"قصد{i}.rumh")
+                with open(prog, "w", encoding="utf-8") as fh:
+                    fh.write(src)
+                self._run_all_layers(tmp, prog, expected)
+
+    def test_owner_model_2_10_all_layers(self):
+        # برنامج المالك حرفياً هو النموذج
+        src = ("أضف متغير باسم المجموع.\n"
+               "أضف متغير باسم النقط.\n"
+               "النقط هي: 12-14-28-60.\n"
+               "أريد أن تحسب لي مجموع النقط، وتحفظه في المجموع.\n"
+               "ثم اطبع «المجموع هو {المجموع}».\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "نموذج.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(tmp, prog, "المجموع هو 114\n")
+
+    def test_grammar_2_10_all_layers(self):
+        src = ("يا صديقي، الاسم هو «يوسف».\n"
+               "كان العمر 15.\nأصبح العمر 16.\n"
+               "إنّ المدينة «الرباط».\n"
+               "هذه النقط هي: 1، 2، 3، 4.\n"
+               "قم بطباعة الاسم.\n"
+               "لو العمر أكبر من 10 فاطبع «كبير».\n"
+               "لولا العمر أصغر من 10 فاطبع «ليس صغيراً».\n"
+               "اطبع النقط إلا 2.\n"
+               "اطبع الاسم اليوم.\n"
+               "اطبع المدينة لأجل التعلم.\n"
+               "ما أجمل الاسم!\n"
+               "لكن اطبع العمر.\n")
+        expected = ("يوسف\nكبير\nليس صغيراً\n[1, 3, 4]\n"
+                    "يوسف\nالرباط\nيوسف\n16\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "قواعد.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(tmp, prog, expected)
+
+    def test_libraries_2_10_all_layers(self):
+        src = ("استورد ملف «نقود».\nاستورد ملف «تعليم».\n"
+               "استورد ملف «عربية».\n"
+               "النقط هي: 12-14-28-16.\n"
+               "المعدل هو استدعاء حساب معدل النقط عند النقط.\n"
+               "اطبع المعدل.\n"
+               "اطبع استدعاء تقدير المعدل عند المعدل.\n"
+               "اطبع استدعاء حساب الخصم من السعر بنسبة عند 200 و 25.\n"
+               "اطبع استدعاء تنسيق المبلغ بالعملة عند 150 و «درهم».\n"
+               "اطبع استدعاء إزالة التشكيل من النص عند «مَرْحَباً».\n"
+               "اطبع استدعاء عدّ كلمات الجملة عند «العربية لغة جميلة».\n")
+        expected = "17.5\nممتاز\n150.0\n150 درهم\nمرحبا\n3\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "مكتبات.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(tmp, prog, expected,
+                                 env_extra={"RUMH_STDLIB": os.path.join(
+                                     HERE, "stdlib")})
 
     def test_ascii_quotes_syntax_error_stops(self):
         with tempfile.TemporaryDirectory() as tmp:

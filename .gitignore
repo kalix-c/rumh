@@ -1,3 +1,12 @@
 __pycache__/
 *.pyc
 .DS_Store
+*.db
+*.kv
+native/dist/
+native/style
+index.html
+رسالة.txt
+صورة.png
+صورة.ppm
+نغمة.wav

@@ -126,10 +126,10 @@ def _run_tool(name: str, source_rel: str, args, extra_env=None) -> int:
     try:
         exe = _rumh_tool(name, source_rel)
     except Exception as exc:
-        print(f"ما قدرتش نبني أداة رُمح: {exc}", file=sys.stderr)
+        print(f"لم أستطع بناء أداة رُمح: {exc}", file=sys.stderr)
         return 1
     if not exe:
-        print("ما قدرتش نبني أداة رُمح.", file=sys.stderr)
+        print("لم أستطع بناء أداة رُمح.", file=sys.stderr)
         return 1
     env = dict(os.environ)
     env.setdefault("RUMH_STDLIB", os.path.join(HERE, "stdlib"))
@@ -184,7 +184,7 @@ def build(source_path: str, output: str, static: bool = False,
         with open(source_path, encoding="utf-8") as fh:
             source = fh.read()
     except OSError as exc:
-        print(f"ما قدرتش نقرا الملف: {exc}", file=sys.stderr)
+        print(f"لم أستطع قراءة الملف: {exc}", file=sys.stderr)
         return 1
     try:
         c_code = Compiler().compile(
@@ -361,14 +361,14 @@ def _clone_package(url: str, dest: str) -> bool:
               "راجع الاتصال أو الرابط.", file=sys.stderr)
         return False
     except OSError as exc:
-        print(f"ما قدرتش نشغّل git لجلب الحزمة: {exc}", file=sys.stderr)
+        print(f"لم أستطع تشغيل git لجلب الحزمة: {exc}", file=sys.stderr)
         return False
     if proc.returncode != 0:
         detail = [line for line in proc.stderr.strip().splitlines()
                   if line.strip()]
         fatal = next((line for line in detail
                       if line.startswith("fatal:")), None)
-        print(f"ما قدرتش نجيب الحزمة من git ({url}): "
+        print(f"لم أستطع جلب الحزمة من git ({url}): "
               f"{fatal or (detail[-1] if detail else 'خطأ مجهول')}",
               file=sys.stderr)
         return False
@@ -568,10 +568,10 @@ class _Debugger:
                 return
             value = interp.evaluate(program[0].args["value"], env)
         except RumhError as exc:
-            print(f"ما قدرتش نعرض «{text}»: {exc.message}")
+            print(f"لم أستطع عرض «{text}»: {exc.message}")
             return
         except Exception as exc:  # تعبير يغيّر الحالة/ينادي دالة
-            print(f"ما قدرتش نعرض «{text}»: {exc}")
+            print(f"لم أستطع عرض «{text}»: {exc}")
             return
         print(f"{text} = {format_value(value)}")
 
@@ -666,7 +666,7 @@ def debug_command(rest) -> int:
         with open(source_path, encoding="utf-8") as fh:
             source = fh.read()
     except OSError as exc:
-        print(f"ما قدرتش نقرا الملف: {exc}", file=sys.stderr)
+        print(f"لم أستطع قراءة الملف: {exc}", file=sys.stderr)
         return 1
     lines = source.splitlines()
     for number in breakpoints:

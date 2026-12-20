@@ -32,7 +32,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
-__version__ = "2.8.0"
+__version__ = "2.10.0"
 
 # ---------------------------------------------------------------- التطبيع
 _DIACRITICS = re.compile(r"[ً-ٰٟـ]")
@@ -65,7 +65,7 @@ SYNONYMS = {
         "انتظار": "انتظر", "تكرار": "كرر", "تحويل": "حوّل",
         "تقسيم": "قسّم", "استبدال": "استبدل", "تخزين": "خزّن",
         "نقصان": "نقص", "خروج": "اخرج", "متابعة": "تابع",
-        "أود": "أريد",
+        "أود": "أريد", "يوجد": "وجد", "توجد": "وجد",
         "طبع": "اطبع",
         "زاد": "زد",
         "كتب": "اكتب",
@@ -197,6 +197,14 @@ STDLIB_PATTERNS = [
     ("التأكد من الشرط وإلا الرسالة", 2),
     ("مقارنة الفعلي بالمتوقع وإلا الرسالة", 3),
     ("تلخيص الاختبار", 0),
+    ("حساب ضريبة المبلغ بنسبة", 2),
+    ("حساب الخصم من السعر بنسبة", 2),
+    ("تنسيق المبلغ بالعملة", 2),
+    ("حساب معدل النقط", 1),
+    ("تقدير المعدل", 1),
+    ("فحص نجاح المعدل", 1),
+    ("إزالة التشكيل من النص", 1),
+    ("عدّ كلمات الجملة", 1),
     ("حساب عاملي العدد", 1),
     ("فحص أولية العدد", 1),
     ("إيجاد القاسم المشترك بين عددين", 2),
@@ -294,7 +302,7 @@ def _parse_param_tokens(tokens):
                 or (normalize(name) in RESERVED
                     and normalize(name) not in ALLOWED_NAMES)):
             raise RumhSyntaxError(
-                tok.line, f"«{tok.text}» ما صالحاش اسم وسيط بعد «تأخذ».")
+                tok.line, f"«{tok.text}» لا يصلح اسمَ وسيط بعد «تأخذ».")
         params.append(normalize(name) if "_" in name else name)
         after_param = True
     return params
@@ -460,8 +468,11 @@ def _tokenize_line(number: int, raw: str) -> list:
         text = m.group(0)
         if text.isspace():
             continue
-        if text in ("،", "؛", "؟"):
+        if text in ("؛", "؟"):
             continue  # ترقيم داخل الجملة يُتسامح فيه خارج النصوص
+        if text == "،":
+            tokens.append(Token("،", "،", number))
+            continue
         if text.startswith('"'):
             raise RumhSyntaxError(
                 number,
@@ -476,8 +487,10 @@ def _tokenize_line(number: int, raw: str) -> list:
         # ،؛؟ ملتصقة بكلمة (الكمبيوتر،) تُفصل عنها وتُهمل
         if not text.startswith(("«", '"')) and any(
                 ch in text for ch in "،؛؟"):
-            for part in re.split(r"[،؛؟]", text):
-                if part:
+            for part in re.split(r"([،؛؟])", text):
+                if part == "،":
+                    tokens.append(Token("،", "،", number))
+                elif part and part not in "؛؟":
                     tokens.append(Token(part, normalize(part), number))
             continue
         tokens.append(Token(text, normalize(text), number))
@@ -514,6 +527,7 @@ class ExprParser:
         self.allow_in = allow_in
         self.no_field = 0
         self.no_lib_field = 0  # داخل وسائط جملة مكتبة: من+مكتبة ليست معلومة
+        self.no_and = False  # اطبع أ و ب: الواو فاصلة قيم لا عطف منطقي
         self.patterns = patterns or []
 
     def peek(self, ahead=0):
@@ -563,11 +577,11 @@ class ExprParser:
         if not self.at_end():
             rest = " ".join(t.text for t in self.tokens[self.pos:])
             hint = ("كل تعليمة في سطرها، وفي أسلوب الرسالة "
-                    "كل جملة تسالي بنقطة.")
+                    "كل جملة تنتهي بنقطة.")
             if self.line.raw.count("«") > self.line.raw.count("»"):
-                hint = "ربما نسيتي تسد النص بـ«»."
+                hint = "ربما نسيتَ إغلاق النص بـ«»."
             raise self.error(
-                f"ما فهمتش بقية السطر: «{rest}». {hint}")
+                f"لم أفهم بقية السطر: «{rest}». {hint}")
 
     def n(self, kind, **args):
         return node(kind, self.line, **args)
@@ -602,13 +616,36 @@ class ExprParser:
 
     def parse_and(self):
         left = self.parse_not()
-        while self.accept("و"):
+        while not self.no_and and self.accept("و"):
             left = self.n("and", left=left, right=self.parse_not())
         return left
 
     def parse_not(self):
         if self.accept("ليس"):
             return self.n("not", value=self.parse_not())
+        # نفي عربي مركّب (2.9.0): لم يكن/لن يكون/لا يكون/ما كان
+        # + شرط، ولم/لن/لا/ما + وجد حقل، ولم/لن + مضارع معروف.
+        tok = self.peek()
+        if tok is not None and tok.norm in {
+                normalize(w) for w in "لم لن لا ما".split()}:
+            nxt = self.peek(1)
+            if (nxt is not None and nxt.norm == normalize("وجد")
+                    and self.peek(2) is not None
+                    and self.peek(2).norm == normalize("حقل")):
+                self.pos += 1
+                return self.n("not", value=self.parse_not())
+            if nxt is not None and nxt.norm in {
+                    normalize(w) for w in
+                    "يكن يكون تكن تكون كان كانت".split()}:
+                self.pos += 2
+                return self.n("not", value=self.parse_not())
+            if (tok.norm in {normalize("لم"), normalize("لن")}
+                    and nxt is not None
+                    and nxt.norm in _STATEMENT_STARTERS
+                    and nxt.text[:1] in "يتنأ"):
+                # لم يطبع الاسم (داخل شرط): نفي نداء/فعل معروف
+                self.pos += 1
+                return self.n("not", value=self.parse_not())
         return self.parse_comparison()
 
     def parse_comparison(self):
@@ -906,8 +943,22 @@ class ExprParser:
             self.pos += 1
             inner = self.parse()
             if not self.accept(")"):
-                raise self.error("القوس ما تسدّش.")
+                raise self.error("لم يُغلق القوس.")
             return inner
+        _num_words = {"صفر": 0, "واحد": 1, "اثنان": 2, "اثنين": 2,
+                      "ثلاثة": 3, "أربعة": 4, "خمسة": 5, "ستة": 6,
+                      "سبعة": 7, "ثمانية": 8, "تسعة": 9, "عشرة": 10,
+                      "ثلاث": 3, "أربع": 4, "خمس": 5, "ست": 6, "سبع": 7,
+                      "ثماني": 8, "تسع": 9, "عشر": 10,
+                      "مئة": 100, "ألف": 1000}
+        if (tok.norm in {normalize(w) for w in _num_words}
+                and not (self.pos + 1 < len(self.tokens)
+                         and self.tokens[self.pos + 1].norm
+                         == normalize("عند"))):
+            self.pos += 1
+            value = next(v for k, v in _num_words.items()
+                         if normalize(k) == tok.norm)
+            return self.n("literal", value=value)
         if self.accept("صحيح"):
             return self.n("literal", value=True)
         if self.accept("خطأ"):
@@ -1222,9 +1273,238 @@ _CLOSINGS = {
 }
 
 
+
+# اسم الفاعل بعد ضمير منفصل (2.9.0): هو طابع الاسم = اطبع الاسم.
+# وحده بلا ضمير يلتبس باسم شخص/متغير فلا يُقبل أمراً.
+_ACTIVE_PARTICIPLE = {
+    normalize(k): v for k, v in [
+        ("طابع", "اطبع"), ("واضع", "ضع"), ("جاعل", "اجعل"),
+        ("حافظ", "احفظ"),
+        ("مرسل", "أرسل"), ("مستخرج", "استخرج"), ("منشئ", "أنشئ"),
+        ("جالب", "اجلب"), ("مضيف", "أضف"), ("حاذف", "احذف"),
+        ("مرتب", "رتب"), ("عاكس", "اعكس"), ("منتظر", "انتظر"),
+        ("مكرر", "كرر"), ("راجع", "أرجع"), ("خارج", "اخرج"),
+        ("متابع", "تابع"), ("مستدع", "استدعِ"), ("مناد", "ناد"),
+        ("سائل", "اسأل"), ("مخزن", "خزّن"), ("مستورد", "استورد"),
+        ("مستعمل", "استعمل"), ("حاسب", "احسب"), ("محول", "حوّل"),
+        ("جامع", "اجمع"),
+        ("زائد", None),
+    ] if v
+}
+_FRONTED_VERBS = {normalize(w) for w in
+                  "اطبع رتب اعكس زد نقص أضف احذف احفظ أرسل".split()}
+_FRONTED_STOPS = {normalize(w) for w in (
+    "ثم و أو يساوي أكبر أصغر مختلف في من إلى عند زائد ناقص إذن "
+    "يحتوي لا ليس بمقدار بقيمة حيث فيها على").split()}
+
+
+def _fronted_object(tokens):
+    """تقديم المفعول به (2.9.0) حيث لا التباس: الاسم اطبع.
+    اسم التلميذ اطبع. القائمة رتب. العداد زد بمقدار 1.
+    القيمة أضف إلى القائمة. يعيد الرموز بترتيب الفعل أولاً."""
+    if len(tokens) < 2:
+        return tokens
+    if tokens[0].norm in _STATEMENT_STARTERS or tokens[0].norm in {
+            normalize(w) for w in
+            "إذا دالة صنف نهاية وإلا عندما خادم طابق حاول لكل كرر طالما".split()}:
+        return tokens
+    for i in range(1, min(4, len(tokens))):
+        verb = tokens[i]
+        if verb.norm not in _FRONTED_VERBS or verb.is_string:
+            continue
+        obj, rest = tokens[:i], tokens[i + 1:]
+        if any(t.norm in _FRONTED_STOPS and not t.is_string
+               for t in obj):
+            return tokens
+        if any(t.norm in _STATEMENT_STARTERS and not t.is_string
+               for t in obj):
+            return tokens
+        v = verb.norm
+        ok = False
+        if v == normalize("اطبع"):
+            ok = not rest or rest[0].norm == normalize("ثم")
+        elif v in {normalize("رتب"), normalize("اعكس")}:
+            ok = not rest and len(obj) == 1
+        elif v in {normalize("زد"), normalize("نقص")}:
+            ok = (len(obj) == 1 and rest
+                  and rest[0].norm == normalize("بمقدار"))
+        elif v == normalize("أضف"):
+            ok = bool(rest) and rest[0].norm == normalize("إلى")
+        elif v == normalize("احذف"):
+            ok = bool(rest) and rest[0].norm == normalize("من")
+        elif v == normalize("احفظ"):
+            ok = (len(rest) > 1 and rest[0].norm == normalize("في")
+                  and rest[1].norm == normalize("ملف"))
+        elif v == normalize("أرسل"):
+            ok = bool(rest) and rest[0].norm == normalize("إلى")
+        if ok:
+            return [verb] + obj + rest
+        return tokens
+    return tokens
+
+
+_MASDAR_IMP = {
+    normalize(k): v for k, v in {
+        "إنشاء": "أنشئ", "طباعة": "اطبع", "حساب": "اطبع",
+        "فتح": "افتح", "حفظ": "احفظ", "إرسال": "أرسل",
+        "قراءة": "اقرأ", "كتابة": "اكتب", "جمع": "اطبع",
+        "ترتيب": "رتب", "إضافة": "أضف", "حذف": "احذف",
+        "استدعاء": "استدعِ", "تعريف": "عرّف", "إغلاق": "أغلق",
+        "انتظار": "انتظر", "تحويل": "حوّل", "تقسيم": "قسّم",
+        "استخراج": "استخرج", "جلب": "اجلب", "تخزين": "خزّن",
+    }.items()}
+
+
+def _grammar_2_10(tokens):
+    """قواعد عربية أوسع (2.10.0): تصريح أولاً، كان/إنّ، نداء،
+    إشارة، لو/لولا، تعجب، قم بـ+مصدر، فواصل ، ونقطتان وشرطات."""
+    if not tokens:
+        return tokens
+    line = tokens[0].line
+    mk = lambda w: Token(w, normalize(w), line)  # noqa: E731
+    norms = [t.norm for t in tokens]
+    words = [t.text for t in tokens]
+    # أضف متغير باسم X / أنشئ قائمة باسم X / عرّف بطاقة باسم X
+    if (len(tokens) >= 4 and norms[0] in {
+            normalize(w) for w in "أضف أنشئ عرّف عرف".split()}
+            and norms[1] in {normalize(w) for w in
+                             "متغير متغيراً متغيرا قائمة بطاقة نص عدد"
+                             .split()}
+            and norms[2] in {normalize(w) for w in
+                             "باسم اسمه اسمها".split()}
+            and not (words[0] == "أنشئ" and words[1] == "بطاقة")):
+        kind = words[1]
+        default = {"قائمة": [mk("قائمة"), mk("فارغة")],
+                   "بطاقة": [mk("بطاقة"), mk("فارغة")],
+                   "نص": [Token("«»", normalize("«»"), line)],
+                   "عدد": [Token("0", "0", line)]}.get(
+                       kind, [mk("لاشيء")])
+        return [mk("اجعل"), tokens[3]] + default
+    # قم بإنشاء/بطباعة/بحساب...
+    if len(tokens) >= 2 and norms[0] == normalize("قم"):
+        src = words[1]
+        masdar = src[1:] if src.startswith("ب") else src
+        if normalize(masdar) in _MASDAR_IMP:
+            return [mk(_MASDAR_IMP[normalize(masdar)])] + tokens[2:]
+        if src == "ب" and len(tokens) >= 3 and \
+                norms[2] in _MASDAR_IMP:
+            return [mk(_MASDAR_IMP[norms[2]])] + tokens[3:]
+    # اجعل القاعدة تستدعي إنشاء قاعدة تلغرام بالرمز
+    if (len(tokens) >= 4 and norms[0] == normalize("اجعل")
+            and norms[2] in {normalize(w) for w in
+                             "تستدعي يستدعي تستدع يستدع".split()}
+            and norms[3] in _MASDAR_IMP):
+        return tokens[:2] + [mk(_MASDAR_IMP[norms[3]])] + tokens[4:]
+    # يا صديقي، اطبع... / يا كمبيوتر اطبع...
+    if norms[0] == normalize("يا") and len(tokens) >= 2:
+        rest = tokens[2:]
+        if rest and rest[0].text == "،":
+            rest = rest[1:]
+        return _grammar_2_10(rest)
+    # هذا/هذه + جملة اسمية
+    if norms[0] in {normalize(w) for w in
+                    "هذا هذه ذلك تلك".split()} and len(tokens) >= 3:
+        return _grammar_2_10(tokens[1:])
+    # لكن/بل في أول الجملة رابط
+    if norms[0] in {normalize(w) for w in "لكن بل".split()}:
+        return _grammar_2_10(tokens[1:])
+    # لو = إذا، لولا = إذا ليس
+    if words[0] == "لو":
+        return [mk("إذا")] + tokens[1:]
+    if norms[0] == normalize("لولا"):
+        return [mk("إذا"), mk("ليس")] + tokens[1:]
+    # ما أجمل الاسم! تعجب = اطبع الاسم
+    if (len(tokens) >= 3 and norms[0] == normalize("ما")
+            and norms[1] in {normalize(w) for w in
+                             "أجمل أروع أحسن أفضل".split()}):
+        rest = [t for t in tokens[2:] if t.text != "!"]
+        return [mk("اطبع")] + rest
+    # كان/أصبح/صار/ظل + الاسم القيمة (جملة اسمية بحال)
+    if (len(tokens) >= 3 and norms[0] in {normalize(w) for w in
+            "كان كانت أصبح أصبحت صار صارت ظل ظلت بات أمسى".split()}
+            and norms[1] not in _STATEMENT_STARTERS):
+        return [mk("اجعل")] + tokens[1:]
+    # إنّ الاسم القيمة (توكيد) بلا مقارنة
+    if (len(tokens) >= 3 and words[0].startswith("إن")
+            and not any(n in {normalize(w) for w in
+                              "أكبر أصغر يساوي مختلف يحتوي".split()}
+                        for n in norms)
+            and norms[1] not in _STATEMENT_STARTERS):
+        return [mk("اجعل")] + tokens[1:]
+    # النقط هي: 12-14-28-60 / النقط هي: 12، 14 / الاسم هو: قيمة
+    for i, t in enumerate(tokens):
+        if t.text == ":" and i >= 1:
+            head = tokens[:i]
+            vals = tokens[i + 1:]
+            if head and head[-1].norm in {normalize("هو"),
+                                          normalize("هي")}:
+                head = head[:-1]
+            if not head or not vals:
+                break
+            parts, cur = [], []
+            for v in vals:
+                if v.text in ("-", "،"):
+                    if cur:
+                        parts.append(cur)
+                    cur = []
+                else:
+                    cur.append(v)
+            if cur:
+                parts.append(cur)
+            if len(parts) > 1 and all(len(x) == 1 for x in parts):
+                out = [mk("اجعل")] + head + [mk("قائمة"), mk("فيها")]
+                for j, x in enumerate(parts):
+                    if j:
+                        out.append(mk("ثم"))
+                    out += x
+                return out
+            return [mk("اجعل")] + head + vals
+    # اطبع الأرقام إلا 3 = قائمة مصفاة
+    if (len(tokens) >= 4 and norms[0] == normalize("اطبع")
+            and normalize("إلا") in norms):
+        i = norms.index(normalize("إلا"))
+        if i == 2:
+            return ([mk("اطبع"), mk("قائمة"), mk("من"), mk("كل"),
+                     mk("عنصر"), mk("في"), tokens[1], mk("حيث"),
+                     mk("عنصر"), mk("مختلف"), mk("عن")]
+                    + tokens[i + 1:] + [mk("فيها"), mk("عنصر")])
+    # اطبع الاسم اليوم/لأجل التعلم: ظرف وحال ومفعول لأجله يُجرَّد
+    if norms[0] == normalize("اطبع") and len(tokens) == 3:
+        if norms[-1] in {normalize(w) for w in
+                         "اليوم غداً غدا الآن هنا هناك صباحاً مساءً "
+                         "مسروراً كاملةً سريعاً بهدوء".split()}:
+            return tokens[:-1]
+        for i in range(len(tokens) - 1):
+            if norms[i] == normalize("لأجل") or (
+                    norms[i] == normalize("من")
+                    and norms[i + 1] == normalize("أجل")):
+                return tokens[:i]
+    # فواصل ،: ثم في التعداد، وتُحذف قبل و/أمر وفي الطرفين
+    if any(t.text == "،" for t in tokens):
+        out = []
+        for i, t in enumerate(tokens):
+            if t.text != "،":
+                out.append(t)
+                continue
+            nxt = tokens[i + 1] if i + 1 < len(tokens) else None
+            if nxt is None or i == 0:
+                continue
+            if nxt.norm == normalize("و") or \
+                    nxt.norm in _STATEMENT_STARTERS or \
+                    nxt.norm in {normalize(w) for w in
+                                 "وتحفظه وتحفظها وتحفظ".split()} or \
+                    (nxt.text.startswith("و")
+                     and normalize(nxt.text[1:]) in _SECOND_PERSON):
+                continue
+            out.append(mk("ثم"))
+        return out
+    return tokens
+
+
 def _letter_tokens(tokens):
     """تحية وختام وروابط بداية الجملة وأريد أن وفاء النتيجة، تُجرَّد
     من أول السطر قبل التحليل. يعيد [] لسطر يُتخطى كله."""
+    tokens = _grammar_2_10(tokens)
     while tokens:
         norms = tuple(t.norm for t in tokens)
         if norms in _CLOSINGS:
@@ -1239,23 +1519,93 @@ def _letter_tokens(tokens):
             continue
         if (len(tokens) > 2
                 and norms[:2] in ((normalize("أريد"), normalize("أن")),
-                                  (normalize("أرجو"), normalize("أن")))
-                and norms[2] in _SECOND_PERSON):
-            imp = _SECOND_PERSON[norms[2]]
-            tokens = [Token(imp, normalize(imp), tokens[0].line)] \
-                + tokens[3:]
-            continue
+                                  (normalize("أرجو"), normalize("أن")))):
+            verb_tok = tokens[2]
+            rest = tokens[3:]
+            if rest and rest[0].norm == normalize("لي"):
+                rest = rest[1:]
+            if verb_tok.norm in {normalize(w) for w in
+                                 "تحسب تجمع أحسب أجمع".split()}:
+                # أريد أن تحسب لي مجموع النقط = اطبع مجموع النقط
+                # ...، وتحفظه في المجموع = اجعل المجموع مجموع النقط
+                save_at = None
+                for i, t in enumerate(rest):
+                    if t.norm in {normalize(w) for w in
+                                  "تحفظه تحفظها وتحفظه وتحفظها"
+                                  .split()}:
+                        save_at = i
+                        break
+                if save_at is not None:
+                    tail = [t for t in rest[save_at + 1:]
+                            if t.text != "،"]
+                    if (len(tail) >= 2
+                            and tail[0].norm == normalize("في")):
+                        expr = [t for t in rest[:save_at]
+                                if t.text != "،"]
+                        tokens = ([Token("اجعل", normalize("اجعل"),
+                                          tokens[0].line), tail[1]]
+                                  + expr)
+                        continue
+                tokens = [Token("اطبع", normalize("اطبع"),
+                                tokens[0].line)] + rest
+                continue
+            if verb_tok.norm in {normalize(w) for w in
+                                 "تعد تعدّ ترحب".split()}:
+                break  # تعالجها parse_statement كقصد خاص
+            if norms[2] in _SECOND_PERSON:
+                imp = _SECOND_PERSON[norms[2]]
+                tokens = [Token(imp, normalize(imp), tokens[0].line)] \
+                    + rest
+                continue
+            if verb_tok.text[:1] == "أ" and normalize(
+                    "ت" + verb_tok.text[1:]) in _SECOND_PERSON:
+                imp = _SECOND_PERSON[normalize("ت" + verb_tok.text[1:])]
+                tokens = [Token(imp, normalize(imp), tokens[0].line)] \
+                    + rest
+                continue
+            if len(tokens) > 3:
+                # قصد معلن بجملة عربية طبيعية: أريد أن تراجع
+                # الدرس. الجمل التالية تفي به؛ لا تنفيذ هنا.
+                return []
+            break
         if (len(tokens) > 2
                 and norms[:2] in ((normalize("أريد"), normalize("أن")),
                                   (normalize("أرجو"), normalize("أن")))
                 and norms[2] in _STATEMENT_STARTERS):
             tokens = tokens[2:]
             continue
+        if (len(tokens) > 2 and norms[0] in {
+                normalize(w) for w in "هو هي أنا نحن أنت".split()}
+                and norms[1] in _ACTIVE_PARTICIPLE):
+            imp = _ACTIVE_PARTICIPLE[norms[1]]
+            tokens = [Token(imp, normalize(imp), tokens[0].line)] \
+                + tokens[2:]
+            continue
         if (len(tokens) > 1 and norms[0] in {
                 normalize(w) for w in "هو هي أنا نحن أنت".split()}
                 and norms[1] in _STATEMENT_STARTERS):
             tokens = tokens[1:]
             continue
+        # نفي الجملة الفعلية (2.9.0): لا تطبع/لم يطبع/لن يطبع/
+        # ما طبع = لا تُنفَّذ الجملة. تُغلَّف بشرط خطأ.
+        if len(tokens) > 2 and norms[0] in {
+                normalize(w) for w in "لا لم لن ما".split()}:
+            verb = None
+            if norms[1] in _SECOND_PERSON:
+                verb = _SECOND_PERSON[norms[1]]
+            elif norms[1] in _STATEMENT_STARTERS \
+                    and tokens[1].text[:1] in "يتنأ":
+                verb = tokens[1].norm
+            elif norms[0] == normalize("ما") \
+                    and norms[1] in _STATEMENT_STARTERS:
+                verb = tokens[1].norm
+            if verb:
+                line_no = tokens[0].line
+                tokens = [Token("إذا", normalize("إذا"), line_no),
+                          Token("خطأ", normalize("خطأ"), line_no),
+                          Token("ف" + verb, normalize("ف" + verb),
+                                line_no)] + tokens[2:]
+                break
         first = tokens[0]
         if (len(first.text) > 1 and first.text.startswith("ف")
                 and not first.is_string
@@ -1265,7 +1615,40 @@ def _letter_tokens(tokens):
                 + tokens[1:]
             continue
         break
-    return tokens
+    # حرف الجر الملتصق الآمن (2.9.0): للقائمة = إلى القائمة.
+    # بالـ لا تُفصل: معناها (بـ/في/مع) ملتبس في هذا الموضع.
+    if len(tokens) > 2 and tuple(t.norm for t in tokens[-2:]) in (
+            (normalize("من"), normalize("فضلك")),
+            (normalize("لو"), normalize("سمحت"))):
+        tokens = tokens[:-2]
+    if (len(tokens) > 2 and tokens[0].norm in _STATEMENT_STARTERS
+            and tokens[1].norm == normalize("لي")):
+        tokens = tokens[:1] + tokens[2:]
+    if tokens and tokens[0].norm == normalize("هل"):
+        tokens = [Token("إذا", normalize("إذا"), tokens[0].line)] \
+            + tokens[1:]
+    if (len(tokens) > 2 and tokens[0].norm == normalize("إذا")
+            and tokens[1].norm in {normalize(w) for w in
+                                   "كان كانت".split()}):
+        tokens = tokens[:1] + tokens[2:]
+    split_tokens = []
+    for t in tokens:
+        if (not t.is_string and not t.is_number
+                and t.text.startswith("لل") and len(t.text) > 3):
+            split_tokens.append(
+                Token("إلى", normalize("إلى"), t.line))
+            name = "ا" + t.text[1:]
+            split_tokens.append(Token(name, normalize(name), t.line))
+        elif (not t.is_string and not t.is_number and split_tokens
+              and t.text.startswith("وال") and len(t.text) > 4
+              and split_tokens[-1].norm not in _STATEMENT_STARTERS):
+            # اطبع الاسم والعمر: واو العطف الملتصقة بالمعرّف
+            split_tokens.append(Token("و", normalize("و"), t.line))
+            name = t.text[1:]
+            split_tokens.append(Token(name, normalize(name), t.line))
+        else:
+            split_tokens.append(t)
+    return _fronted_object(split_tokens)
 
 
 # ---------------------------------------------------------------- محلّل التعليمات
@@ -1291,12 +1674,12 @@ class Parser:
         # خاتمةُ جملة كالفاصلة المنقوطة، والجملة قد تمتد أسطراً
         # والأسطر الجديدة مسافات. فاتحات الكتل وخاتماتها جمل وحدها
         # (إذا ... إذن. / نهاية الشرط.). بلا نقاط: التحليل بالأسطر.
-        if any(t.text == "." for _i, _r, toks in tokenized for t in toks):
+        if any(t.text in (".", "!") for _i, _r, toks in tokenized for t in toks):
             chunk = []
             chunks = []
             for _i, _raw, toks in tokenized:
                 for tok in toks:
-                    if tok.text == ".":
+                    if tok.text in (".", "!"):
                         chunks.append(chunk)
                         chunk = []
                     else:
@@ -1389,7 +1772,7 @@ class Parser:
         line = self.current()
         if line is not None:
             raise self.error(
-                line, "هاد السطر ما عندوش كتلة مفتوحة قبلو. راجع «نهاية» و«وإلا»."
+                line, "هذا السطر ليست له كتلة مفتوحة قبله: «" + line.raw.strip() + "». راجع «نهاية الشرط/التكرار/الدالة» و«وإلا»."
             )
         return body
 
@@ -1403,8 +1786,10 @@ class Parser:
 
     def expect_end(self, kind, opener):
         line = self.current()
-        if line is None or not line.head("نهاية", kind):
-            raise self.error(opener, f"نسيتي «نهاية {kind}» باش تسدّ هاد الكتلة.")
+        if line is None:
+            return  # نهاية الكتلة تُستنتج من نهاية الملف (2.9.0)
+        if not line.head("نهاية", kind):
+            raise self.error(opener, f"نسيتَ «نهاية {kind}» لإغلاق هذه الكتلة.")
         self.pos += 1
 
     def _try_library_statement(self, line):
@@ -1449,7 +1834,7 @@ class Parser:
         while True:
             nxt = self.current()
             if nxt is None:
-                raise self.error(line, "نسيتي «نهاية البطاقة».")
+                raise self.error(line, "نسيتَ «نهاية البطاقة».")
             if nxt.head("نهاية", "البطاقة"):
                 self.pos += 1
                 break
@@ -1472,7 +1857,7 @@ class Parser:
         while True:
             nxt = self.current()
             if nxt is None:
-                raise self.error(line, "نسيتي «نهاية الطلب».")
+                raise self.error(line, "نسيتَ «نهاية الطلب».")
             if nxt.head("نهاية", "الطلب"):
                 self.pos += 1
                 break
@@ -1494,7 +1879,7 @@ class Parser:
             bp.ensure_end()
             self.pos += 1
         if base is None or target is None:
-            raise self.error(line, "طلب تلغرام خاصو «بداية الطلب من» و«احفظ النتيجة في».")
+            raise self.error(line, "طلب تلغرام يحتاج «بداية الطلب من» و«احفظ النتيجة في».")
         n = lambda kind, **a: node(kind, line, **a)  # noqa: E731
         url = n("binop", op="+", left=base,
                 right=n("literal", value="/getUpdates?timeout="))
@@ -1519,6 +1904,42 @@ class Parser:
                     line, "اكتب «نقطة توقف» وحدها في سطرها.")
             self.pos += 1
             return node("breakpoint", line)
+        if (len(line.tokens) > 3
+                and line.tokens[0].norm in {
+                    normalize(w) for w in "أريد أود أرجو".split()}
+                and line.tokens[1].norm == normalize("أن")
+                and line.tokens[2].norm in {
+                    normalize(w) for w in "تعد تعدّ ترحب".split()}):
+            self.pos += 1
+            p = self._expr(line)
+            p.pos = 3
+            p.accept("لي")
+            n = lambda kind, **a: node(kind, line, **a)  # noqa: E731
+            if line.tokens[2].norm in {normalize("تعد"),
+                                       normalize("تعدّ")}:
+                p.expect("من", hint="اكتب: أريد أن تعد لي من 1 إلى 5.")
+                start = p.parse_additive()
+                p.expect("إلى", hint="اكتب: أريد أن تعد لي من 1 إلى 5.")
+                end = p.parse_additive()
+                p.ensure_end()
+                return n("for_range", name="رقم", start=start, end=end,
+                         body=[n("print",
+                                 values=[n("name", name="رقم")])])
+            # ترحب بـX: مرحباً + اسم التلميذ/قيمة الاسم
+            tok = p.peek()
+            if tok is None:
+                raise self.error(line, "اكتب: أريد أن ترحب بالتلميذ.")
+            p.pos += 1
+            target = tok.text
+            if target.startswith("بـ"):
+                target = target[2:]
+            elif target.startswith("ب") and len(target) > 1:
+                target = target[1:]
+            p.ensure_end()
+            greeting = n("binop", op="+",
+                         left=n("literal", value="مرحباً "),
+                         right=n("field", field="الاسم", obj=target))
+            return n("print", values=[greeting])
         if line.head("إذا"):
             return self.parse_if()
         if line.head("كرر") or line.head("لكل") or line.head("طالما"):
@@ -1552,7 +1973,7 @@ class Parser:
                 return stmt
         if line.head("وإلا") or line.head("نهاية") or line.head("عندما"):
             raise self.error(
-                line, "هاد السطر ما عندوش كتلة مفتوحة قبلو. راجع «نهاية» و«وإلا»."
+                line, "هذا السطر ليست له كتلة مفتوحة قبله: «" + line.raw.strip() + "». راجع «نهاية الشرط/التكرار/الدالة» و«وإلا»."
             )
         self.pos += 1
         p = self._expr(line)
@@ -1607,7 +2028,7 @@ class Parser:
         if p.accept("زد") or p.accept("نقص"):
             delta_sign = 1 if line.tokens[0].norm == normalize("زد") else -1
             name = p.expect_name("اسم المتغير")
-            p.expect("بمقدار", hint="اكتب: زد العداد بمقدار 1.")
+            p.accept("بمقدار")  # زد العداد 1 جملة أبسط (2.9.0)
             value = p.parse()
             p.ensure_end()
             return n("augment", name=name, sign=delta_sign, value=value)
@@ -1618,8 +2039,9 @@ class Parser:
             p.ensure_end()
             return n("print", values=values)
         if p.accept("اطبع"):
+            p.no_and = True
             values = [p.parse()]
-            while p.accept("ثم"):
+            while p.accept("ثم") or p.accept("و"):
                 values.append(p.parse())
             p.ensure_end()
             return n("print", values=values)
@@ -1628,8 +2050,9 @@ class Parser:
             prompt = p.expect_string(
                 "اكتب السؤال بين « »: اسأل «ما اسمك؟» وضع الجواب في الاسم."
             )
-            p.expect("وضع", "الجواب", "في",
-                     hint="اكتب: وضع الجواب في اسم المتغير.")
+            if not p.accept("وضع", "الجواب", "في"):
+                p.expect("في", hint="اكتب: اسأل «ما اسمك؟» في الاسم، "
+                                    "أو وضع الجواب في اسم المتغير.")
             name = p.expect_name("اسم المتغير")
             p.ensure_end()
             return n("ask", prompt=prompt, name=name, numeric=numeric)
@@ -1765,6 +2188,27 @@ class Parser:
             url = p.parse_additive()
             p.ensure_end()
             return n("send", value=value, url=url)
+        # جملة اسمية طبيعية (2.9.0): الاسم هو «يوسف» / عمر
+        # التلميذ هو 16 — بلا حذف كلمة مفتاحية، ترتيب عربي واضح.
+        if len(line.tokens) > 2 and line.tokens[1].norm in {
+                normalize("هو"), normalize("هي")} \
+                and line.tokens[0].norm not in _STATEMENT_STARTERS:
+            name = p.expect_name("اسم المتغير")
+            p.pos += 1  # هو/هي
+            value = p.parse()
+            p.ensure_end()
+            return n("assign", name=name, value=value)
+        if len(line.tokens) > 3 and line.tokens[2].norm in {
+                normalize("هو"), normalize("هي")} \
+                and line.tokens[0].norm not in _STATEMENT_STARTERS:
+            name = p.expect_name("اسم الحقل")
+            chain = p._idafa_chain(name)
+            if chain is not None and p.accept("هو") or chain is not None and p.accept("هي"):
+                value = p.parse()
+                p.ensure_end()
+                return n("set_field", field=chain.args["field"],
+                         obj=chain.args["obj"], value=value)
+            p.pos = 0
         value = p.parse()
         p.ensure_end()
         return n("expr_stmt", value=value)
@@ -1789,12 +2233,12 @@ class Parser:
         cert = key = None
         if secure:
             p.expect("بشهادة",
-                     hint="الخادم الآمن خاصو شهادة ومفتاح: خادم آمن على "
+                     hint="الخادم الآمن يحتاج شهادة ومفتاح: خادم آمن على "
                           "المنفذ 8443 بشهادة «شهادة.pem» "
                           "ومفتاح «مفتاح.pem».")
             cert = p.parse_additive()
             p.expect("ومفتاح",
-                     hint="الخادم الآمن خاصو مفتاح بعد الشهادة: "
+                     hint="الخادم الآمن يحتاج مفتاحاً بعد الشهادة: "
                           "بشهادة «شهادة.pem» ومفتاح «مفتاح.pem».")
             key = p.parse_additive()
         p.ensure_end()
@@ -1803,7 +2247,7 @@ class Parser:
         while True:
             nxt = self.current()
             if nxt is None:
-                raise self.error(line, "نسيتي «نهاية الخادم» باش تسدّ هاد الكتلة.")
+                raise self.error(line, "نسيتَ «نهاية الخادم» لإغلاق هذه الكتلة.")
             if nxt.head("نهاية", "الخادم"):
                 break
             rp = self._expr(nxt)
@@ -1978,7 +2422,7 @@ class Parser:
         if line is None or not line.head("دالة"):
             raise self.error(
                 line or dline,
-                "«مزخرفة» خاصها تجي قبل تعريف «دالة» مباشرة.")
+                "«مزخرفة» يجب أن تأتي قبل تعريف «دالة» مباشرة.")
         p = self._expr(line)
         p.expect("دالة")
         generator = p.accept("مولدة")
@@ -2015,7 +2459,7 @@ class Parser:
         if nxt is None or not (
             nxt.head("وإذا", "وقع", "خطأ") or nxt.head("إذا", "وقع", "خطأ")
         ):
-            raise self.error(line, "نسيتي «وإذا وقع خطأ» بعد «حاول».")
+            raise self.error(line, "نسيتَ «وإذا وقع خطأ» بعد «حاول».")
         self.pos += 1
         handler = self.parse_block(stops=(("نهاية", "المحاولة"),))
         self.expect_end("المحاولة", line)
@@ -2062,16 +2506,16 @@ class Parser:
             line = self.current()
             if line is None:
                 raise self.error(
-                    opener, "نسيتي «نهاية المطابقة» باش تسدّ هاد الكتلة.")
+                    opener, "نسيتَ «نهاية المطابقة» لإغلاق هذه الكتلة.")
             if line.head("نهاية", "المطابقة"):
                 if not cases:
                     raise self.error(
-                        opener, "المطابقة خاصها حالة «عندما» واحدة على الأقل.")
+                        opener, "المطابقة تحتاج حالة «عندما» واحدة على الأقل.")
                 self.pos += 1
                 break
             if seen_else:
                 raise self.error(
-                    line, "«وإلا» خاصها تكون آخر حالة في المطابقة.")
+                    line, "«وإلا» يجب أن تكون آخر حالة في المطابقة.")
             if line.head("عندما"):
                 cp = self._expr(line)
                 cp.expect("عندما")
@@ -2107,7 +2551,7 @@ class Parser:
         while True:
             nxt = self.current()
             if nxt is None:
-                raise self.error(line, "نسيتي «نهاية الصنف» باش تسدّ هاد الكتلة.")
+                raise self.error(line, "نسيتَ «نهاية الصنف» لإغلاق هذه الكتلة.")
             if nxt.head("نهاية", "الصنف"):
                 break
             if nxt.head("دالة") or nxt.head("مزخرفة"):
@@ -2143,7 +2587,7 @@ class Env:
             env = env.parent
         raise RumhRuntimeError(
             nd.line,
-            f"ما عرفتش الاسم «{name}». عرّفو بـ«ضع» قبل ما تستعملو.",
+            f"لا أعرف الاسم «{name}». أضف متغيراً باسم «{name}» أولاً، أو عرّفه بـ«اجعل {name} ...» قبل أن تستعمله.",
             nd.raw,
         )
 
@@ -2352,25 +2796,25 @@ def _media_color(value):
     raise _RumhLibError(
         f"اللون «{value}» ما معروفش. الألوان: أسود، أبيض، أحمر، أخضر، "
         "أزرق، أصفر، رمادي، برتقالي، بنفسجي، وردي، بني، سماوي، "
-        "أو صيغة #rrggbb بحال #ff8800.")
+        "أو صيغة #rrggbb مثل #ff8800.")
 
 
 def _media_int(value, what):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise _RumhLibError(f"{what} خاصو يكون عدداً، ماشي «{value}».")
+        raise _RumhLibError(f"{what} يجب أن يكون عدداً، لا «{value}».")
     return int(value)
 
 
 def _media_need(args, count, usage):
     if len(args) != count:
         raise _RumhLibError(
-            f"هاد الدالة كتستقبل {count} وسائط ونتا عطيتيها {len(args)}. "
-            f"اكتب بحال: {usage}")
+            f"هذه الدالة تستقبل {count} وسائط وأنت أعطيتها {len(args)}. "
+            f"اكتب مثل: {usage}")
 
 
 # ------------------------------------------------------- تشكيل العربية
 # أشكال عرض (معزول، أخير، أول، وسط) + لا-ألف + ترتيب بصري
-# مبسّط للمقاطع العربية/اللاتينية. حدّ: ماشي UAX#9 كاملاً.
+# مبسّط للمقاطع العربية/اللاتينية. حدّ: ليس UAX#9 كاملاً.
 _AR_FORMS = {0x0621:(0xFE80,0,0,0), 0x0622:(0xFE81,0xFE82,0,0), 0x0623:(0xFE83,0xFE84,0,0), 0x0624:(0xFE85,0xFE86,0,0), 0x0625:(0xFE87,0xFE88,0,0), 0x0626:(0xFE89,0xFE8A,0xFE8B,0xFE8C), 0x0627:(0xFE8D,0xFE8E,0,0), 0x0628:(0xFE8F,0xFE90,0xFE91,0xFE92), 0x0629:(0xFE93,0xFE94,0,0), 0x062A:(0xFE95,0xFE96,0xFE97,0xFE98), 0x062B:(0xFE99,0xFE9A,0xFE9B,0xFE9C), 0x062C:(0xFE9D,0xFE9E,0xFE9F,0xFEA0), 0x062D:(0xFEA1,0xFEA2,0xFEA3,0xFEA4), 0x062E:(0xFEA5,0xFEA6,0xFEA7,0xFEA8), 0x062F:(0xFEA9,0xFEAA,0,0), 0x0630:(0xFEAB,0xFEAC,0,0), 0x0631:(0xFEAD,0xFEAE,0,0), 0x0632:(0xFEAF,0xFEB0,0,0), 0x0633:(0xFEB1,0xFEB2,0xFEB3,0xFEB4), 0x0634:(0xFEB5,0xFEB6,0xFEB7,0xFEB8), 0x0635:(0xFEB9,0xFEBA,0xFEBB,0xFEBC), 0x0636:(0xFEBD,0xFEBE,0xFEBF,0xFEC0), 0x0637:(0xFEC1,0xFEC2,0xFEC3,0xFEC4), 0x0638:(0xFEC5,0xFEC6,0xFEC7,0xFEC8), 0x0639:(0xFEC9,0xFECA,0xFECB,0xFECC), 0x063A:(0xFECD,0xFECE,0xFECF,0xFED0), 0x0641:(0xFED1,0xFED2,0xFED3,0xFED4), 0x0642:(0xFED5,0xFED6,0xFED7,0xFED8), 0x0643:(0xFED9,0xFEDA,0xFEDB,0xFEDC), 0x0644:(0xFEDD,0xFEDE,0xFEDF,0xFEE0), 0x0645:(0xFEE1,0xFEE2,0xFEE3,0xFEE4), 0x0646:(0xFEE5,0xFEE6,0xFEE7,0xFEE8), 0x0647:(0xFEE9,0xFEEA,0xFEEB,0xFEEC), 0x0648:(0xFEED,0xFEEE,0,0), 0x0649:(0xFEEF,0xFEF0,0,0), 0x064A:(0xFEF1,0xFEF2,0xFEF3,0xFEF4), 0x067E:(0xFB56,0xFB57,0xFB58,0xFB59), 0x0686:(0xFB7A,0xFB7B,0xFB7C,0xFB7D), 0x06A4:(0xFB6A,0xFB6B,0xFB6C,0xFB6D), 0x06A9:(0xFB8E,0xFB8F,0xFB90,0xFB91), 0x06AF:(0xFB92,0xFB93,0xFB94,0xFB95), 0x06CC:(0xFBFC,0xFBFD,0xFBFE,0xFBFF)}
 
 
@@ -2506,7 +2950,7 @@ def _sdl_load(state):
         if lib is None:
             raise _RumhLibError(
                 "مكتبة SDL2 ما لقيناهاش، وهي لازمة لمكتبة الواجهة. "
-                "ثبّتها بحال: sudo apt install libsdl2-2.0-0 "
+                "ثبّتها مثل: sudo apt install libsdl2-2.0-0 "
                 "ثم عاود المحاولة.")
         lib.SDL_CreateWindow.restype = ctypes.c_void_p
         lib.SDL_CreateRenderer.restype = ctypes.c_void_p
@@ -2516,7 +2960,7 @@ def _sdl_load(state):
         state["sdl"] = lib
     if lib.SDL_Init(0x00000020) != 0:  # SDL_INIT_VIDEO
         raise _RumhLibError(
-            "ما قدرتش نهيّئ SDL2: "
+            "لم أستطع تهيئة SDL2: "
             + (lib.SDL_GetError() or b"").decode("utf-8", "replace"))
     state["sdl_ready"] = True
     return lib
@@ -2524,10 +2968,10 @@ def _sdl_load(state):
 
 def _gui_window(state, handle):
     if isinstance(handle, bool) or not isinstance(handle, (int, float)):
-        raise _RumhLibError("مقبض النافذة خاصو يكون العدد اللي رجّعو افتح.")
+        raise _RumhLibError("مقبض النافذة يجب أن يكون العدد الذي أعاده افتح.")
     win = state.get("windows", {}).get(int(handle))
     if win is None:
-        raise _RumhLibError("هاد مقبض النافذة ما مفتوحش أو تسدّ.")
+        raise _RumhLibError("هذا مقبض النافذة غير مفتوح أو أُغلق.")
     return win  # (window, renderer)
 
 
@@ -2655,7 +3099,7 @@ def _gui_call(state, method, args):
         width = _media_int(args[1], "عرض النافذة")
         height = _media_int(args[2], "ارتفاع النافذة")
         if not (1 <= width <= 10000 and 1 <= height <= 10000):
-            raise _RumhLibError("عرض النافذة وارتفاعها خاصهم يكونو بين 1 و10000.")
+            raise _RumhLibError("عرض النافذة وارتفاعها يجب أن يكونوا بين 1 و10000.")
         centered = 0x2FFF0000  # SDL_WINDOWPOS_CENTERED
         window = sdl.SDL_CreateWindow(
             str(args[0]).encode("utf-8"), centered, centered,
@@ -2763,8 +3207,8 @@ def _image_check(image):
     """تحقق من بطاقة صورة وأعد (العرض، الارتفاع، النقاط) منقّاة."""
     if not isinstance(image, dict):
         raise _RumhLibError(
-            "الصورة خاصها تكون بطاقة فيها العرض والارتفاع والنقاط، "
-            "بحال اللي كترجعها اقرأ أو أنشئ من الصورة.")
+            "الصورة يجب أن تكون بطاقة فيها العرض والارتفاع والنقاط، "
+            "مثل التي تعيدها اقرأ أو أنشئ من الصورة.")
     def pick(*keys):
         for key in keys:
             if key in image:
@@ -2780,20 +3224,20 @@ def _image_check(image):
     height = _media_int(height, "ارتفاع الصورة")
     if not (1 <= width <= 10000 and 1 <= height <= 10000) \
             or width * height > 40_000_000:
-        raise _RumhLibError("أبعاد الصورة خاصها تكون بين 1 و10000، وبحد أقصى 40 مليون نقطة.")
+        raise _RumhLibError("أبعاد الصورة يجب أن تكون بين 1 و10000، وبحد أقصى 40 مليون نقطة.")
     if not isinstance(pixels, list) or len(pixels) != width * height:
         raise _RumhLibError(
-            f"نقاط الصورة خاصهم يكونو {width * height} نقطة "
+            f"نقاط الصورة يجب أن يكونوا {width * height} نقطة "
             f"(العرض × الارتفاع)، ولقيت "
             f"{len(pixels) if isinstance(pixels, list) else 'شيئاً آخر'}.")
     clean = []
     for px in pixels:
         if not isinstance(px, (list, tuple)) or len(px) != 3:
-            raise _RumhLibError("كل نقطة في الصورة خاصها تكون قائمة [r, g, b].")
+            raise _RumhLibError("كل نقطة في الصورة يجب أن تكون قائمة [r, g, b].")
         try:
             clean.append([max(0, min(255, int(c))) for c in px])
         except (TypeError, ValueError):
-            raise _RumhLibError("قيم نقطة الصورة خاصهم يكونو أعداداً بين 0 و255.")
+            raise _RumhLibError("قيم نقطة الصورة يجب أن يكونوا أعداداً بين 0 و255.")
     return width, height, clean
 
 
@@ -2818,7 +3262,7 @@ def _image_read_ppm(data, path):
             break
         tokens.append(data[start:pos])
     if len(tokens) < 4:
-        raise _RumhLibError(f"ملف الصورة «{path}» ما كاملش (ترويسة PPM ناقصة).")
+        raise _RumhLibError(f"ملف الصورة «{path}» غير كامل (ترويسة PPM ناقصة).")
     magic = tokens[0].decode("ascii", "replace")
     try:
         width, height, maxval = (int(tokens[1]), int(tokens[2]),
@@ -2827,7 +3271,7 @@ def _image_read_ppm(data, path):
         raise _RumhLibError(f"ترويسة الصورة «{path}» ما صحيحاش.")
     if not (1 <= width <= 10000 and 1 <= height <= 10000) \
             or width * height > 40_000_000 or not (1 <= maxval <= 65535):
-        raise _RumhLibError(f"أبعاد الصورة «{path}» أو أقصى قيمتها ما صالحينش.")
+        raise _RumhLibError(f"أبعاد الصورة «{path}» أو أقصى قيمتها غير صالحة.")
     channels = 1 if magic in ("P5", "P2") else 3
     count = width * height * channels
     if magic in ("P6", "P5"):  # ثنائي: بايت واحد فاصل بعد أقصى قيمة
@@ -2846,13 +3290,13 @@ def _image_read_ppm(data, path):
         try:
             nums = [int(t) for t in data[pos:].split()[:count]]
         except ValueError:
-            raise _RumhLibError(f"بيانات الصورة «{path}» فيها قيمة ماشي عدد.")
+            raise _RumhLibError(f"بيانات الصورة «{path}» فيها قيمة ليست عدداً.")
         if len(nums) < count:
             raise _RumhLibError(f"بيانات الصورة «{path}» ناقصة.")
         values = [max(0, min(255, v * 255 // maxval)) for v in nums]
     else:
         raise _RumhLibError(
-            f"نوع الصورة «{magic}» ما مدعومش: كنقرا PPM ‏(P6/P3) وBMP.")
+            f"نوع الصورة «{magic}» غير مدعوم: أقرأ PPM ‏(P6/P3) وBMP.")
     if channels == 1:
         pixels = [[v, v, v] for v in values]
     else:
@@ -2863,7 +3307,7 @@ def _image_read_ppm(data, path):
 def _image_read_bmp(data, path):
     import struct
     if len(data) < 54:
-        raise _RumhLibError(f"ملف الصورة «{path}» ما كاملش (BMP قصير بزاف).")
+        raise _RumhLibError(f"ملف الصورة «{path}» غير كامل (BMP قصير جداً).")
     offset = struct.unpack_from("<I", data, 10)[0]
     width = struct.unpack_from("<i", data, 18)[0]
     raw_height = struct.unpack_from("<i", data, 22)[0]
@@ -2872,10 +3316,10 @@ def _image_read_bmp(data, path):
     height = abs(raw_height)
     if bpp not in (24, 32) or compression != 0:
         raise _RumhLibError(
-            "كنقرا غير BMP غير مضغوط بـ24 أو 32 بت لكل نقطة.")
+            "أقرأ فقط BMP غير مضغوط بـ24 أو 32 بت لكل نقطة.")
     if not (1 <= width <= 10000 and 1 <= height <= 10000) \
             or width * height > 40_000_000:
-        raise _RumhLibError(f"أبعاد الصورة «{path}» ما صالحينش.")
+        raise _RumhLibError(f"أبعاد الصورة «{path}» غير صالحة.")
     step = bpp // 8
     stride = ((width * step + 3) // 4) * 4  # صفوف BMP مكمّلة لـ4 بايتات
     if offset + stride * height > len(data):
@@ -2897,7 +3341,7 @@ def _image_read_png(data, path):
     import struct
     import zlib
     if data[:8] != b"\x89PNG\r\n\x1a\n":
-        raise _RumhLibError(f"الملف «{path}» ماشي PNG صالح (التوقيع غلط).")
+        raise _RumhLibError(f"الملف «{path}» ليس PNG صالحاً (التوقيع خاطئ).")
     pos = 8
     ihdr = None
     palette = []
@@ -2923,16 +3367,16 @@ def _image_read_png(data, path):
     width, height, depth, color, _comp, _filt, interlace = ihdr
     if not (1 <= width <= 10000 and 1 <= height <= 10000) \
             or width * height > 40_000_000:
-        raise _RumhLibError(f"أبعاد الصورة «{path}» ما صالحينش.")
+        raise _RumhLibError(f"أبعاد الصورة «{path}» غير صالحة.")
     if interlace:
         raise _RumhLibError(
-            "PNG المتشابك (Adam7) ما مدعومش بعد: احفظه بلا تشابك.")
+            "PNG المتشابك (Adam7) غير مدعوم بعد: احفظه بلا تشابك.")
     channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}.get(color)
     depth_ok = channels is not None and (
         depth in (1, 2, 4, 8, 16) if color in (0, 3)
         else depth in (8, 16))
     if not depth_ok:
-        raise _RumhLibError("نوع لون أو عمق PNG هادا ما مدعومش.")
+        raise _RumhLibError("نوع لون أو عمق PNG هذا غير مدعوم.")
     if color == 3 and not palette:
         raise _RumhLibError("PNG باللوحة ناقصاه اللوحة (PLTE).")
     row_bytes = (width * channels * depth + 7) // 8
@@ -3033,7 +3477,7 @@ def _image_read_jpeg(data, path):
         from PIL import Image
     except ImportError:
         raise _RumhLibError(
-            "قراءة JPEG في المفسر خاصها مكتبة Pillow، وهي ما "
+            "قراءة JPEG في المفسر تحتاج مكتبة Pillow، وهي غير "
             "مثبتاش هنا. الملف التنفيذي الأصلي يقرأ JPEG بـlibjpeg "
             "مباشرة، أو حوّل الصورة PNG/PPM.")
     import io
@@ -3041,7 +3485,7 @@ def _image_read_jpeg(data, path):
         with Image.open(io.BytesIO(data)) as img:
             if img.mode == "CMYK":
                 raise _RumhLibError(
-                    "JPEG بـCMYK (4 مكونات) ما مدعومش بعد: "
+                    "JPEG بـCMYK (4 مكونات) غير مدعوم بعد: "
                     "حوّلو RGB أولاً.")
             rgb = img.convert("RGB")
             width, height = rgb.size
@@ -3055,7 +3499,7 @@ def _image_read_jpeg(data, path):
     if not (1 <= width <= 10000 and 1 <= height <= 10000) \
             or width * height > 40_000_000:
         raise _RumhLibError(
-            "أبعاد الصورة خاصها تكون بين 1 و10000، "
+            "أبعاد الصورة يجب أن تكون بين 1 و10000، "
             "وبحد أقصى 40 مليون نقطة.")
     return _image_dict(width, height, pixels)
 
@@ -3079,7 +3523,7 @@ def _image_call(method, args):
         if data[:1] == b"P":
             return _image_read_ppm(data, path)
         raise _RumhLibError(
-            f"الملف «{path}» ماشي صورة PPM أو BMP أو PNG أو JPEG معروفة.")
+            f"الملف «{path}» ليس صورة PPM أو BMP أو PNG أو JPEG معروفة.")
     if m == "اكتب":
         _media_need(args, 2, "اكتب من الصورة عند الصورة و «خارج.ppm»")
         width, height, pixels = _image_check(args[0])
@@ -3114,7 +3558,7 @@ def _image_call(method, args):
                     fh.write(header + dib + body)
             else:
                 raise _RumhLibError(
-                    "امتداد الصورة خاصو يكون .ppm أو .bmp أو .png بحال «خارج.png».")
+                    "امتداد الصورة يجب أن يكون .ppm أو .bmp أو .png مثل «خارج.png».")
         except OSError:
             raise _RumhLibError(
                 f"ما قدرتش نكتب الصورة «{path}»: تأكد من المسار والصلاحيات.")
@@ -3125,7 +3569,7 @@ def _image_call(method, args):
         height = _media_int(args[1], "ارتفاع الصورة")
         if not (1 <= width <= 10000 and 1 <= height <= 10000) \
                 or width * height > 40_000_000:
-            raise _RumhLibError("أبعاد الصورة خاصها تكون بين 1 و10000، وبحد أقصى 40 مليون نقطة.")
+            raise _RumhLibError("أبعاد الصورة يجب أن تكون بين 1 و10000، وبحد أقصى 40 مليون نقطة.")
         color = list(_media_color(args[2]))
         return _image_dict(width, height,
                            [list(color) for _ in range(width * height)])
@@ -3144,7 +3588,7 @@ def _image_call(method, args):
         new_h = _media_int(args[2], "الارتفاع الجديد")
         if not (1 <= new_w <= 10000 and 1 <= new_h <= 10000) \
                 or new_w * new_h > 40_000_000:
-            raise _RumhLibError("أبعاد الصورة الجديدة خاصها تكون بين 1 و10000، وبحد أقصى 40 مليون نقطة.")
+            raise _RumhLibError("أبعاد الصورة الجديدة يجب أن تكون بين 1 و10000، وبحد أقصى 40 مليون نقطة.")
         out = []
         for y in range(new_h):
             src_y = y * height // new_h  # أقرب جار
@@ -3178,7 +3622,7 @@ def _sdl_audio_load(state):
         if lib is None:
             raise _RumhLibError(
                 "مكتبة SDL2 ما لقيناهاش، وهي لازمة لتشغيل الصوت. "
-                "ثبّتها بحال: sudo apt install libsdl2-2.0-0 "
+                "ثبّتها مثل: sudo apt install libsdl2-2.0-0 "
                 "ثم عاود المحاولة.")
         lib.SDL_CreateWindow.restype = ctypes.c_void_p
         lib.SDL_CreateRenderer.restype = ctypes.c_void_p
@@ -3235,11 +3679,11 @@ def _audio_call(state, method, args):
             freq = float(args[1])
             seconds = float(args[2])
         except (TypeError, ValueError):
-            raise _RumhLibError("تردد النغمة ومدتها خاصهم يكونو عددين.")
+            raise _RumhLibError("تردد النغمة ومدتها يجب أن يكونوا عددين.")
         if not (1 <= freq <= 20000):
-            raise _RumhLibError("تردد النغمة خاصو يكون بين 1 و20000 هرتز.")
+            raise _RumhLibError("تردد النغمة يجب أن يكون بين 1 و20000 هرتز.")
         if not (0 < seconds <= 600):
-            raise _RumhLibError("مدة النغمة خاصها تكون بين 0 و600 ثانية.")
+            raise _RumhLibError("مدة النغمة يجب أن تكون بين 0 و600 ثانية.")
         rate = 44100
         total = int(round(seconds * rate))
         fade = min(int(0.01 * rate), total // 2)  # خفوت 10 مللي ثانية
@@ -3314,11 +3758,11 @@ def _audio_call(state, method, args):
             freq = float(args[0])
             seconds = float(args[1])
         except (TypeError, ValueError):
-            raise _RumhLibError("تردد النغمة ومدتها خاصهم يكونو عددين.")
+            raise _RumhLibError("تردد النغمة ومدتها يجب أن يكونوا عددين.")
         if not (1 <= freq <= 20000):
-            raise _RumhLibError("تردد النغمة خاصو يكون بين 1 و20000 هرتز.")
+            raise _RumhLibError("تردد النغمة يجب أن يكون بين 1 و20000 هرتز.")
         if not (0 < seconds <= 600):
-            raise _RumhLibError("مدة النغمة خاصها تكون بين 0 و600 ثانية.")
+            raise _RumhLibError("مدة النغمة يجب أن تكون بين 0 و600 ثانية.")
         rate = 44100
         total = int(round(seconds * rate))
         fade = min(int(0.01 * rate), total // 2)
@@ -3455,7 +3899,7 @@ class Interpreter:
         except _Return as ret:
             raise RumhRuntimeError(
                 ret.line,
-                "«أرجع» كتخدم غير داخل دالة. إلا بغيتي توقف "
+                "«أرجع» تعمل فقط داخل دالة. إذا أردت إيقاف "
                 "البرنامج اكتب «أنهِ».",
                 ret.raw)
         except (_Break, _Continue):
@@ -3469,7 +3913,7 @@ class Interpreter:
         if self.steps > self.max_steps:
             raise RumhRuntimeError(
                 nd.line,
-                "توقف البرنامج: خطوات كثيرة بزاف، ربما تكرار لا ينتهي. "
+                "توقف البرنامج: خطوات كثيرة جداً، ربما تكرار لا ينتهي. "
                 "راجع شرط «طالما».",
                 nd.raw,
             )
@@ -3481,17 +3925,17 @@ class Interpreter:
         if isinstance(exc, ZeroDivisionError):
             msg = "ما يمكنش تقسم على صفر."
         elif isinstance(exc, IndexError):
-            msg = "العنصر اللي طلبتي ما كاينش في القائمة. راجع الرقم."
+            msg = "العنصر الذي طلبته غير موجود في القائمة. راجع الرقم."
         elif isinstance(exc, KeyError):
-            msg = f"المعلومة {exc} ما كايناش في البطاقة."
+            msg = f"المعلومة {exc} غير موجودة في البطاقة."
         elif isinstance(exc, FileNotFoundError):
             msg = f"الملف ما تلقاش: {exc.filename or exc}."
         elif isinstance(exc, ValueError):
-            msg = "قيمة ما صالحاش هنا. راجع القيمة اللي عطيتي."
+            msg = "قيمة لا تصلح هنا. راجع القيمة التي أعطيتها."
         elif isinstance(exc, TypeError):
             msg = "خلطت بين أنواع ما كتتوافقش. راجع أنواع القيم."
         else:
-            msg = "وقع خطأ ما توقعتوش. راجع هاد السطر."
+            msg = "وقع خطأ غير متوقع. راجع هذا السطر."
         return RumhRuntimeError(nd.line, msg, nd.raw)
 
     # -- تعليمات
@@ -3514,13 +3958,13 @@ class Interpreter:
                 if not isinstance(name, str) or not name:
                     raise RumhRuntimeError(
                         nd.line,
-                        "«ضعه فيها» خاصها قائمة عيّنتها قبل بـ«ضع».",
+                        "«ضعه فيها» تحتاج قائمة عيّنتها من قبل بـ«ضع».",
                         nd.raw)
                 target = env.get(name, nd)
                 if not isinstance(target, list):
                     raise RumhRuntimeError(
                         nd.line,
-                        f"«{name}» ماشي قائمة باش نضيف فيها.",
+                        f"«{name}» ليست قائمة لأضيف فيها.",
                         nd.raw)
                 target.append(env.get("آخر_قيمة", nd))
             elif kind == "set_dynamic":
@@ -3552,7 +3996,7 @@ class Interpreter:
                     except (TypeError, ValueError):
                         raise RumhRuntimeError(
                             nd.line,
-                            f"الجواب «{answer}» ماشي عدد صحيح.",
+                            f"الجواب «{answer}» ليس عدداً صحيحاً.",
                             nd.raw,
                         )
                 env.set(a["name"], answer)
@@ -3618,7 +4062,7 @@ class Interpreter:
                     if not isinstance(fn, RumhFunction):
                         raise RumhRuntimeError(
                             nd.line,
-                            f"المزخرفة «{dec_name}» خاصها ترجع دالة مغلفة.",
+                            f"المزخرفة «{dec_name}» يجب أن ترجع دالة مغلفة.",
                             nd.raw)
                 env.define(a["name"], fn)
                 alias = a.get("alias")
@@ -3670,12 +4114,12 @@ class Interpreter:
                     if found is None:
                         raise RumhRuntimeError(
                             nd.line,
-                            f"المعلومة «{key}» ما كايناش في البطاقة. "
+                            f"المعلومة «{key}» غير موجودة في البطاقة. "
                             "تأكد منها قبل الحذف.", nd.raw)
                     del fields[found]
                 elif not isinstance(target, list):
                     raise RumhRuntimeError(
-                        nd.line, f"«{a['name']}» ماشي قائمة.", nd.raw)
+                        nd.line, f"«{a['name']}» ليست قائمة.", nd.raw)
                 elif kind == "list_append":
                     target.append(self.evaluate(a["value"], env))
                 elif kind == "list_remove":
@@ -3683,7 +4127,7 @@ class Interpreter:
                     if value not in target:
                         raise RumhRuntimeError(
                             nd.line,
-                            "القيمة ما كايناش في القائمة. "
+                            "القيمة غير موجودة في القائمة. "
                             "تأكد منها قبل الحذف.",
                             nd.raw)
                     target.remove(value)
@@ -3838,7 +4282,7 @@ class Interpreter:
             except (ssl.SSLError, OSError, ValueError) as exc:
                 raise RumhRuntimeError(
                     nd.line,
-                    "شهادة الخادم الآمن أو مفتاحه ما صالحينش، أو "
+                    "شهادة الخادم الآمن أو مفتاحه غير صالحة، أو "
                     f"المفتاح ما كيطابقش الشهادة: {exc}. تأكد أنهما "
                     "ملفا PEM صحيحان ومتطابقان.",
                     nd.raw)
@@ -3932,7 +4376,7 @@ class Interpreter:
                     source = fh.read()
             except OSError as exc:
                 raise RumhRuntimeError(
-                    nd.line, f"ما قدرتش نقرا الملف المستورد: {exc}.", nd.raw)
+                    nd.line, f"لم أستطع قراءة الملف المستورد: {exc}.", nd.raw)
             program = Parser(
                 source,
                 pattern_loader=self._pattern_loader(
@@ -3977,7 +4421,7 @@ class Interpreter:
         if isinstance(value, dict):
             return list(value.keys())
         raise RumhRuntimeError(
-            nd.line, "هاد القيمة ما يمكنش نتكررو عليها بـ«لكل».", nd.raw)
+            nd.line, "هذه القيمة لا يمكن التكرار عليها بـ«لكل».", nd.raw)
 
     def _iterate_items(self, nd, value):
         """عناصر «لكل»/قائمة مولدة: المولد يُستهلك كسولاً قيمة قيمة،
@@ -4011,7 +4455,7 @@ class Interpreter:
     def _gen_start(self, nd, fn, args, name):
         if not hasattr(os, "fork"):
             raise RumhRuntimeError(
-                nd.line, "المولدات خاصها نظاماً فيه fork.", nd.raw)
+                nd.line, "المولدات تحتاج نظاماً فيه fork.", nd.raw)
         down_r, down_w = os.pipe()
         up_r, up_w = os.pipe()
         sys.stdout.flush()
@@ -4067,7 +4511,7 @@ class Interpreter:
         if not isinstance(gen, RumhGenerator):
             raise RumhRuntimeError(
                 nd.line,
-                "«التالي» و«لكل» على مولد خاصهم مولداً من دالة مولدة.",
+                "«التالي» و«لكل» على مولد يحتاجان مولداً من دالة مولدة.",
                 nd.raw)
         if gen.done:
             return _GEN_DONE
@@ -4175,7 +4619,7 @@ class Interpreter:
             parent = env.get(a["parent"], nd)
             if not isinstance(parent, RumhClass):
                 raise RumhRuntimeError(
-                    nd.line, f"«{a['parent']}» ماشي صنف.", nd.raw)
+                    nd.line, f"«{a['parent']}» ليس صنفاً.", nd.raw)
             fields = list(parent.fields)
         for f in a["fields"]:
             if f not in fields:
@@ -4192,7 +4636,7 @@ class Interpreter:
                 if not isinstance(fn, RumhFunction):
                     raise RumhRuntimeError(
                         m.line,
-                        f"المزخرفة «{dec_name}» خاصها ترجع دالة مغلفة.",
+                        f"المزخرفة «{dec_name}» يجب أن ترجع دالة مغلفة.",
                         m.raw)
             methods[m.args["name"]] = fn
             alias = m.args.get("alias")
@@ -4258,7 +4702,7 @@ class Interpreter:
             obj.fields[key] = value
         else:
             raise RumhRuntimeError(
-                nd.line, "هاد الشي ما عندوش معلومات تتبدل بـ«من».", nd.raw)
+                nd.line, "هذا الشيء ليست له معلومات تُبدَّل بـ«من».", nd.raw)
 
     def _get_field(self, nd, obj, field_name):
         if isinstance(obj, RumhModule):
@@ -4273,7 +4717,7 @@ class Interpreter:
             if key is None:
                 raise RumhRuntimeError(
                     nd.line,
-                    f"المعلومة «{field_name}» ما كايناش في البطاقة.", nd.raw)
+                    f"المعلومة «{field_name}» غير موجودة في البطاقة.", nd.raw)
             return obj[key]
         if isinstance(obj, RumhObject):
             key = self._field_key(obj.fields, field_name)
@@ -4281,14 +4725,14 @@ class Interpreter:
                 return obj.fields[key]
             raise RumhRuntimeError(
                 nd.line,
-                f"«{obj.klass.name}» ما عندوش معلومة «{field_name}».",
+                f"«{obj.klass.name}» ليست له معلومة «{field_name}».",
                 nd.raw)
         # مكتبة مضيفة: sqrt من الرياضيات
         try:
             return getattr(obj, field_name)
         except AttributeError:
             raise RumhRuntimeError(
-                nd.line, f"ما كايناش «{field_name}» هنا.", nd.raw)
+                nd.line, f"لا توجد «{field_name}» هنا.", nd.raw)
 
 
     # -- تعبيرات
@@ -4336,7 +4780,7 @@ class Interpreter:
                 if isinstance(obj, RumhObject):
                     return list(obj.fields.keys())
                 raise RumhRuntimeError(
-                    nd.line, "«مفاتيح» خاصها بطاقة.", nd.raw)
+                    nd.line, "«مفاتيح» تحتاج بطاقة.", nd.raw)
             if kind == "binop":
                 left = self.evaluate(a["left"], env)
                 right = self.evaluate(a["right"], env)
@@ -4352,7 +4796,7 @@ class Interpreter:
                         and not isinstance(right, bool)):
                     raise RumhRuntimeError(
                         nd.line,
-                        "العملية خاصها أعداد. إلا بغيتي توصل نصاً "
+                        "العملية تحتاج أعداداً. إذا أردت وصل نصاً "
                         "استعمل «زائد» مع نص في أحد الطرفين.",
                         nd.raw)
                 if op == "+":
@@ -4386,7 +4830,7 @@ class Interpreter:
                         or isinstance(right, (list, dict))):
                     raise RumhRuntimeError(
                         nd.line,
-                        "ما يمكنش تقارن هاد الأنواع. قارن عدداً بعدد "
+                        "لا يمكن مقارنة هذه الأنواع. قارن عدداً بعدد "
                         "أو نصاً بنص.",
                         nd.raw)
                 if op == "==":
@@ -4514,14 +4958,14 @@ class Interpreter:
                 klass = env.get(a["class_name"], nd)
                 if not isinstance(klass, RumhClass):
                     raise RumhRuntimeError(
-                        nd.line, f"«{a['class_name']}» ماشي صنف.", nd.raw)
+                        nd.line, f"«{a['class_name']}» ليس صنفاً.", nd.raw)
                 fields = {f: None for f in klass.fields}
                 for key, value_node in a["fields"]:
                     real = self._field_key(fields, key)
                     if real is None:
                         raise RumhRuntimeError(
                             nd.line,
-                            f"الصنف «{klass.name}» ما عندوش معلومة «{key}».",
+                            f"الصنف «{klass.name}» ليست له معلومة «{key}».",
                             nd.raw)
                     fields[real] = self.evaluate(value_node, env)
                 return RumhObject(klass, fields)
@@ -4629,7 +5073,7 @@ class Interpreter:
                     if method is None:
                         raise RumhRuntimeError(
                             nd.line,
-                            f"الصنف «{obj.klass.name}» ما عندوش دالة "
+                            f"الصنف «{obj.klass.name}» ليست له دالة "
                             f"«{a['method']}».",
                             nd.raw)
                     return self._call(nd, method, [obj] + args, a["method"])
@@ -4658,7 +5102,7 @@ class Interpreter:
                 continue
         raise RumhRuntimeError(
             nd.line,
-            "التاريخ خاصو يكون بحال 2026-12-19 أو 2026-12-19 13:05:09.",
+            "التاريخ يجب أن يكون مثل 2026-12-19 أو 2026-12-19 13:05:09.",
             nd.raw)
 
     def _http_headers(self, nd, headers):
@@ -4672,7 +5116,7 @@ class Interpreter:
                 if "\r" in text or "\n" in text or ":" not in text:
                     raise RumhRuntimeError(
                         nd.line,
-                        "كل رأس خاصو يكون بحال «الاسم: القيمة» "
+                        "كل رأس يجب أن يكون مثل «الاسم: القيمة» "
                         "بلا سطر جديد.", nd.raw)
                 name, value = text.split(":", 1)
                 pairs.append((name.strip(), value.strip()))
@@ -4687,7 +5131,7 @@ class Interpreter:
                 pairs.append((name, value))
         else:
             raise RumhRuntimeError(
-                nd.line, "الرؤوس خاصها قائمة نصوص أو بطاقة.", nd.raw)
+                nd.line, "الرؤوس تحتاج قائمة نصوص أو بطاقة.", nd.raw)
         return pairs
 
     def _check_url(self, nd, url):
@@ -4768,7 +5212,7 @@ class Interpreter:
                         else None)
                 if conn is None:
                     raise RumhRuntimeError(
-                        nd.line, "هاد مقبض القاعدة ما مفتوحش أو تسدّ.",
+                        nd.line, "هذا مقبض القاعدة غير مفتوح أو أُغلق.",
                         nd.raw)
                 if method in ("أغلق", "اغلق"):
                     self._db_handles.pop(int(args[0]), None)
@@ -4847,7 +5291,7 @@ class Interpreter:
                 if not isinstance(cards, list) or not all(
                         isinstance(c, dict) for c in cards):
                     raise RumhRuntimeError(
-                        nd.line, "نص_جدول خاصو قائمة بطاقات.", nd.raw)
+                        nd.line, "نص_جدول يحتاج قائمة بطاقات.", nd.raw)
                 if not cards:
                     return ""
                 headers = []
@@ -4870,7 +5314,7 @@ class Interpreter:
                 def build(card):
                     if not isinstance(card, dict) or not card.get("الوسم"):
                         raise RumhRuntimeError(
-                            nd.line, "نص_XML خاصو بطاقة فيها الوسم.",
+                            nd.line, "نص_XML يحتاج بطاقة فيها الوسم.",
                             nd.raw)
                     el = ET.Element(str(card["الوسم"]))
                     attrs = card.get("الخصائص") or {}
@@ -4923,7 +5367,7 @@ class Interpreter:
                 sock = self._sockets.get(int(handle))
                 if sock is None:
                     raise RumhRuntimeError(
-                        nd.line, "هاد المقبس ما مفتوحش أو تسدّ.", nd.raw)
+                        nd.line, "هذا المقبس غير مفتوح أو أُغلق.", nd.raw)
                 return sock
             try:
                 if method in ("افتح", "اتصل"):
@@ -4977,7 +5421,7 @@ class Interpreter:
                 if conn is None:
                     raise RumhRuntimeError(
                         nd.line,
-                        "هاد اتصال المقبس الحي ما مفتوحش أو تسدّ.",
+                        "هذا اتصال المقبس الحي غير مفتوح أو أُغلق.",
                         nd.raw)
                 return conn
             def ws_read(conn, n):
@@ -5010,8 +5454,8 @@ class Interpreter:
                             or not parsed.hostname:
                         raise RumhRuntimeError(
                             nd.line,
-                            "رابط المقبس الحي خاصو يبدأ بـws:// أو "
-                            "wss:// بحال ws://127.0.0.1:9000/مسار.",
+                            "رابط المقبس الحي يجب أن يبدأ بـws:// أو "
+                            "wss:// مثل ws://127.0.0.1:9000/مسار.",
                             nd.raw)
                     port = parsed.port or (443 if parsed.scheme == "wss"
                                            else 80)
@@ -5096,7 +5540,7 @@ class Interpreter:
                         if plen > 16 * 1024 * 1024:
                             raise RumhRuntimeError(
                                 nd.line,
-                                "رسالة المقبس الحي كبيرة بزاف "
+                                "رسالة المقبس الحي كبيرة جداً "
                                 "(الحد 16MB).", nd.raw)
                         mask = ws_read(conn, 4) if masked else None
                         payload = ws_read(conn, plen) if plen else b""
@@ -5160,7 +5604,7 @@ class Interpreter:
             handle = self._ffi_libs.get(int(args[0])) if args else None
             if handle is None:
                 raise RumhRuntimeError(
-                    nd.line, "هاد مقبض المكتبة ما مفتوحش أو تسدّ.", nd.raw)
+                    nd.line, "هذا مقبض المكتبة غير مفتوح أو أُغلق.", nd.raw)
             if method in ("أغلق", "اغلق"):
                 self._ffi_libs.pop(int(args[0]), None)
                 return None
@@ -5202,7 +5646,7 @@ class Interpreter:
     def _task_start(self, nd, fn, args, name):
         if not hasattr(os, "fork"):
             raise RumhRuntimeError(
-                nd.line, "المهام خاصها نظاماً فيه fork.", nd.raw)
+                nd.line, "المهام تحتاج نظاماً فيه fork.", nd.raw)
         read_fd, write_fd = os.pipe()
         sys.stdout.flush()
         sys.stderr.flush()
@@ -5239,14 +5683,14 @@ class Interpreter:
                     for k, v in value.items()}
         raise RumhRuntimeError(
             nd.line,
-            "نتيجة المهمة خاصها تكون عدداً أو نصاً أو قائمة أو بطاقة، "
-            "ماشي شيء من صنف أو دالة.", nd.raw)
+            "نتيجة المهمة تحتاج تكون عدداً أو نصاً أو قائمة أو بطاقة، "
+            "ليس شيء من صنف أو دالة.", nd.raw)
 
     def _task_result(self, nd, task):
         if not isinstance(task, RumhTask):
             raise RumhRuntimeError(
                 nd.line,
-                "نتيجة مهمة خاصها مهمة بدات بـ«ابدأ مهمة».", nd.raw)
+                "نتيجة مهمة تحتاج مهمة بدات بـ«ابدأ مهمة».", nd.raw)
         if task.has_result:
             return task.result
         if task.err:
@@ -5286,7 +5730,7 @@ class Interpreter:
                 raise RumhRuntimeError(
                     nd.line,
                     f"الدالة «{name}» كتستقبل {len(fn.params)} وسائط، "
-                    f"ونتا عطيتيها {len(args)}.",
+                    f"وأنت أعطيتها {len(args)}.",
                     nd.raw)
             if fn.generator and not _in_generator:
                 return self._gen_start(nd, fn, args, name)
@@ -5307,7 +5751,7 @@ class Interpreter:
             except Exception as exc:
                 raise self._runtime(nd, exc) from exc
         raise RumhRuntimeError(
-            nd.line, f"«{name}» ماشي دالة باش تنادي عليها بـ«عند».", nd.raw)
+            nd.line, f"«{name}» ليست دالة لتنادي عليها بـ«عند».", nd.raw)
 
 
 @dataclass
@@ -5392,7 +5836,7 @@ def main(argv=None) -> int:
         source = (sys.stdin.read() if args.input == "-"
                   else open(args.input, encoding="utf-8").read())
     except OSError as exc:
-        print(f"ما قدرتش نقرا الملف: {exc}", file=sys.stderr)
+        print(f"لم أستطع قراءة الملف: {exc}", file=sys.stderr)
         return 1
     interp = Interpreter(
         max_steps=args.max_steps,

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """مترجم رُمح إلى C ثم إلى ملف تنفيذي أصلي (native).
 
-Python هنا أداة بناء فقط (بحال gcc مكتوب بـC): البرنامج الناتج
+Python هنا أداة بناء فقط (مثل gcc مكتوب بـC): البرنامج الناتج
 ملف تنفيذي أصلي كيخدم بلا Python نهائياً وقت التشغيل.
 """
 from __future__ import annotations
@@ -511,7 +511,7 @@ class Compiler:
             obj_expr = self._read_name(a["obj"], line)
             return self._method_call_expr(obj_expr, a["method"],
                                           arg_exprs, line)
-        raise RumhError(line, f"التعبير «{k}» ما مدعومش بعد في المترجم الأصلي.",
+        raise RumhError(line, f"التعبير «{k}» غير مدعوم بعد في المترجم الأصلي.",
                         nd.raw)
 
     def library_call(self, nd):
@@ -1256,7 +1256,7 @@ def main(argv=None) -> int:
         description="مترجم رُمح RUMH إلى ملف تنفيذي أصلي")
     ap.add_argument("input", help="ملف رُمح .rumh")
     ap.add_argument("-o", "--output", help="اسم الملف التنفيذي الناتج")
-    ap.add_argument("--emit-c", help="اكتب كود C المولّد في هاد الملف أيضاً")
+    ap.add_argument("--emit-c", help="اكتب كود C المولّد في هذا الملف أيضاً")
     ap.add_argument("--cc", default=os.environ.get("CC", "cc"),
                     help="مترجم C (افتراضياً cc)")
     ap.add_argument("--static", action="store_true",

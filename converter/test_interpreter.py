@@ -436,6 +436,36 @@ class TestServerNamespaceStdlib(unittest.TestCase):
             "اطبع «أ\\nب»\n")
         self.assertEqual("".join(out), "18\nسلام\nCAFÉ\nأ\nب\n")
 
+    def test_template_and_synonyms_three_ways(self):
+        from rumh_interpreter import Interpreter
+        ways = [
+            "إلى الكمبيوتر.\nاجعل الاسم «يوسف».\nاجعل العمر 15.\n"
+            "إذا العمر أكبر من 10 إذن.\nاطبع «مرحبا {الاسم}».\n"
+            "لكل رقم من 1 إلى 3.\nاطبع رقم.\nنهاية التكرار.\n"
+            "نهاية الشرط.\nوشكراً.\n",
+            "إلى الكمبيوتر.\nجعل الاسم «يوسف».\nجعل العمر 15.\n"
+            "إن العمر أكبر من 10 إذن.\nطباعة «مرحبا {الاسم}».\n"
+            "كل رقم من 1 إلى 3.\nطباعة رقم.\nنهاية التكرار.\n"
+            "نهاية الشرط.\nوشكراً.\n",
+            "إلى الكمبيوتر.\nأود أن تجعل الاسم «يوسف».\n"
+            "وضع 15 في العمر.\n"
+            "لو العمر أكبر من 10 فطباعة «مرحبا {الاسم}».\n"
+            "كل رقم من 1 إلى 3.\nهو يطبع رقم.\nنهاية التكرار.\n"
+            "وشكراً.\n",
+        ]
+        outputs = []
+        for src in ways:
+            out = []
+            Interpreter(output_fn=out.append).run(src)
+            outputs.append("".join(out))
+        self.assertEqual(outputs[0], "مرحبا يوسف\n1\n2\n3\n")
+        self.assertEqual(outputs[0], outputs[1])
+        self.assertEqual(outputs[0], outputs[2])
+        out = []
+        Interpreter(output_fn=out.append).run(
+            "اجعل الاسم «سارة»\nاطبع «{الاسم} {{قوس}} {} {1}»\n")
+        self.assertEqual("".join(out), "سارة {قوس} {} {1}\n")
+
 
 if __name__ == "__main__":
     unittest.main()

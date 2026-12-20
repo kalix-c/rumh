@@ -28,10 +28,32 @@ def _cc(c_path: str, output: str, static: bool = False) -> int:
     if static:
         cmd.append("-static")
     cmd += ["-o", output, c_path, "-lm", "-ldl"]
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+    except OSError:
+        print("خطأ: ما لقيتش مترجم C في هاد الجهاز "
+              f"(كنبغي «{cmd[0]}»). رُمح كتحتاجو باش تصاوب "
+              "الملف التنفيذي الأصلي.\n"
+              "ثبّتو: في Debian/Ubuntu اكتب "
+              "sudo apt install gcc، وفي Fedora اكتب "
+              "sudo dnf install gcc، وفي macOS اكتب "
+              "xcode-select --install.\n"
+              "أو عيّن متغير CC لمترجم آخر موجود عندك.",
+              file=sys.stderr)
+        return 127
     if proc.returncode != 0:
         print(proc.stderr, file=sys.stderr)
     return proc.returncode
+
+
+def _interpreter_path() -> str:
+    """مسار المفسر في المستودع أو في التثبيت."""
+    for cand in (os.path.join(HERE, "..", "converter",
+                              "rumh_interpreter.py"),
+                 os.path.join(HERE, "rumh_interpreter.py")):
+        if os.path.isfile(cand):
+            return cand
+    return os.path.join(HERE, "rumh_interpreter.py")
 
 
 def _selfhost_compiler() -> str:
@@ -39,7 +61,8 @@ def _selfhost_compiler() -> str:
     sources = [os.path.join(HERE, "selfhost", "مترجم.rumh"),
                os.path.join(HERE, "selfhost", "شجرة.rumh"),
                os.path.join(HERE, "rumh_runtime.h"),
-               os.path.join(HERE, "rumhc.py")]
+               os.path.join(HERE, "rumhc.py"),
+               _interpreter_path()]
     digest = hashlib.sha256()
     for path in sources:
         with open(path, "rb") as fh:
@@ -71,7 +94,8 @@ def _rumh_tool(name: str, source_rel: str) -> str:
     sources = [os.path.join(HERE, "selfhost", source_rel),
                os.path.join(HERE, "selfhost", "شجرة.rumh"),
                os.path.join(HERE, "rumh_runtime.h"),
-               os.path.join(HERE, "rumhc.py")]
+               os.path.join(HERE, "rumhc.py"),
+               _interpreter_path()]
     digest = hashlib.sha256()
     for path in sources:
         with open(path, "rb") as fh:
@@ -134,11 +158,10 @@ def _build_selfhost(source_path: str, c_path: str) -> bool:
         capture_output=True, text=True, env=env,
         cwd=os.path.dirname(os.path.abspath(source_path)) or ".")
     if proc.returncode != 0 or "خطأ" in proc.stdout:
-        # أظهر أخطاء المترجم الذاتي نفسها (أرقام أسطر عربية)
-        for text in (proc.stdout, proc.stderr):
-            if text.strip():
-                print(text.strip(), file=sys.stderr)
+        _build_selfhost.last_error = "\n".join(
+            t.strip() for t in (proc.stdout, proc.stderr) if t.strip())
         return False
+    _build_selfhost.last_error = ""
     return os.path.isfile(c_path) and os.path.getsize(c_path) > 0
 
 
@@ -153,12 +176,9 @@ def build(source_path: str, output: str, static: bool = False,
                 if not emit_c:
                     os.unlink(c_path)
                 return 0
-            print("مترجم رُمح الذاتي ولّد C ما تبناش؛ "
-                  "كنرجع لـrumhc.", file=sys.stderr)
-        else:
-            print("مترجم رُمح الذاتي ما قدرش يترجم هاد البرنامج؛ "
-                  "كنرجع لـrumhc.", file=sys.stderr)
         if compiler == "selfhost-only":
+            if getattr(_build_selfhost, "last_error", ""):
+                print(_build_selfhost.last_error, file=sys.stderr)
             return 1
     try:
         with open(source_path, encoding="utf-8") as fh:
@@ -175,6 +195,9 @@ def build(source_path: str, output: str, static: bool = False,
         if exc.source_line:
             print(f"  {exc.source_line}", file=sys.stderr)
         return 1
+    if compiler != "rumhc":
+        print("مترجم رُمح الذاتي ما قدرش يترجم هاد البرنامج؛ "
+              "كنرجع لـrumhc.", file=sys.stderr)
     with open(c_path, "w", encoding="utf-8") as fh:
         fh.write(c_code)
     rc = _cc(c_path, output, static)
@@ -840,6 +863,23 @@ def main(argv=None) -> int:
     if cmd in ("version", "--version", "-v"):
         print(f"رُمح RUMH {__version__}")
         return 0
+    if cmd in ("doctor", "طبيب", "فحص"):
+        cc = os.environ.get("CC", "cc")
+        print(f"رُمح RUMH {__version__}")
+        print(f"Python (أداة بناء فقط): {sys.version.split()[0]}")
+        found = shutil.which(cc)
+        if found:
+            print(f"مترجم C ‏({cc}): موجود في {found}")
+        else:
+            print(f"مترجم C ‏({cc}): ما موجودش — ثبّت gcc "
+                  "(sudo apt install gcc) باش تبني ملفات أصلية")
+        stdlib = os.path.join(HERE, "stdlib")
+        print("المكتبة القياسية: "
+              + ("موجودة" if os.path.isdir(stdlib) else "ناقصة!"))
+        print("المنصة: " + sys.platform
+              + (" (Linux مدعومة أساساً)" if sys.platform.startswith("linux")
+                 else " (تجريبية، Linux هي المدعومة أساساً)"))
+        return 0 if found else 1
     if cmd == "build":
         if not rest:
             print("اكتب: rumh build program.rumh", file=sys.stderr)

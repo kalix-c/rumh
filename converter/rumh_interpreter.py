@@ -32,7 +32,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
-__version__ = "2.7.0"
+__version__ = "2.8.0"
 
 # ---------------------------------------------------------------- التطبيع
 _DIACRITICS = re.compile(r"[ً-ٰٟـ]")
@@ -47,9 +47,114 @@ _TOKEN_RE = re.compile(
 )
 
 
-def normalize(word: str) -> str:
-    """صيغة مقارنة الكلمات الرسمية: بلا حركات، والهمزات موحّدة."""
+def _base_normalize(word: str) -> str:
     return _DIACRITICS.sub("", word).translate(_HAMZA)
+
+
+# العربية لغة متغيرة: نفس الجملة تُكتب بطرق كثيرة والمستعمل يختار
+# أسهلها. كل مرادف (مصدر/صيغة أخرى/دارجة خفيفة) يُوحَّد داخلياً
+# إلى الصيغة الرسمية، والنص الأصلي يبقى كما كتبه المستعمل.
+SYNONYMS = {
+    _base_normalize(k): _base_normalize(v) for k, v in {
+        "استدعاء": "استدعِ", "طباعة": "اطبع", "جعل": "اجعل",
+        "وضع": "ضع", "إن": "إذا", "كل": "لكل", "إرجاع": "أرجع",
+        "حفظ": "احفظ", "إرسال": "أرسل", "استخراج": "استخرج",
+        "قراءة": "اقرأ", "كتابة": "اكتب", "زيادة": "زد",
+        "حذف": "احذف", "إنشاء": "أنشئ", "جلب": "اجلب",
+        "إضافة": "أضف", "ترتيب": "رتب", "عكس": "اعكس",
+        "انتظار": "انتظر", "تكرار": "كرر", "تحويل": "حوّل",
+        "تقسيم": "قسّم", "استبدال": "استبدل", "تخزين": "خزّن",
+        "نقصان": "نقص", "خروج": "اخرج", "متابعة": "تابع",
+        "أود": "أريد",
+        "طبع": "اطبع",
+        "زاد": "زد",
+        "كتب": "اكتب",
+        "قرأ": "اقرأ",
+        "أنشأ": "أنشئ",
+        "أضاف": "أضف",
+        "رتّب": "رتب",
+        "رجع": "أرجع",
+        "خرج": "اخرج",
+        "سأل": "اسأل",
+        "خزّنَ": "خزّن",
+        "استوردَ": "استورد",
+        "حسب": "احسب",
+        "يطبع": "اطبع",
+        "يضع": "ضع",
+        "يجعل": "اجعل",
+        "يرسل": "أرسل",
+        "يحفظ": "احفظ",
+        "يحذف": "احذف",
+        "يزيد": "زد",
+        "ينقص": "نقص",
+        "يكتب": "اكتب",
+        "يقرأ": "اقرأ",
+        "يستخرج": "استخرج",
+        "ينشئ": "أنشئ",
+        "يجلب": "اجلب",
+        "يضيف": "أضف",
+        "يرتب": "رتب",
+        "يعكس": "اعكس",
+        "ينتظر": "انتظر",
+        "يكرر": "كرر",
+        "يرجع": "أرجع",
+        "يخرج": "اخرج",
+        "يتابع": "تابع",
+        "يستدعي": "استدعِ",
+        "ينادي": "ناد",
+        "يسأل": "اسأل",
+        "يخزن": "خزّن",
+        "يستورد": "استورد",
+        "يستعمل": "استعمل",
+        "يحسب": "احسب",
+        "يحوّل": "حوّل",
+        "يقسّم": "قسّم",
+        "يستبدل": "استبدل",
+        "يجمع": "اجمع",
+        "يحلّل": "حلّل",
+        "لو": "إذا",
+        "الذي": "حيث",
+        "التي": "حيث",
+        "نطبع": "اطبع",
+        "نضع": "ضع",
+        "نجعل": "اجعل",
+        "نرسل": "أرسل",
+        "نحفظ": "احفظ",
+        "نحذف": "احذف",
+        "نزيد": "زد",
+        "نكتب": "اكتب",
+        "نقرأ": "اقرأ",
+        "نستخرج": "استخرج",
+        "ننشئ": "أنشئ",
+        "نجلب": "اجلب",
+        "نضيف": "أضف",
+        "نرتب": "رتب",
+        "نعكس": "اعكس",
+        "ننتظر": "انتظر",
+        "نكرر": "كرر",
+        "نرجع": "أرجع",
+        "نخرج": "اخرج",
+        "نتابع": "تابع",
+        "نستدعي": "استدعِ",
+        "ننادي": "ناد",
+        "نسأل": "اسأل",
+        "نخزن": "خزّن",
+        "نستورد": "استورد",
+        "نستعمل": "استعمل",
+        "نحسب": "احسب",
+    }.items()
+}
+
+
+def normalize(word: str) -> str:
+    """صيغة مقارنة الكلمات الرسمية: بلا حركات، والهمزات موحّدة،
+    والمرادفات موحّدة إلى صيغتها الرسمية."""
+    base = _base_normalize(word)
+    if "_" in base:
+        return "_".join(
+            SYNONYMS.get(_base_normalize(p), p)
+            for p in word.split("_"))
+    return SYNONYMS.get(base, base)
 
 
 RESERVED = {
@@ -190,7 +295,7 @@ def _parse_param_tokens(tokens):
                     and normalize(name) not in ALLOWED_NAMES)):
             raise RumhSyntaxError(
                 tok.line, f"«{tok.text}» ما صالحاش اسم وسيط بعد «تأخذ».")
-        params.append(name)
+        params.append(normalize(name) if "_" in name else name)
         after_param = True
     return params
 
@@ -206,7 +311,8 @@ def _analyze_def(phrase_tokens, param_tokens):
         params = [t.text for t in phrase_tokens[1:] if _is_definite(t)]
     else:
         params = []
-    name = "_".join(_strip_tanwin(t.text) for t in phrase_tokens)
+    _joined = "_".join(_strip_tanwin(t.text) for t in phrase_tokens)
+    name = normalize(_joined) if "_" in _joined else _joined
     alias = (_strip_tanwin(phrase_tokens[0].text)
              if len(phrase_tokens) > 1 else None)
     if alias == name:
@@ -231,7 +337,7 @@ def _pattern_of(phrase_tokens, param_tokens):
 _STDLIB_PATTERN_OBJS = [
     (tuple(normalize(w) for w in phrase.split()),
      tuple(False for _ in phrase.split()),
-     "_".join(phrase.split()), count, False, None)
+     "_".join(SYNONYMS.get(_base_normalize(w), w) for w in phrase.split()), count, False, None)
     for phrase, count in STDLIB_PATTERNS
 ]
 
@@ -296,6 +402,32 @@ def _unescape(text):
     return "".join(out)
 
 
+_TEMPLATE_RE = re.compile(r"(?<!\{)\{([^\s{}0-9][^\s{}]*)\}(?!\})")
+
+
+def _template_parts(value):
+    """قالب {الاسم} داخل نص: أجزاء نصية وأسماء متغيرات، أو None
+    إن لم يوجد قالب صالح. {{ و}} قوسان حرفيان عند وجود قالب؛
+    {} و{1} يبقيان حرفيين (نصوص «نسّق»)."""
+    if not _TEMPLATE_RE.search(value):
+        return None
+    parts, buf, i = [], [], 0
+    while i < len(value):
+        if value.startswith("{{", i):
+            buf.append("{"); i += 2; continue
+        if value.startswith("}}", i):
+            buf.append("}"); i += 2; continue
+        m = _TEMPLATE_RE.match(value, i)
+        if m:
+            if buf:
+                parts.append("".join(buf)); buf = []
+            parts.append(("var", m.group(1))); i = m.end(); continue
+        buf.append(value[i]); i += 1
+    if buf:
+        parts.append("".join(buf))
+    return parts
+
+
 @dataclass
 class Token:
     text: str
@@ -330,6 +462,12 @@ def _tokenize_line(number: int, raw: str) -> list:
             continue
         if text in ("،", "؛", "؟"):
             continue  # ترقيم داخل الجملة يُتسامح فيه خارج النصوص
+        if text.startswith('"'):
+            raise RumhSyntaxError(
+                number,
+                "النصوص في رُمح بين « و»، لا بين علامتي اقتباس "
+                "إنجليزيتين. اكتب: اطبع «مرحبا».",
+                raw.strip())
         # النقطة تبقى رمزاً: قد تكون خاتمة جملة (وضع الجمل في Parser)
         if _HINDI.search(text) and not text.startswith(("«", '"')):
             raise RumhSyntaxError(
@@ -356,6 +494,9 @@ class Node:
 
 
 def node(kind, line_obj, **args):
+    for key in ("name", "method"):
+        if isinstance(args.get(key), str) and "_" in args[key]:
+            args[key] = normalize(args[key])
     if isinstance(line_obj, LogicalLine):
         return Node(kind, line_obj.number, line_obj.raw.strip(), args)
     return Node(kind, line_obj.line, "", args)
@@ -745,7 +886,22 @@ class ExprParser:
             return self.n("literal", value=value)
         if tok.is_string:
             self.pos += 1
-            return self.n("literal", value=_unescape(tok.text[1:-1]))
+            value = _unescape(tok.text[1:-1])
+            parts = _template_parts(value)
+            if parts is None:
+                return self.n("literal", value=value)
+            # قالب {الاسم}: يتفكك إلى وصل «زائد» فتعمل كل الطبقات
+            expr = None
+            for part in parts:
+                piece = (self.n("name", name=part[1])
+                         if isinstance(part, tuple)
+                         else self.n("literal", value=part))
+                expr = piece if expr is None else self.n(
+                    "binop", op="+", left=expr, right=piece)
+            if isinstance(parts[0], tuple):
+                expr = self.n("binop", op="+",
+                              left=self.n("literal", value=""), right=expr)
+            return expr
         if tok.text == "(":
             self.pos += 1
             inner = self.parse()
@@ -1039,7 +1195,9 @@ _SECOND_PERSON = {
         ("تنتظر", "انتظر"), ("ترسل", "أرسل"), ("تستدعي", "استدعِ"),
         ("تنادي", "ناد"), ("تكرر", "كرر"), ("تخرج", "اخرج"),
         ("تتابع", "تابع"), ("تعطي", "أعط"), ("تنهي", "أنهِ"),
-        ("تحسب", "احسب"),
+        ("تحسب", "احسب"), ("تجعل", "اجعل"), ("تستخرج", "استخرج"),
+        ("تنشئ", "أنشئ"), ("تقرأ", "اقرأ"), ("تكتب", "اكتب"),
+        ("تجلب", "اجلب"), ("تطلب", "اطلب"),
     ]
 }
 _STATEMENT_STARTERS = {normalize(w) for w in (
@@ -1049,8 +1207,9 @@ _STATEMENT_STARTERS = {normalize(w) for w in (
     "احسبه احسبها خذه خذها أضفه أضفها").split()}
 _CONNECTORS = [
     tuple(normalize(w) for w in phrase.split())
-    for phrase in ("بعد ذلك", "في البداية", "من فضلك", "أولاً", "ثم",
-                   "أخيراً", "وبعدها")
+    for phrase in ("بعد ذلك", "قبل ذلك", "في البداية", "من فضلك",
+                   "أولاً", "ثم", "أخيراً", "وبعدها", "عندئذ",
+                   "حينئذ", "الآن", "بعدها")
 ]
 _SALUTATIONS = [
     tuple(normalize(w) for w in phrase.split())
@@ -1086,6 +1245,17 @@ def _letter_tokens(tokens):
             tokens = [Token(imp, normalize(imp), tokens[0].line)] \
                 + tokens[3:]
             continue
+        if (len(tokens) > 2
+                and norms[:2] in ((normalize("أريد"), normalize("أن")),
+                                  (normalize("أرجو"), normalize("أن")))
+                and norms[2] in _STATEMENT_STARTERS):
+            tokens = tokens[2:]
+            continue
+        if (len(tokens) > 1 and norms[0] in {
+                normalize(w) for w in "هو هي أنا نحن أنت".split()}
+                and norms[1] in _STATEMENT_STARTERS):
+            tokens = tokens[1:]
+            continue
         first = tokens[0]
         if (len(first.text) > 1 and first.text.startswith("ف")
                 and not first.is_string
@@ -1108,6 +1278,8 @@ class Parser:
         for i, raw in enumerate(self.raw_lines, start=1):
             stripped = raw.strip()
             if not stripped or stripped.startswith("#"):
+                continue
+            if stripped.startswith("ملاحظة:") or stripped == "ملاحظة":
                 continue
             tokens = _tokenize_line(i, raw)
             if tokens and tokens[0].norm == normalize("ملاحظة"):
@@ -4058,7 +4230,7 @@ class Interpreter:
     def _field_key(mapping, field_name):
         """مفتاح المعلومة: كما هو، ثم بأل، ثم بلا أل، حتى تجد
         «عمر التلميذ» مفتاح «العمر» و«لغة الكتاب» مفتاح «لغة»."""
-        candidates = [field_name]
+        candidates = [field_name, normalize(field_name)]
         if field_name.startswith("ال") and len(field_name) > 2:
             candidates.append(field_name[2:])
         else:

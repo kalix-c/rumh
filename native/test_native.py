@@ -1575,7 +1575,7 @@ class TestNative(unittest.TestCase):
             self.assertEqual(run.stdout, expected, "evaluator")
 
     def test_release_tarball_install_and_run(self):
-        # make release ينتج rumh-2.7.0.tar.gz؛ استخراج وتثبيت في
+        # make release ينتج rumh-2.8.0.tar.gz؛ استخراج وتثبيت في
         # PREFIX مؤقت وبناء مثال بالمثبّت نفسه (مترجم ذاتي افتراضياً)
         with tempfile.TemporaryDirectory() as tmp:
             dist = os.path.join(tmp, "dist")
@@ -1584,7 +1584,7 @@ class TestNative(unittest.TestCase):
                 capture_output=True, text=True, timeout=120)
             self.assertEqual(make.returncode, 0,
                              make.stdout + make.stderr)
-            tarball = os.path.join(dist, "rumh-2.7.0.tar.gz")
+            tarball = os.path.join(dist, "rumh-2.8.0.tar.gz")
             self.assertTrue(os.path.isfile(tarball))
             extract = os.path.join(tmp, "extract")
             os.makedirs(extract)
@@ -1594,7 +1594,7 @@ class TestNative(unittest.TestCase):
             self.assertEqual(untar.returncode, 0, untar.stderr)
             prefix = os.path.join(tmp, "prefix")
             install = subprocess.run(
-                [os.path.join(extract, "rumh-2.7.0", "install.sh"),
+                [os.path.join(extract, "rumh-2.8.0", "install.sh"),
                  "--prefix", prefix],
                 capture_output=True, text=True, timeout=60)
             self.assertEqual(install.returncode, 0,
@@ -1603,7 +1603,7 @@ class TestNative(unittest.TestCase):
             version = subprocess.run([rumh, "version"],
                                      capture_output=True, text=True,
                                      timeout=60)
-            self.assertEqual(version.stdout.strip(), "رُمح RUMH 2.7.0")
+            self.assertEqual(version.stdout.strip(), "رُمح RUMH 2.8.0")
             src = os.path.join(tmp, "hello.rumh")
             with open(src, "w", encoding="utf-8") as fh:
                 fh.write("دالة مربع تأخذ العدد\n"
@@ -3221,6 +3221,61 @@ class TestNative(unittest.TestCase):
                 for g in gets), received)
         finally:
             server.shutdown()
+
+
+    def test_template_synonyms_2_8_all_layers(self):
+        # 2.8.0: قالب {الاسم} ونفس البرنامج بثلاث صياغات عربية
+        ways = [
+            "إلى الكمبيوتر.\nاجعل الاسم «يوسف».\nاجعل العمر 15.\n"
+            "إذا العمر أكبر من 10 إذن.\nاطبع «مرحبا {الاسم}».\n"
+            "لكل رقم من 1 إلى 3.\nاطبع رقم.\nنهاية التكرار.\n"
+            "نهاية الشرط.\nوشكراً.\n",
+            "إلى الكمبيوتر.\nجعل الاسم «يوسف».\nجعل العمر 15.\n"
+            "إن العمر أكبر من 10 إذن.\nطباعة «مرحبا {الاسم}».\n"
+            "كل رقم من 1 إلى 3.\nطباعة رقم.\nنهاية التكرار.\n"
+            "نهاية الشرط.\nوشكراً.\n",
+            "إلى الكمبيوتر.\nأود أن تجعل الاسم «يوسف».\n"
+            "وضع 15 في العمر.\n"
+            "لو العمر أكبر من 10 فطباعة «مرحبا {الاسم}».\n"
+            "كل رقم من 1 إلى 3.\nهو يطبع رقم.\nنهاية التكرار.\n"
+            "وشكراً.\n",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            for i, src in enumerate(ways):
+                prog = os.path.join(tmp, f"صياغة{i}.rumh")
+                with open(prog, "w", encoding="utf-8") as fh:
+                    fh.write(src)
+                self._run_all_layers(
+                    tmp, prog, "مرحبا يوسف\n1\n2\n3\n")
+
+    def test_ascii_quotes_syntax_error_stops(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "خاطئ.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write('اطبع "مرحبا"\n')
+            for args in (["run", prog],
+                         ["build", prog, "-o", os.path.join(tmp, "x")]):
+                r = subprocess.run(
+                    [sys.executable, os.path.join(HERE, "rumh.py")] + args,
+                    capture_output=True, text=True, timeout=120)
+                self.assertNotEqual(r.returncode, 0, args)
+                self.assertNotIn("مرحبا\n", r.stdout)
+                self.assertIn("«", r.stderr)
+                self.assertNotIn("كنرجع", r.stderr)
+
+    def test_missing_cc_arabic_error_no_traceback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "سلام.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write("اطبع «سلام»\n")
+            env = dict(os.environ, CC="nonexistent-cc-xyz")
+            r = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"),
+                 "run", prog], capture_output=True, text=True,
+                timeout=120, env=env)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("ما لقيتش مترجم C", r.stderr)
+            self.assertNotIn("Traceback", r.stderr)
 
 
 class TestExamplesAndFuzz(unittest.TestCase):

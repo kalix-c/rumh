@@ -1,6 +1,6 @@
 # رُمح RUMH — أمر واحد
 PREFIX ?= /usr/local
-VERSION := 1.6.0
+VERSION := 2.4.0
 DIST ?= dist
 
 .PHONY: test install release
@@ -17,11 +17,11 @@ release:
 	mkdir -p $(DIST)/rumh-$(VERSION)/lib/rumh $(DIST)/rumh-$(VERSION)/docs
 	cp install.sh $(DIST)/rumh-$(VERSION)/
 	cp ../README.md $(DIST)/rumh-$(VERSION)/README.md
-	cp ../docs/دروس.md ../docs/أداء.md ../docs/مرجع.md ../docs/سجل_التغييرات.md $(DIST)/rumh-$(VERSION)/docs/
+	cp ../docs/دروس.md ../docs/أداء.md ../docs/مرجع.md ../docs/سجل_التغييرات.md ../docs/رسالة.md ../docs/تثبيت_الصياغة.md $(DIST)/rumh-$(VERSION)/docs/
 	cp rumh.py rumhc.py rumh_runtime.h README.md \
 	   $(DIST)/rumh-$(VERSION)/lib/rumh/
 	cp ../converter/rumh_interpreter.py $(DIST)/rumh-$(VERSION)/lib/rumh/
-	cp -r stdlib selfhost examples اختبارات bench \
+	cp -r stdlib selfhost examples اختبارات bench ../examples \
 	   $(DIST)/rumh-$(VERSION)/lib/rumh/
 	cp -r ../converter/examples \
 	   $(DIST)/rumh-$(VERSION)/lib/rumh/converter-examples

@@ -32,7 +32,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
-__version__ = "1.6.0"
+__version__ = "2.4.0"
 
 # ---------------------------------------------------------------- التطبيع
 _DIACRITICS = re.compile(r"[ً-ٰٟـ]")
@@ -79,7 +79,7 @@ ALLOWED_NAMES = {normalize(w) for w in "بطاقة قائمة قيمة عدد م
 LIBRARY_NAMES = {
     "الرياضيات", "العشوائي", "الوقت", "النظام", "الشبكة", "التشفير",
     "التاريخ", "البيانات", "القاعدة", "الأنماط", "المقابس",
-    "المقابس_الحية", "الربط",
+    "المقابس_الحية", "الربط", "الواجهة", "الصورة", "الصوت",
 }
 
 # أنماط مكتبة رُمح القياسية بصيغة المصدر/الإضافة، لنداء استدعِ/ناد
@@ -117,6 +117,21 @@ STDLIB_PATTERNS = [
     ("معرفة الوقت الآن", 0),
     ("معرفة تاريخ اليوم", 0),
     ("الانتظار ثواني", 1),
+    ("حساب متوسط الأعداد", 1),
+    ("حساب وسيط الأعداد", 1),
+    ("حساب انحراف الأعداد", 1),
+    ("حساب ارتباط القائمتين", 2),
+    ("حساب انحدار القائمتين", 2),
+    ("حساب تنبؤ الانحدار", 2),
+    ("قراءة جدول من نص", 1),
+    ("قراءة جدول من ملف", 1),
+    ("تحويل النص إلى عدد", 1),
+    ("استخراج عمود من الجدول", 2),
+    ("استخراج عمود عددي من الجدول", 2),
+    ("حساب مجموع عمود في الجدول", 2),
+    ("تصفية الجدول حسب العمود", 3),
+    ("تجميع الجدول حسب العمود", 2),
+    ("ترتيب الجدول حسب العمود", 2),
 ]
 
 
@@ -189,15 +204,16 @@ def _pattern_of(phrase_tokens, param_tokens):
         slots = tuple(i > 0 and _is_definite(t)
                       for i, t in enumerate(phrase_tokens))
         return (tuple(t.norm for t in phrase_tokens), slots, name,
-                len(params), True)
+                len(params), True, None)
     return (tuple(t.norm for t in phrase_tokens),
-            tuple(False for _ in phrase_tokens), name, len(params), False)
+            tuple(False for _ in phrase_tokens), name, len(params), False,
+            None)
 
 
 _STDLIB_PATTERN_OBJS = [
     (tuple(normalize(w) for w in phrase.split()),
      tuple(False for _ in phrase.split()),
-     "_".join(phrase.split()), count, False)
+     "_".join(phrase.split()), count, False, None)
     for phrase, count in STDLIB_PATTERNS
 ]
 
@@ -228,8 +244,10 @@ class RumhRuntimeError(RumhError):
 
 
 class _Return(Exception):
-    def __init__(self, value):
+    def __init__(self, value, line=1, raw=""):
         self.value = value
+        self.line = line
+        self.raw = raw
 
 
 class _Break(Exception):
@@ -238,6 +256,11 @@ class _Break(Exception):
 
 class _Continue(Exception):
     pass
+
+
+class DebugQuit(Exception):
+    """يرفعها خطّاف المصحّح (debug_hook) لإيقاف البرنامج من نقطة
+    توقف بأمر «اخرج»؛ تمرّ عبر التنفيذ بلا تحويل إلى خطأ رُمح."""
 
 
 # ---------------------------------------------------------------- الرموز
@@ -380,7 +403,12 @@ class ExprParser:
     def ensure_end(self):
         if not self.at_end():
             rest = " ".join(t.text for t in self.tokens[self.pos:])
-            raise self.error(f"ما فهمتش بقية السطر: «{rest}».")
+            hint = ("كل تعليمة في سطرها، وفي أسلوب الرسالة "
+                    "كل جملة تسالي بنقطة.")
+            if self.line.raw.count("«") > self.line.raw.count("»"):
+                hint = "ربما نسيتي تسد النص بـ«»."
+            raise self.error(
+                f"ما فهمتش بقية السطر: «{rest}». {hint}")
 
     def n(self, kind, **args):
         return node(kind, self.line, **args)
@@ -388,6 +416,24 @@ class ExprParser:
     # القواعد، من الأضعف ربطاً إلى الأقوى
     def parse(self):
         return self.parse_or()
+
+    def parse_before_prep(self, prep):
+        """قيمة قبل حرف جرّ يفصلها عن هدفها: «احذف المحذوفة من
+        المهام». التعبير العادي يقرأ «المحذوفة من المهام» معلومة
+        من بطاقة، فإذا لم يتبقَّ حرف الجرّ بعد التحليل أعدنا
+        التحليل بمنع قراءة «من» معلومة. أما «احذف الاسم من
+        التلميذ من الأسماء» فتبقى معلومة لأن «من» ثانية تتبقى."""
+        start = self.pos
+        value = self.parse_additive()
+        tok = self.peek()
+        if tok is not None and tok.norm == normalize(prep):
+            return value
+        self.pos = start
+        self.no_field += 1
+        try:
+            return self.parse_additive()
+        finally:
+            self.no_field -= 1
 
     def parse_or(self):
         left = self.parse_and()
@@ -494,20 +540,33 @@ class ExprParser:
     def _match_literal_phrase(self, patterns):
         """عبارة حرفية كاملة عند الموضع الحالي (الأطول أولاً)."""
         best = None
+        best_score = None
         for pat in patterns:
             words = pat[0]
             got = [self.tokens[self.pos + i].norm
                    if self.pos + i < len(self.tokens) else None
                    for i in range(len(words))]
-            if got == list(words) and (best is None
-                                       or len(words) > len(best[0])):
-                best = pat
+            if got != list(words):
+                continue
+            # عبارة مستوردة باسم تسبق العارية نفسها إذا تبعتها
+            # «من الوحدة»: استدعِ العبارة من مساعد عند...
+            alias = pat[5] if len(pat) > 5 else None
+            followed = 0
+            if alias:
+                j = self.pos + len(words)
+                if (j + 1 < len(self.tokens)
+                        and self.tokens[j].norm == normalize("من")
+                        and self.tokens[j + 1].text == alias):
+                    followed = 1
+            score = (followed, len(words))
+            if best is None or score > best_score:
+                best, best_score = pat, score
         return best
 
     def _try_verb_pattern(self, pat):
         """عبارة فعلية عارية: حوّل بطاقتي إلى نص. يعيد عقدة أو None
         مع إرجاع الموضع عند عدم المطابقة."""
-        words, slots, name, _count, _verb = pat
+        words, slots, name, _count, _verb = pat[:5]
         tok = self.peek()
         if tok is None or tok.norm != words[0]:
             return None
@@ -534,13 +593,34 @@ class ExprParser:
             patterns += _STDLIB_PATTERN_OBJS
         pat = self._match_literal_phrase(patterns)
         if pat is not None:
+            alias = pat[5] if len(pat) > 5 else None
+            saved = self.pos
             self.pos += len(pat[0])
+            if alias:
+                # عبارة من ملف مستورد باسم: استدعِ العبارة من الوحدة عند...
+                if not (self.accept("من")
+                        and self.peek() is not None
+                        and self.peek().text == alias):
+                    self.pos = saved
+                    return None
+                self.pos += 1
+                return self.n("method_call", method=pat[2], obj=alias,
+                              args=self._phrase_args(pat[3]))
             return self.n("call", name=pat[2],
                           args=self._phrase_args(pat[3]))
         verb = [p for p in self.patterns if p[4]]
         for pat in sorted(verb, key=lambda p: -len(p[0])):
+            alias = pat[5] if len(pat) > 5 else None
             node_ = self._try_verb_pattern(pat)
             if node_ is not None:
+                if alias:
+                    if not (self.accept("من")
+                            and self.peek() is not None
+                            and self.peek().text == alias):
+                        continue
+                    self.pos += 1
+                    return self.n("method_call", method=pat[2],
+                                  obj=alias, args=node_.args["args"])
                 return node_
         return None
 
@@ -592,6 +672,50 @@ class ExprParser:
             pass
         self.pos = saved
         return None
+
+    def _bare_noun(self, tok):
+        return (tok is not None and not tok.is_string
+                and not tok.is_number and not tok.text.startswith("ال")
+                and tok.norm not in RESERVED
+                and tok.norm not in self._ARG_STOPS)
+
+    def _idafa_chain(self, first):
+        """سلسلة إضافة بعد الاسم الأول: أسماء نكرة متتابعة تنتهي
+        بمعرّف بأل أو نفسه. اسم أخ التلميذة = اسم (أخ التلميذة).
+        يعيد عقدة field متداخلة أو None دون استهلاك."""
+        if first.startswith("ال"):
+            return None
+        verb_starts = {p[0][0] for p in self.patterns if p[4]}
+        if normalize(first) in verb_starts:
+            return None
+        fields = [first]
+        i = self.pos
+        while True:
+            tok = self.tokens[i] if i < len(self.tokens) else None
+            if _is_definite(tok) or (tok is not None
+                                     and tok.norm == normalize("نفسه")):
+                after = self.tokens[i + 1] if i + 1 < len(self.tokens) else None
+                if after is not None and after.norm == normalize("عند"):
+                    return None
+                self.pos = i + 1
+                obj = tok.text
+                node_ = None
+                for field_name in reversed(fields):
+                    node_ = self.n("field", field=field_name, obj=obj)
+                    obj = node_
+                return node_
+            if not self._bare_noun(tok):
+                return None
+            # نكرة وسيطة: لا بد أن تتبعها نكرة أخرى أو معرّف
+            nxt = self.tokens[i + 1] if i + 1 < len(self.tokens) else None
+            if not (_is_definite(nxt) or self._bare_noun(nxt)
+                    or (nxt is not None
+                        and nxt.norm == normalize("نفسه"))):
+                return None
+            fields.append(tok.text)
+            i += 1
+            if len(fields) > 6:
+                return None
 
     def parse_atom(self):
         tok = self.peek()
@@ -852,19 +976,10 @@ class ExprParser:
                     return self.n("method_call", method=name, obj=obj,
                                   args=self._call_args())
                 return self.n("field", field=name, obj=obj)
-        # إضافة: عمر التلميذ، اسم البطاقة، لغة الكتاب
-        obj_tok = self.peek()
-        after = self.peek(1)
-        verb_starts = {p[0][0] for p in self.patterns if p[4]}
-        if ((_is_definite(obj_tok)
-                or (obj_tok is not None
-                    and obj_tok.norm == normalize("نفسه")))
-                and not name.startswith("ال")
-                and normalize(name) not in verb_starts
-                and not (after is not None
-                         and after.norm == normalize("عند"))):
-            self.pos += 1
-            return self.n("field", field=name, obj=obj_tok.text)
+        # إضافة وسلاسلها: عمر التلميذ، اسم أخ التلميذة، عمر ابن الجار
+        chain = self._idafa_chain(name)
+        if chain is not None:
+            return chain
         return self.n("name", name=name)
 
 
@@ -943,7 +1058,7 @@ def _letter_tokens(tokens):
 class Parser:
     """يحوّل أسطر رُمح إلى قائمة تعليمات AST متداخلة بالكتل."""
 
-    def __init__(self, source: str):
+    def __init__(self, source: str, pattern_loader=None):
         self.raw_lines = source.splitlines()
         tokenized = []
         for i, raw in enumerate(self.raw_lines, start=1):
@@ -983,6 +1098,7 @@ class Parser:
                 if tokens:
                     self.lines.append(LogicalLine(i, raw, tokens))
         self.pos = 0
+        self.pattern_loader = pattern_loader
         self.patterns = self._prescan()
 
     def _prescan(self):
@@ -1014,6 +1130,33 @@ class Parser:
                 continue  # parse_function سيرفع الخطأ الصحيح لاحقاً
             patterns = [p for p in patterns if p[2] != pattern[2]]
             patterns.append(pattern)
+        # عبارات الملفات المستوردة: استدعِ يعرفها في المستورِد،
+        # عارية أو من الوحدة عند الاستيراد باسم
+        if self.pattern_loader is not None:
+            for line in self.lines:
+                if not (line.head("استورد")
+                        or line.head("استعمل", "ملف")):
+                    continue
+                toks = line.tokens
+                path = next((_unescape(t.text[1:-1]) for t in toks
+                             if t.is_string), None)
+                if path is None:
+                    continue
+                alias = None
+                for j, t in enumerate(toks):
+                    if t.norm == normalize("باسم") and j + 1 < len(toks):
+                        alias = toks[j + 1].text
+                try:
+                    imported = self.pattern_loader(path, alias, line)
+                except RumhError:
+                    continue  # خطأ الاستيراد يظهر عند تنفيذه/ترجمته
+                for pat in imported:
+                    patterns = [p for p in patterns
+                                if not (p[2] == pat[2]
+                                        and (p[5] if len(p) > 5 else None)
+                                        == (pat[5] if len(pat) > 5
+                                            else None))]
+                    patterns.append(pat)
         return patterns
 
     def _expr(self, line, tokens=None):
@@ -1065,23 +1208,24 @@ class Parser:
             obj = p.expect_name("اسم البطاقة أو الشيء")
             p.ensure_end()
             return n("set_field", field=name, obj=obj, value=value)
-        obj_tok = p.peek()
-        after = p.peek(1)
-        if ((_is_definite(obj_tok)
-                or (obj_tok is not None
-                    and obj_tok.norm == normalize("نفسه")))
-                and not name.startswith("ال")
-                and not (after is not None
-                         and after.norm == normalize("عند"))):
-            p.pos += 1
+        chain = p._idafa_chain(name)
+        if chain is not None:
             p.ensure_end()
-            return n("set_field", field=name, obj=obj_tok.text,
-                     value=value)
+            return n("set_field", field=chain.args["field"],
+                     obj=chain.args["obj"], value=value)
         p.ensure_end()
         return n("assign", name=name, value=value)
 
     def parse_statement(self):
         line = self.current()
+        if line.head("نقطة", "توقف"):
+            # نقطة توقف للمصحّح (rumh debug): بلا خطّاف تصحيح لا تفعل
+            # شيئاً وقت التنفيذ بالمفسّر؛ المترجم الأصلي لا يدعمها بعد.
+            if len(line.tokens) != 2:
+                raise self.error(
+                    line, "اكتب «نقطة توقف» وحدها في سطرها.")
+            self.pos += 1
+            return node("breakpoint", line)
         if line.head("إذا"):
             return self.parse_if()
         if line.head("كرر") or line.head("لكل") or line.head("طالما"):
@@ -1202,7 +1346,7 @@ class Parser:
             p.ensure_end()
             return n("list_append", name=name, value=value)
         if p.accept("أضف"):
-            value = p.parse_additive()
+            value = p.parse_before_prep("إلى")
             p.expect("إلى", hint="اكتب: أضف القيمة إلى القائمة.")
             if p.accept("ملف"):
                 path = self._path_expr(p, line)
@@ -1212,7 +1356,7 @@ class Parser:
             p.ensure_end()
             return n("list_append", name=name, value=value)
         if p.accept("احذف"):
-            value = p.parse_additive()
+            value = p.parse_before_prep("من")
             p.expect("من", hint="اكتب: احذف القيمة من القائمة.")
             name = p.expect_name("اسم القائمة")
             p.ensure_end()
@@ -1226,7 +1370,7 @@ class Parser:
             p.ensure_end()
             return n("list_reverse", name=name)
         if p.accept("احفظ"):
-            value = p.parse_additive()
+            value = p.parse_before_prep("في")
             p.expect("في", "ملف", hint="اكتب: احفظ النص في ملف «index.html».")
             path = self._path_expr(p, line)
             p.ensure_end()
@@ -1256,7 +1400,7 @@ class Parser:
             p.ensure_end()
             return n("sleep", value=secs)
         if p.accept("أرسل"):
-            value = p.parse_additive()
+            value = p.parse_before_prep("إلى")
             p.expect("إلى", hint="اكتب: أرسل النص إلى «https://example.com».")
             url = p.parse_additive()
             p.ensure_end()
@@ -1275,8 +1419,24 @@ class Parser:
     def parse_server(self):
         line = self.current()
         p = self._expr(line)
-        p.expect("خادم", "على", "المنفذ")
+        p.expect("خادم")
+        # خادم آمن على المنفذ 8443 بشهادة «شهادة.pem» ومفتاح «مفتاح.pem»
+        secure = p.accept("آمن")
+        p.expect("على", "المنفذ",
+                 hint="اكتب: خادم على المنفذ 8000، أو خادم آمن على "
+                      "المنفذ 8443 بشهادة «شهادة.pem» ومفتاح «مفتاح.pem».")
         port = p.parse_additive()
+        cert = key = None
+        if secure:
+            p.expect("بشهادة",
+                     hint="الخادم الآمن خاصو شهادة ومفتاح: خادم آمن على "
+                          "المنفذ 8443 بشهادة «شهادة.pem» "
+                          "ومفتاح «مفتاح.pem».")
+            cert = p.parse_additive()
+            p.expect("ومفتاح",
+                     hint="الخادم الآمن خاصو مفتاح بعد الشهادة: "
+                          "بشهادة «شهادة.pem» ومفتاح «مفتاح.pem».")
+            key = p.parse_additive()
         p.ensure_end()
         self.pos += 1
         routes, fallback = [], None
@@ -1305,7 +1465,7 @@ class Parser:
             self.pos += 1
         self.expect_end("الخادم", line)
         return node("server", line, port=port, routes=routes,
-                    fallback=fallback)
+                    fallback=fallback, secure=secure, cert=cert, key=key)
 
     def _split_consequence(self, tokens, start):
         """إذا <شرط> ف<تعليمة> في سطر واحد: يقسم عند فاء النتيجة
@@ -1772,8 +1932,1074 @@ def _load_libraries():
         "المقابس": socket,
         "الربط": "ffi",
         "المقابس_الحية": "websocket",
+        "الواجهة": "gui",
+        "الصورة": "image",
+        "الصوت": "audio",
     })
     return _LIBRARIES
+
+
+class _RumhLibError(Exception):
+    """خطأ مكتبة وسائط برسالة عربية؛ يحوّله الإرسال إلى RumhRuntimeError
+    برقم سطر المصدر (نفس نمط أخطاء القاعدة والمقابس)."""
+
+
+_MEDIA_DIACRITICS = None  # يُبنى عند أول استعمال (re مستورد أصلاً في الملف)
+
+
+def _media_norm(word):
+    """نفس normalize() في المفسّر: بلا حركات/شدة، والهمزات موحّدة.
+    مكرّرة هنا حتى يبقى هذا الجزء مكتفياً بذاته عند اللصق."""
+    global _MEDIA_DIACRITICS
+    if _MEDIA_DIACRITICS is None:
+        import re as _re
+        _MEDIA_DIACRITICS = _re.compile(r"[ً-ٰٟـ]")
+    hamza = {"أ": "ا", "إ": "ا", "آ": "ا", "ؤ": "و", "ئ": "ي"}
+    return "".join(hamza.get(ch, ch)
+                   for ch in _MEDIA_DIACRITICS.sub("", str(word)))
+
+
+# ألوان عربية جاهزة (المفتاح مطبّع: أسود ← اسود) أو «#rrggbb» أو [r, g, b]
+_MEDIA_COLORS = {
+    "اسود": (0, 0, 0), "ابيض": (255, 255, 255), "احمر": (255, 0, 0),
+    "اخضر": (0, 200, 0), "ازرق": (0, 0, 255), "اصفر": (255, 255, 0),
+    "رمادي": (128, 128, 128), "برتقالي": (255, 128, 0),
+    "بنفسجي": (128, 0, 255), "وردي": (255, 105, 180),
+    "بني": (139, 69, 19), "سماوي": (0, 191, 255),
+}
+
+
+def _media_color(value):
+    """لون رُمح ← (r, g, b): اسم عربي، أو #rgb/#rrggbb، أو قائمة [r,g,b]."""
+    if isinstance(value, (list, tuple)) and len(value) == 3:
+        try:
+            return tuple(max(0, min(255, int(c))) for c in value)
+        except (TypeError, ValueError):
+            pass
+    text = str(value).strip()
+    named = _MEDIA_COLORS.get(_media_norm(text))
+    if named is not None:
+        return named
+    if text.startswith("#"):
+        digits = text[1:]
+        if len(digits) == 3:
+            digits = "".join(c * 2 for c in digits)
+        if len(digits) == 6:
+            try:
+                return tuple(int(digits[i:i + 2], 16) for i in (0, 2, 4))
+            except ValueError:
+                pass
+    raise _RumhLibError(
+        f"اللون «{value}» ما معروفش. الألوان: أسود، أبيض، أحمر، أخضر، "
+        "أزرق، أصفر، رمادي، برتقالي، بنفسجي، وردي، بني، سماوي، "
+        "أو صيغة #rrggbb بحال #ff8800.")
+
+
+def _media_int(value, what):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise _RumhLibError(f"{what} خاصو يكون عدداً، ماشي «{value}».")
+    return int(value)
+
+
+def _media_need(args, count, usage):
+    if len(args) != count:
+        raise _RumhLibError(
+            f"هاد الدالة كتستقبل {count} وسائط ونتا عطيتيها {len(args)}. "
+            f"اكتب بحال: {usage}")
+
+
+# ------------------------------------------------------- تشكيل العربية
+# أشكال عرض (معزول، أخير، أول، وسط) + لا-ألف + ترتيب بصري
+# مبسّط للمقاطع العربية/اللاتينية. حدّ: ماشي UAX#9 كاملاً.
+_AR_FORMS = {0x0621:(0xFE80,0,0,0), 0x0622:(0xFE81,0xFE82,0,0), 0x0623:(0xFE83,0xFE84,0,0), 0x0624:(0xFE85,0xFE86,0,0), 0x0625:(0xFE87,0xFE88,0,0), 0x0626:(0xFE89,0xFE8A,0xFE8B,0xFE8C), 0x0627:(0xFE8D,0xFE8E,0,0), 0x0628:(0xFE8F,0xFE90,0xFE91,0xFE92), 0x0629:(0xFE93,0xFE94,0,0), 0x062A:(0xFE95,0xFE96,0xFE97,0xFE98), 0x062B:(0xFE99,0xFE9A,0xFE9B,0xFE9C), 0x062C:(0xFE9D,0xFE9E,0xFE9F,0xFEA0), 0x062D:(0xFEA1,0xFEA2,0xFEA3,0xFEA4), 0x062E:(0xFEA5,0xFEA6,0xFEA7,0xFEA8), 0x062F:(0xFEA9,0xFEAA,0,0), 0x0630:(0xFEAB,0xFEAC,0,0), 0x0631:(0xFEAD,0xFEAE,0,0), 0x0632:(0xFEAF,0xFEB0,0,0), 0x0633:(0xFEB1,0xFEB2,0xFEB3,0xFEB4), 0x0634:(0xFEB5,0xFEB6,0xFEB7,0xFEB8), 0x0635:(0xFEB9,0xFEBA,0xFEBB,0xFEBC), 0x0636:(0xFEBD,0xFEBE,0xFEBF,0xFEC0), 0x0637:(0xFEC1,0xFEC2,0xFEC3,0xFEC4), 0x0638:(0xFEC5,0xFEC6,0xFEC7,0xFEC8), 0x0639:(0xFEC9,0xFECA,0xFECB,0xFECC), 0x063A:(0xFECD,0xFECE,0xFECF,0xFED0), 0x0641:(0xFED1,0xFED2,0xFED3,0xFED4), 0x0642:(0xFED5,0xFED6,0xFED7,0xFED8), 0x0643:(0xFED9,0xFEDA,0xFEDB,0xFEDC), 0x0644:(0xFEDD,0xFEDE,0xFEDF,0xFEE0), 0x0645:(0xFEE1,0xFEE2,0xFEE3,0xFEE4), 0x0646:(0xFEE5,0xFEE6,0xFEE7,0xFEE8), 0x0647:(0xFEE9,0xFEEA,0xFEEB,0xFEEC), 0x0648:(0xFEED,0xFEEE,0,0), 0x0649:(0xFEEF,0xFEF0,0,0), 0x064A:(0xFEF1,0xFEF2,0xFEF3,0xFEF4), 0x067E:(0xFB56,0xFB57,0xFB58,0xFB59), 0x0686:(0xFB7A,0xFB7B,0xFB7C,0xFB7D), 0x06A4:(0xFB6A,0xFB6B,0xFB6C,0xFB6D), 0x06A9:(0xFB8E,0xFB8F,0xFB90,0xFB91), 0x06AF:(0xFB92,0xFB93,0xFB94,0xFB95), 0x06CC:(0xFBFC,0xFBFD,0xFBFE,0xFBFF)}
+
+
+def _ar_mark(cp):
+    return (0x64B <= cp <= 0x65F or cp == 0x670
+            or 0x6D6 <= cp <= 0x6DC or 0x6DF <= cp <= 0x6E4
+            or cp in (0x6E7, 0x6E8) or 0x6EA <= cp <= 0x6ED)
+
+
+def _ar_can_back(cp):
+    if cp in (0x640, 0x200D):
+        return True
+    forms = _AR_FORMS.get(cp)
+    return bool(forms and forms[1])
+
+
+def _ar_can_fwd(cp):
+    if cp in (0x640, 0x200D):
+        return True
+    forms = _AR_FORMS.get(cp)
+    return bool(forms and forms[2])
+
+
+def _shape_rtl_run(cps):
+    """مقطع عربي منطقي ← وحدات بصرية معكوسة (حرف + حركاته)."""
+    units = []
+    for i, cp in enumerate(cps):
+        if cp in (0x200C, 0x200D):
+            continue
+        if _ar_mark(cp) and units:
+            units[-1].append(cp)
+            continue
+        join_prev = False
+        for j in range(i - 1, -1, -1):
+            if _ar_mark(cps[j]):
+                continue
+            if cps[j] != 0x200C:
+                join_prev = _ar_can_fwd(cps[j]) and _ar_can_back(cp)
+            break
+        next_i = None
+        for j in range(i + 1, len(cps)):
+            if _ar_mark(cps[j]):
+                continue
+            if cps[j] != 0x200C:
+                next_i = j
+            break
+        join_next = (next_i is not None and _ar_can_fwd(cp)
+                     and _ar_can_back(cps[next_i]))
+        if cp == 0x644 and next_i is not None \
+                and cps[next_i] in (0x627, 0x622, 0x623, 0x625):
+            lig = {0x627: (0xFEFB, 0xFEFC), 0x622: (0xFEF5, 0xFEF6),
+                   0x623: (0xFEF7, 0xFEF8),
+                   0x625: (0xFEF9, 0xFEFA)}[cps[next_i]][join_prev]
+            units.append([lig])  # حركات ما بينهما تلتصق لاحقاً
+            cps[next_i] = -1  # الألف ابتُلعت في الرباط
+            continue
+        if cp == -1:
+            continue
+        forms = _AR_FORMS.get(cp)
+        if forms:
+            form = 3 if join_prev and join_next else \
+                1 if join_prev else 2 if join_next else 0
+            shaped = forms[form] or forms[0] or cp
+        else:
+            shaped = cp
+        units.append([shaped])
+    return [cp for unit in reversed(units) for cp in unit]
+
+
+def _shape_visual(text):
+    """نص منطقي ← نص بصري جاهز للرسم من اليسار لليمين."""
+    cps = [ord(ch) for ch in str(text)]
+
+    def classify(cp):
+        if (0x600 <= cp <= 0x6FF and not 0x660 <= cp <= 0x669
+                and not 0x6F0 <= cp <= 0x6F9) \
+                or 0x750 <= cp <= 0x77F or 0x8A0 <= cp <= 0x8FF \
+                or 0xFB50 <= cp <= 0xFDFF or 0xFE70 <= cp <= 0xFEFF:
+            return 1
+        if cp < 0x600 and chr(cp).isalnum() or cp >= 0xC0 \
+                and not 0x600 <= cp <= 0x8FF \
+                or 0x660 <= cp <= 0x669 or 0x6F0 <= cp <= 0x6F9:
+            return 2
+        return 0
+
+    cls = [classify(cp) for cp in cps]
+    base = next((c for c in cls if c), 2)
+    for i in range(len(cps)):
+        if not cls[i]:
+            prev = next((cls[j] for j in range(i - 1, -1, -1)
+                         if cls[j]), 0)
+            nxt = next((cls[j] for j in range(i + 1, len(cps))
+                        if cls[j]), 0)
+            cls[i] = prev if prev and prev == nxt else base
+    runs = []
+    for i in range(len(cps)):
+        if i == 0 or cls[i] != cls[i - 1]:
+            runs.append([cls[i], i, i + 1])
+        else:
+            runs[-1][2] = i + 1
+    if base == 1:
+        runs.reverse()
+    out = []
+    for kind, a, b in runs:
+        if kind == 1:
+            out.extend(_shape_rtl_run(cps[a:b]))
+        else:
+            out.extend(cps[a:b])
+    return "".join(chr(cp) for cp in out)
+
+
+# ---------------------------------------------------------------- الواجهة
+# SDL2 بـctypes مباشرة (بلا pygame). النوافذ مقبضات صحيحة كما في القاعدة.
+
+def _sdl_load(state):
+    """حمّل SDL2 وهيّئه مرة واحدة؛ خطأ عربي واضح إن غابت المكتبة."""
+    if state.get("sdl_ready"):
+        return state["sdl"]
+    import ctypes
+    import ctypes.util
+    lib = state.get("sdl")
+    if lib is None:
+        candidates = ["libSDL2-2.0.so.0", "libSDL2.so",
+                      ctypes.util.find_library("SDL2")]
+        for name in candidates:
+            if not name:
+                continue
+            try:
+                lib = ctypes.CDLL(name)
+                break
+            except OSError:
+                continue
+        if lib is None:
+            raise _RumhLibError(
+                "مكتبة SDL2 ما لقيناهاش، وهي لازمة لمكتبة الواجهة. "
+                "ثبّتها بحال: sudo apt install libsdl2-2.0-0 "
+                "ثم عاود المحاولة.")
+        lib.SDL_CreateWindow.restype = ctypes.c_void_p
+        lib.SDL_CreateRenderer.restype = ctypes.c_void_p
+        lib.SDL_GetError.restype = ctypes.c_char_p
+        lib.SDL_GetKeyName.restype = ctypes.c_char_p
+        lib.SDL_GetKeyName.argtypes = [ctypes.c_int]
+        state["sdl"] = lib
+    if lib.SDL_Init(0x00000020) != 0:  # SDL_INIT_VIDEO
+        raise _RumhLibError(
+            "ما قدرتش نهيّئ SDL2: "
+            + (lib.SDL_GetError() or b"").decode("utf-8", "replace"))
+    state["sdl_ready"] = True
+    return lib
+
+
+def _gui_window(state, handle):
+    if isinstance(handle, bool) or not isinstance(handle, (int, float)):
+        raise _RumhLibError("مقبض النافذة خاصو يكون العدد اللي رجّعو افتح.")
+    win = state.get("windows", {}).get(int(handle))
+    if win is None:
+        raise _RumhLibError("هاد مقبض النافذة ما مفتوحش أو تسدّ.")
+    return win  # (window, renderer)
+
+
+def _gui_set_color(state, renderer, color):
+    r, g, b = _media_color(color)
+    state["sdl"].SDL_SetRenderDrawColor(renderer, r, g, b, 255)
+
+
+def _gui_text(state, renderer, text, x, y, color):
+    """ارسم نصاً بـFreeType إن وُجد مع خط عربي، وإلا مربعات بديلة.
+
+    النص يُشكَّل عربياً (أشكال عرض ووصل ولا-ألف) ويُرتَّب بصرياً
+    بترتيب مبسّط للمقاطع، ثم يُرسم من اليسار لليمين. الحجم ثابت
+    24 بكسل. إن غاب FreeType أو الخط تُرسم مربعات مفرّغة بعدد
+    الحروف مكان النص (لا خطأ)."""
+    import ctypes
+    sdl = state["sdl"]
+    _gui_set_color(state, renderer, color)
+    face = _freetype_face(state)
+    if face is None:
+        for i, ch in enumerate(text):
+            if ch == " ":
+                continue
+            rect = (ctypes.c_int * 4)(x + i * 12, y, 10, 16)
+            sdl.SDL_RenderDrawRect(renderer, rect)
+        return
+    ft = state["ft"]
+    size = 24
+    ft.FT_Set_Pixel_Sizes(face, 0, size)
+    order = _shape_visual(text)
+    pen_x = x
+    points = []
+    for ch in order:
+        if ft.FT_Load_Char(face, ord(ch), 4) != 0:  # FT_LOAD_RENDER
+            pen_x += size // 2
+            continue
+        # إزاحات بنى FreeType المستقرة على 64 بت (مُتحقق منها تجريبياً):
+        # face->glyph عند 152، وداخل glyph: advance عند 128،
+        # bitmap عند 152 (rows/width/pitch/buffer)، left/top عند 192/196.
+        glyph = ctypes.c_void_p.from_address(face + 152).value
+        advance = ctypes.c_long.from_address(glyph + 128).value >> 6
+        rows = ctypes.c_uint.from_address(glyph + 152).value
+        width = ctypes.c_uint.from_address(glyph + 156).value
+        pitch = ctypes.c_int.from_address(glyph + 160).value
+        buf = ctypes.c_void_p.from_address(glyph + 168).value
+        left = ctypes.c_int.from_address(glyph + 192).value
+        top = ctypes.c_int.from_address(glyph + 196).value
+        if buf and 0 < rows <= 200 and 0 < width <= 200:
+            data = ctypes.string_at(buf, abs(pitch) * rows)
+            base_y = y + size - top  # y أعلى النص، والخط القاعدي أسفله
+            for row in range(rows):
+                line = data[row * abs(pitch):row * abs(pitch) + width]
+                for col, alpha in enumerate(line):
+                    if alpha > 90:
+                        points.append((pen_x + left + col, base_y + row))
+        pen_x += advance if advance > 0 else size // 2
+    if points:
+        arr = (ctypes.c_int * (2 * len(points)))(
+            *[v for pt in points for v in pt])
+        sdl.SDL_RenderDrawPoints(renderer, arr, len(points))
+
+
+def _freetype_face(state):
+    """وجه FreeType بخط عربي إن أمكن، وإلا None (مربعات بديلة)."""
+    if "ft_face" in state:
+        return state["ft_face"]
+    import ctypes
+    import ctypes.util
+    import glob
+    import os
+    state["ft_face"] = None
+    lib = None
+    for name in ("libfreetype.so.6", ctypes.util.find_library("freetype")):
+        if not name:
+            continue
+        try:
+            lib = ctypes.CDLL(name)
+            break
+        except OSError:
+            continue
+    if lib is None:
+        return None
+    fonts = []
+    if os.environ.get("RUMH_FONT"):
+        fonts.append(os.environ["RUMH_FONT"])
+    for pattern in (
+            "/usr/share/fonts/**/NotoNaskhArabic-Regular.ttf",
+            "/usr/share/fonts/**/NotoSansArabic-Regular.ttf",
+            "/usr/share/fonts/**/*Arabic*Regular*.ttf",
+            "/usr/share/fonts/**/DejaVuSans.ttf",
+            "/usr/share/fonts/**/LiberationSans-Regular.ttf"):
+        fonts.extend(sorted(glob.glob(pattern, recursive=True)))
+    ft_lib = ctypes.c_void_p()
+    if lib.FT_Init_FreeType(ctypes.byref(ft_lib)) != 0:
+        return None
+    for path in fonts:
+        face = ctypes.c_void_p()
+        if lib.FT_New_Face(ft_lib, path.encode("utf-8"), 0,
+                           ctypes.byref(face)) == 0 and face.value:
+            state["ft"] = lib
+            state["ft_lib"] = ft_lib  # إبقاء المراجع حيّة
+            state["ft_face"] = face.value
+            return state["ft_face"]
+    return None
+
+
+def _gui_call(state, method, args):
+    import ctypes
+    import time as _time
+    m = _media_norm(method)
+    if m in ("انتظر", "توقف", "نام"):
+        _media_need(args, 1, "توقف من الواجهة عند 500")
+        ms = max(0, min(3_600_000, _media_int(args[0], "مدة الانتظار")))
+        if state.get("sdl_ready"):
+            state["sdl"].SDL_Delay(ms)
+        else:  # الانتظار وحده لا يفرض تحميل SDL
+            _time.sleep(ms / 1000.0)
+        return None
+    if m == "شكل":  # شكّل/شكل: تشكيل وترتيب بصري بلا نافذة
+        _media_need(args, 1, "شكّل من الواجهة عند «مرحبا»")
+        return _shape_visual(str(args[0]))
+    sdl = _sdl_load(state)
+    if m == "افتح":
+        _media_need(args, 3, "افتح من الواجهة عند «عنواني» و 640 و 480")
+        width = _media_int(args[1], "عرض النافذة")
+        height = _media_int(args[2], "ارتفاع النافذة")
+        if not (1 <= width <= 10000 and 1 <= height <= 10000):
+            raise _RumhLibError("عرض النافذة وارتفاعها خاصهم يكونو بين 1 و10000.")
+        centered = 0x2FFF0000  # SDL_WINDOWPOS_CENTERED
+        window = sdl.SDL_CreateWindow(
+            str(args[0]).encode("utf-8"), centered, centered,
+            width, height, 4)  # SDL_WINDOW_SHOWN
+        if not window:
+            raise _RumhLibError(
+                "ما قدرتش نفتح النافذة: "
+                + (sdl.SDL_GetError() or b"").decode("utf-8", "replace"))
+        renderer = (sdl.SDL_CreateRenderer(window, -1, 6)  # مسرّع + vsync
+                    or sdl.SDL_CreateRenderer(window, -1, 0))
+        if not renderer:
+            sdl.SDL_DestroyWindow(window)
+            raise _RumhLibError(
+                "ما قدرتش نصاوب عارض النافذة: "
+                + (sdl.SDL_GetError() or b"").decode("utf-8", "replace"))
+        state.setdefault("windows", {})
+        state["win_seq"] = state.get("win_seq", 0) + 1
+        state["windows"][state["win_seq"]] = (window, renderer)
+        return state["win_seq"]
+    if m == "امسح":
+        _media_need(args, 2, "امسح من الواجهة عند النافذة و «أسود»")
+        _window, renderer = _gui_window(state, args[0])
+        _gui_set_color(state, renderer, args[1])
+        sdl.SDL_RenderClear(renderer)
+        return None
+    if m in ("ارسم_مستطيل", "رسم_مستطيل"):
+        _media_need(args, 6, "ارسم_مستطيل من الواجهة عند النافذة و 10 و 10 و 100 و 50 و «أحمر»")
+        _window, renderer = _gui_window(state, args[0])
+        _gui_set_color(state, renderer, args[5])
+        rect = (ctypes.c_int * 4)(
+            _media_int(args[1], "موضع س"), _media_int(args[2], "موضع ص"),
+            _media_int(args[3], "العرض"), _media_int(args[4], "الارتفاع"))
+        sdl.SDL_RenderFillRect(renderer, rect)
+        return None
+    if m in ("ارسم_خط", "رسم_خط"):
+        _media_need(args, 6, "ارسم_خط من الواجهة عند النافذة و 0 و 0 و 100 و 100 و «أبيض»")
+        _window, renderer = _gui_window(state, args[0])
+        _gui_set_color(state, renderer, args[5])
+        sdl.SDL_RenderDrawLine(
+            renderer, _media_int(args[1], "س1"), _media_int(args[2], "ص1"),
+            _media_int(args[3], "س2"), _media_int(args[4], "ص2"))
+        return None
+    if m in ("ارسم_نص", "رسم_نص"):
+        _media_need(args, 5, "ارسم_نص من الواجهة عند النافذة و «مرحبا» و 20 و 20 و «أصفر»")
+        _window, renderer = _gui_window(state, args[0])
+        _gui_text(state, renderer, str(args[1]),
+                  _media_int(args[2], "موضع س"),
+                  _media_int(args[3], "موضع ص"), args[4])
+        return None
+    if m == "اعرض":
+        _media_need(args, 1, "اعرض من الواجهة عند النافذة")
+        _window, renderer = _gui_window(state, args[0])
+        sdl.SDL_RenderPresent(renderer)
+        return None
+    if m == "حدث":
+        _media_need(args, 1, "حدث من الواجهة عند النافذة")
+        _gui_window(state, args[0])  # تحقق من المقبض فقط؛ الطابور عام
+        event = ctypes.create_string_buffer(56)  # sizeof(SDL_Event)
+        for _ in range(128):  # تجاهل الأحداث غير المعروفة
+            if not sdl.SDL_PollEvent(event):
+                return "لاشيء"
+            kind = ctypes.c_uint32.from_buffer(event, 0).value
+            if kind == 0x100:  # SDL_QUIT
+                return "إغلاق"
+            if kind == 0x200 and event.raw[12] == 14:  # إغلاق النافذة
+                return "إغلاق"
+            if kind == 0x300:  # SDL_KEYDOWN: keysym.sym عند 20
+                sym = ctypes.c_int32.from_buffer(event, 20).value
+                name = (sdl.SDL_GetKeyName(sym) or b"").decode(
+                    "utf-8", "replace")
+                if not name and 32 <= sym < 127:
+                    name = chr(sym)
+                return f"مفتاح:{name}"
+            if kind == 0x401:  # SDL_MOUSEBUTTONDOWN: x/y عند 20/24
+                return "نقر:{}:{}".format(
+                    ctypes.c_int32.from_buffer(event, 20).value,
+                    ctypes.c_int32.from_buffer(event, 24).value)
+            if kind == 0x400:  # SDL_MOUSEMOTION: x/y عند 20/24
+                return "حركة:{}:{}".format(
+                    ctypes.c_int32.from_buffer(event, 20).value,
+                    ctypes.c_int32.from_buffer(event, 24).value)
+        return "لاشيء"
+    if m == "اغلق":  # أغلق/اغلق بعد التطبيع
+        _media_need(args, 1, "أغلق من الواجهة عند النافذة")
+        window, renderer = _gui_window(state, args[0])
+        del state["windows"][int(args[0])]
+        sdl.SDL_DestroyRenderer(renderer)
+        sdl.SDL_DestroyWindow(window)
+        if not state["windows"]:
+            sdl.SDL_Quit()
+            state["sdl_ready"] = False
+        return None
+    raise _RumhLibError(
+        f"الدالة «{method}» من مكتبة «الواجهة» ما مدعوماش بعد. "
+        "المتوفر: افتح، امسح، ارسم_مستطيل، ارسم_خط، ارسم_نص، "
+        "شكّل، اعرض، حدث، أغلق، انتظر.")
+
+
+# ---------------------------------------------------------------- الصورة
+# صورة = بطاقة {العرض، الارتفاع، النقاط: [[r,g,b], ...]} صفاً صفاً.
+# القراءة: PPM (P6/P3، وP5/P2 رمادي) وBMP 24/32 وPNG وJPEG.
+# الكتابة: .ppm (P6) أو .bmp (24 بت) أو .png حسب الامتداد.
+
+def _image_check(image):
+    """تحقق من بطاقة صورة وأعد (العرض، الارتفاع، النقاط) منقّاة."""
+    if not isinstance(image, dict):
+        raise _RumhLibError(
+            "الصورة خاصها تكون بطاقة فيها العرض والارتفاع والنقاط، "
+            "بحال اللي كترجعها اقرأ أو أنشئ من الصورة.")
+    def pick(*keys):
+        for key in keys:
+            if key in image:
+                return image[key]
+        return None
+    width = pick("العرض", "عرض")
+    height = pick("الارتفاع", "ارتفاع")
+    pixels = pick("النقاط", "نقاط")
+    if width is None or height is None or pixels is None:
+        raise _RumhLibError(
+            "بطاقة الصورة ناقصاها معلومة: خاص العرض والارتفاع والنقاط.")
+    width = _media_int(width, "عرض الصورة")
+    height = _media_int(height, "ارتفاع الصورة")
+    if not (1 <= width <= 10000 and 1 <= height <= 10000) \
+            or width * height > 40_000_000:
+        raise _RumhLibError("أبعاد الصورة خاصها تكون بين 1 و10000، وبحد أقصى 40 مليون نقطة.")
+    if not isinstance(pixels, list) or len(pixels) != width * height:
+        raise _RumhLibError(
+            f"نقاط الصورة خاصهم يكونو {width * height} نقطة "
+            f"(العرض × الارتفاع)، ولقيت "
+            f"{len(pixels) if isinstance(pixels, list) else 'شيئاً آخر'}.")
+    clean = []
+    for px in pixels:
+        if not isinstance(px, (list, tuple)) or len(px) != 3:
+            raise _RumhLibError("كل نقطة في الصورة خاصها تكون قائمة [r, g, b].")
+        try:
+            clean.append([max(0, min(255, int(c))) for c in px])
+        except (TypeError, ValueError):
+            raise _RumhLibError("قيم نقطة الصورة خاصهم يكونو أعداداً بين 0 و255.")
+    return width, height, clean
+
+
+def _image_dict(width, height, pixels):
+    return {"العرض": width, "الارتفاع": height, "النقاط": pixels}
+
+
+def _image_read_ppm(data, path):
+    tokens = []
+    pos = 0
+    while len(tokens) < 4:  # النوع، العرض، الارتفاع، أقصى قيمة
+        while pos < len(data) and data[pos:pos + 1].isspace():
+            pos += 1
+        if data[pos:pos + 1] == b"#":  # تعليق حتى آخر السطر
+            while pos < len(data) and data[pos:pos + 1] not in b"\r\n":
+                pos += 1
+            continue
+        start = pos
+        while pos < len(data) and not data[pos:pos + 1].isspace():
+            pos += 1
+        if start == pos:
+            break
+        tokens.append(data[start:pos])
+    if len(tokens) < 4:
+        raise _RumhLibError(f"ملف الصورة «{path}» ما كاملش (ترويسة PPM ناقصة).")
+    magic = tokens[0].decode("ascii", "replace")
+    try:
+        width, height, maxval = (int(tokens[1]), int(tokens[2]),
+                                 int(tokens[3]))
+    except ValueError:
+        raise _RumhLibError(f"ترويسة الصورة «{path}» ما صحيحاش.")
+    if not (1 <= width <= 10000 and 1 <= height <= 10000) \
+            or width * height > 40_000_000 or not (1 <= maxval <= 65535):
+        raise _RumhLibError(f"أبعاد الصورة «{path}» أو أقصى قيمتها ما صالحينش.")
+    channels = 1 if magic in ("P5", "P2") else 3
+    count = width * height * channels
+    if magic in ("P6", "P5"):  # ثنائي: بايت واحد فاصل بعد أقصى قيمة
+        pos += 1
+        raw = data[pos:]
+        if maxval > 255:
+            if len(raw) < count * 2:
+                raise _RumhLibError(f"بيانات الصورة «{path}» ناقصة.")
+            values = [((raw[i] << 8) | raw[i + 1]) * 255 // maxval
+                      for i in range(0, count * 2, 2)]
+        else:
+            if len(raw) < count:
+                raise _RumhLibError(f"بيانات الصورة «{path}» ناقصة.")
+            values = [v * 255 // maxval for v in raw[:count]]
+    elif magic in ("P3", "P2"):  # نصي
+        try:
+            nums = [int(t) for t in data[pos:].split()[:count]]
+        except ValueError:
+            raise _RumhLibError(f"بيانات الصورة «{path}» فيها قيمة ماشي عدد.")
+        if len(nums) < count:
+            raise _RumhLibError(f"بيانات الصورة «{path}» ناقصة.")
+        values = [max(0, min(255, v * 255 // maxval)) for v in nums]
+    else:
+        raise _RumhLibError(
+            f"نوع الصورة «{magic}» ما مدعومش: كنقرا PPM ‏(P6/P3) وBMP.")
+    if channels == 1:
+        pixels = [[v, v, v] for v in values]
+    else:
+        pixels = [values[i:i + 3] for i in range(0, count, 3)]
+    return _image_dict(width, height, pixels)
+
+
+def _image_read_bmp(data, path):
+    import struct
+    if len(data) < 54:
+        raise _RumhLibError(f"ملف الصورة «{path}» ما كاملش (BMP قصير بزاف).")
+    offset = struct.unpack_from("<I", data, 10)[0]
+    width = struct.unpack_from("<i", data, 18)[0]
+    raw_height = struct.unpack_from("<i", data, 22)[0]
+    bpp = struct.unpack_from("<H", data, 28)[0]
+    compression = struct.unpack_from("<I", data, 30)[0]
+    height = abs(raw_height)
+    if bpp not in (24, 32) or compression != 0:
+        raise _RumhLibError(
+            "كنقرا غير BMP غير مضغوط بـ24 أو 32 بت لكل نقطة.")
+    if not (1 <= width <= 10000 and 1 <= height <= 10000) \
+            or width * height > 40_000_000:
+        raise _RumhLibError(f"أبعاد الصورة «{path}» ما صالحينش.")
+    step = bpp // 8
+    stride = ((width * step + 3) // 4) * 4  # صفوف BMP مكمّلة لـ4 بايتات
+    if offset + stride * height > len(data):
+        raise _RumhLibError(f"بيانات الصورة «{path}» ناقصة.")
+    pixels = [None] * (width * height)
+    for row in range(height):
+        src_row = row if raw_height < 0 else height - 1 - row
+        base = offset + src_row * stride
+        for col in range(width):
+            i = base + col * step  # BMP يخزّن BGR(A)
+            pixels[row * width + col] = [data[i + 2], data[i + 1], data[i]]
+    return _image_dict(width, height, pixels)
+
+
+def _image_read_png(data, path):
+    """PNG: أنواع لون 0/2/3/4/6، عمق 8/16 و1/2/4 للرمادي
+    واللوحة، فلاتر الصفوف الخمسة، شفافية على أبيض.
+    حدّ: لا تشابك Adam7."""
+    import struct
+    import zlib
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise _RumhLibError(f"الملف «{path}» ماشي PNG صالح (التوقيع غلط).")
+    pos = 8
+    ihdr = None
+    palette = []
+    idat = bytearray()
+    while pos + 12 <= len(data):
+        clen = struct.unpack_from(">I", data, pos)[0]
+        ctype = data[pos + 4:pos + 8]
+        chunk = data[pos + 8:pos + 8 + clen]
+        if len(chunk) < clen:
+            raise _RumhLibError(f"ملف PNG «{path}» مقطوع: قطعة ناقصة.")
+        if ctype == b"IHDR" and clen >= 13:
+            ihdr = struct.unpack(">IIBBBBB", chunk[:13])
+        elif ctype == b"PLTE":
+            palette = [list(chunk[i:i + 3])
+                       for i in range(0, min(clen, 768) - 2, 3)]
+        elif ctype == b"IDAT":
+            idat += chunk
+        elif ctype == b"IEND":
+            break
+        pos += 12 + clen
+    if ihdr is None or not idat:
+        raise _RumhLibError(f"ملف PNG «{path}» ناقصاه الترويسة أو البيانات.")
+    width, height, depth, color, _comp, _filt, interlace = ihdr
+    if not (1 <= width <= 10000 and 1 <= height <= 10000) \
+            or width * height > 40_000_000:
+        raise _RumhLibError(f"أبعاد الصورة «{path}» ما صالحينش.")
+    if interlace:
+        raise _RumhLibError(
+            "PNG المتشابك (Adam7) ما مدعومش بعد: احفظه بلا تشابك.")
+    channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}.get(color)
+    depth_ok = channels is not None and (
+        depth in (1, 2, 4, 8, 16) if color in (0, 3)
+        else depth in (8, 16))
+    if not depth_ok:
+        raise _RumhLibError("نوع لون أو عمق PNG هادا ما مدعومش.")
+    if color == 3 and not palette:
+        raise _RumhLibError("PNG باللوحة ناقصاه اللوحة (PLTE).")
+    row_bytes = (width * channels * depth + 7) // 8
+    try:
+        raw = zlib.decompress(bytes(idat))
+    except zlib.error:
+        raise _RumhLibError(
+            f"بيانات PNG «{path}» المضغوطة ما تفكّاتش: الملف فاسد؟")
+    if len(raw) < (row_bytes + 1) * height:
+        raise _RumhLibError(f"بيانات الصورة «{path}» ناقصة.")
+    bpp = max(1, (channels * depth + 7) // 8)
+    rows = []
+    prev = bytearray(row_bytes)
+    for y in range(height):
+        start = y * (row_bytes + 1)
+        filt = raw[start]
+        cur = bytearray(raw[start + 1:start + 1 + row_bytes])
+        if filt > 4:
+            raise _RumhLibError("فلتر صف PNG ما معروفش.")
+        for i in range(row_bytes):
+            a = cur[i - bpp] if i >= bpp else 0
+            b = prev[i]
+            c = prev[i - bpp] if i >= bpp else 0
+            if filt == 1:
+                cur[i] = (cur[i] + a) & 255
+            elif filt == 2:
+                cur[i] = (cur[i] + b) & 255
+            elif filt == 3:
+                cur[i] = (cur[i] + (a + b) // 2) & 255
+            elif filt == 4:
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                pred = a if pa <= pb and pa <= pc else \
+                    b if pb <= pc else c
+                cur[i] = (cur[i] + pred) & 255
+        rows.append(cur)
+        prev = cur
+    pixels = []
+    for row in rows:
+        for x in range(width):
+            if depth == 16:
+                comp = [row[(x * channels + k) * 2]
+                        for k in range(channels)]
+            elif depth == 8:
+                comp = list(row[x * channels:(x + 1) * channels])
+            else:
+                bit = x * depth
+                value = (row[bit // 8] >> (8 - depth - bit % 8)) \
+                    & ((1 << depth) - 1)
+                comp = [value if color == 3
+                        else value * 255 // ((1 << depth) - 1)]
+            if color == 3:
+                if comp[0] >= len(palette):
+                    raise _RumhLibError("مؤشر لون PNG خارج اللوحة.")
+                pixels.append(list(palette[comp[0]]))
+            elif color == 0:
+                pixels.append([comp[0]] * 3)
+            elif color == 4:
+                alpha = comp[1]
+                gray = (comp[0] * alpha + 255 * (255 - alpha)) // 255
+                pixels.append([gray] * 3)
+            elif color == 6:
+                alpha = comp[3]
+                pixels.append([(comp[k] * alpha
+                                + 255 * (255 - alpha)) // 255
+                               for k in range(3)])
+            else:
+                pixels.append(comp[:3])
+    return _image_dict(width, height, pixels)
+
+
+def _image_write_png(width, height, pixels):
+    """PNG ‏RGB بعمق 8، فلتر صفر، ضغط zlib."""
+    import struct
+    import zlib
+
+    def chunk(kind, body):
+        return (struct.pack(">I", len(body)) + kind + body
+                + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF))
+
+    raw = bytearray()
+    for y in range(height):
+        raw.append(0)
+        for px in pixels[y * width:(y + 1) * width]:
+            raw += bytes(px)
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
+            + chunk(b"IDAT", zlib.compress(bytes(raw), 6))
+            + chunk(b"IEND", b""))
+
+
+
+def _image_read_jpeg(data, path):
+    """JPEG في المفسر عبر Pillow (تستعمل libjpeg نفسها تحتها،
+    فالنقاط تطابق الأصلي). بلا Pillow خطأ عربي صريح: الأصلي
+    يقرأ JPEG بـlibjpeg مباشرة بلا أي اعتماد Python."""
+    try:
+        from PIL import Image
+    except ImportError:
+        raise _RumhLibError(
+            "قراءة JPEG في المفسر خاصها مكتبة Pillow، وهي ما "
+            "مثبتاش هنا. الملف التنفيذي الأصلي يقرأ JPEG بـlibjpeg "
+            "مباشرة، أو حوّل الصورة PNG/PPM.")
+    import io
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            if img.mode == "CMYK":
+                raise _RumhLibError(
+                    "JPEG بـCMYK (4 مكونات) ما مدعومش بعد: "
+                    "حوّلو RGB أولاً.")
+            rgb = img.convert("RGB")
+            width, height = rgb.size
+            pixels = [list(px) for px in rgb.getdata()]
+    except _RumhLibError:
+        raise
+    except Exception:
+        raise _RumhLibError(
+            f"الملف «{path}» ما شي JPEG صالح أو مقطوع: "
+            "ما قدرتش نفكّو.")
+    if not (1 <= width <= 10000 and 1 <= height <= 10000) \
+            or width * height > 40_000_000:
+        raise _RumhLibError(
+            "أبعاد الصورة خاصها تكون بين 1 و10000، "
+            "وبحد أقصى 40 مليون نقطة.")
+    return _image_dict(width, height, pixels)
+
+def _image_call(method, args):
+    m = _media_norm(method)
+    if m == "اقرا":  # اقرأ/اقرا بعد التطبيع
+        _media_need(args, 1, "اقرأ من الصورة عند «صورة.ppm»")
+        path = str(args[0])
+        try:
+            with open(path, "rb") as fh:
+                data = fh.read()
+        except OSError:
+            raise _RumhLibError(
+                f"ما قدرتش نقرا الصورة «{path}»: تأكد أن الملف موجود.")
+        if data[:2] == b"BM":
+            return _image_read_bmp(data, path)
+        if data[:4] == b"\x89PNG":
+            return _image_read_png(data, path)
+        if data[:2] == b"\xff\xd8":
+            return _image_read_jpeg(data, path)
+        if data[:1] == b"P":
+            return _image_read_ppm(data, path)
+        raise _RumhLibError(
+            f"الملف «{path}» ماشي صورة PPM أو BMP أو PNG أو JPEG معروفة.")
+    if m == "اكتب":
+        _media_need(args, 2, "اكتب من الصورة عند الصورة و «خارج.ppm»")
+        width, height, pixels = _image_check(args[0])
+        path = str(args[1])
+        lower = path.lower()
+        try:
+            if lower.endswith(".ppm"):
+                body = bytes(c for px in pixels for c in px)
+                with open(path, "wb") as fh:
+                    fh.write(f"P6\n{width} {height}\n255\n".encode("ascii"))
+                    fh.write(body)
+            elif lower.endswith(".png"):
+                with open(path, "wb") as fh:
+                    fh.write(_image_write_png(width, height, pixels))
+            elif lower.endswith(".bmp"):
+                import struct
+                stride = ((width * 3 + 3) // 4) * 4
+                pad = b"\x00" * (stride - width * 3)
+                rows = []
+                for row in range(height - 1, -1, -1):  # BMP من الأسفل
+                    line = bytearray()
+                    for r, g, b in pixels[row * width:(row + 1) * width]:
+                        line += bytes((b, g, r))
+                    rows.append(bytes(line) + pad)
+                body = b"".join(rows)
+                header = struct.pack(
+                    "<2sIHHI", b"BM", 54 + len(body), 0, 0, 54)
+                dib = struct.pack(
+                    "<IiiHHIIiiII", 40, width, height, 1, 24, 0,
+                    len(body), 2835, 2835, 0, 0)
+                with open(path, "wb") as fh:
+                    fh.write(header + dib + body)
+            else:
+                raise _RumhLibError(
+                    "امتداد الصورة خاصو يكون .ppm أو .bmp أو .png بحال «خارج.png».")
+        except OSError:
+            raise _RumhLibError(
+                f"ما قدرتش نكتب الصورة «{path}»: تأكد من المسار والصلاحيات.")
+        return None
+    if m == "انشي":  # أنشئ/انشئ بعد التطبيع (ئ ← ي)
+        _media_need(args, 3, "أنشئ من الصورة عند 100 و 80 و «أزرق»")
+        width = _media_int(args[0], "عرض الصورة")
+        height = _media_int(args[1], "ارتفاع الصورة")
+        if not (1 <= width <= 10000 and 1 <= height <= 10000) \
+                or width * height > 40_000_000:
+            raise _RumhLibError("أبعاد الصورة خاصها تكون بين 1 و10000، وبحد أقصى 40 مليون نقطة.")
+        color = list(_media_color(args[2]))
+        return _image_dict(width, height,
+                           [list(color) for _ in range(width * height)])
+    if m == "رمد":  # رمّد/رمد بعد التطبيع
+        _media_need(args, 1, "رمّد من الصورة عند الصورة")
+        width, height, pixels = _image_check(args[0])
+        gray = []
+        for r, g, b in pixels:
+            v = round(0.299 * r + 0.587 * g + 0.114 * b)
+            gray.append([v, v, v])
+        return _image_dict(width, height, gray)
+    if m == "صغر":  # صغّر/صغر؛ يخدم لأي حجم (تصغيراً أو تكبيراً)
+        _media_need(args, 3, "صغّر من الصورة عند الصورة و 50 و 50")
+        width, height, pixels = _image_check(args[0])
+        new_w = _media_int(args[1], "العرض الجديد")
+        new_h = _media_int(args[2], "الارتفاع الجديد")
+        if not (1 <= new_w <= 10000 and 1 <= new_h <= 10000) \
+                or new_w * new_h > 40_000_000:
+            raise _RumhLibError("أبعاد الصورة الجديدة خاصها تكون بين 1 و10000، وبحد أقصى 40 مليون نقطة.")
+        out = []
+        for y in range(new_h):
+            src_y = y * height // new_h  # أقرب جار
+            for x in range(new_w):
+                out.append(list(pixels[src_y * width + x * width // new_w]))
+        return _image_dict(new_w, new_h, out)
+    raise _RumhLibError(
+        f"الدالة «{method}» من مكتبة «الصورة» ما مدعوماش بعد. "
+        "المتوفر: اقرأ، اكتب، أنشئ، رمّد، صغّر.")
+
+
+# ---------------------------------------------------------------- الصوت
+# نغمة: WAV ‏16 بت أحادي القناة 44100 هرتز، جيبية بخفوت في الطرفين.
+# معلومات: بطاقة {التردد، القنوات، المدة بالثواني، العينات}.
+
+def _sdl_audio_load(state):
+    """حمّل SDL2 وهيّئ الصوت فقط (بلا فيديو) مرة واحدة."""
+    import ctypes
+    import ctypes.util
+    lib = state.get("sdl")
+    if lib is None:
+        for name in ("libSDL2-2.0.so.0", "libSDL2.so",
+                     ctypes.util.find_library("SDL2")):
+            if not name:
+                continue
+            try:
+                lib = ctypes.CDLL(name)
+                break
+            except OSError:
+                continue
+        if lib is None:
+            raise _RumhLibError(
+                "مكتبة SDL2 ما لقيناهاش، وهي لازمة لتشغيل الصوت. "
+                "ثبّتها بحال: sudo apt install libsdl2-2.0-0 "
+                "ثم عاود المحاولة.")
+        lib.SDL_CreateWindow.restype = ctypes.c_void_p
+        lib.SDL_CreateRenderer.restype = ctypes.c_void_p
+        lib.SDL_GetError.restype = ctypes.c_char_p
+        lib.SDL_GetKeyName.restype = ctypes.c_char_p
+        lib.SDL_GetKeyName.argtypes = [ctypes.c_int]
+        state["sdl"] = lib
+    if not state.get("sdl_audio_ready"):
+        if lib.SDL_InitSubSystem(0x00000010) != 0:  # SDL_INIT_AUDIO
+            raise _RumhLibError(
+                "ما قدرتش نهيّئ صوت SDL2: "
+                + (lib.SDL_GetError() or b"").decode("utf-8", "replace"))
+        state["sdl_audio_ready"] = True
+    return lib
+
+
+def _audio_play_s16(state, samples, channels, rate):
+    """شغّل عينات S16 متداخلة عبر طابور SDL وانتظر نهايتها."""
+    import ctypes
+    import struct
+    import time as _time
+    sdl = _sdl_audio_load(state)
+    spec = struct.pack("<iHBBHHIQQ", rate, 0x8010, channels, 0,
+                       4096, 0, 0, 0, 0)  # S16SYS
+    sdl.SDL_OpenAudioDevice.restype = ctypes.c_uint
+    device = sdl.SDL_OpenAudioDevice(None, 0, spec, None, 0)
+    if not device:
+        raise _RumhLibError(
+            "ما قدرتش نفتح جهاز الصوت: "
+            + (sdl.SDL_GetError() or b"").decode("utf-8", "replace"))
+    try:
+        if sdl.SDL_QueueAudio(device, samples, len(samples)) != 0:
+            raise _RumhLibError("ما قدرتش ندفع الصوت لطابور SDL.")
+        sdl.SDL_PauseAudioDevice(device, 0)
+        frames = len(samples) // (2 * channels)
+        deadline = _time.time() + frames / rate + 10
+        while sdl.SDL_GetQueuedAudioSize(device) > 0 \
+                and _time.time() < deadline:
+            _time.sleep(0.01)
+    finally:
+        sdl.SDL_CloseAudioDevice(device)
+    return len(samples) // (2 * channels)
+
+
+def _audio_call(state, method, args):
+    import math as _math
+    import struct
+    import wave
+    m = _media_norm(method)
+    if m == "نغمة":
+        _media_need(args, 3, "نغمة من الصوت عند «نغمة.wav» و 440 و 1")
+        path = str(args[0])
+        try:
+            freq = float(args[1])
+            seconds = float(args[2])
+        except (TypeError, ValueError):
+            raise _RumhLibError("تردد النغمة ومدتها خاصهم يكونو عددين.")
+        if not (1 <= freq <= 20000):
+            raise _RumhLibError("تردد النغمة خاصو يكون بين 1 و20000 هرتز.")
+        if not (0 < seconds <= 600):
+            raise _RumhLibError("مدة النغمة خاصها تكون بين 0 و600 ثانية.")
+        rate = 44100
+        total = int(round(seconds * rate))
+        fade = min(int(0.01 * rate), total // 2)  # خفوت 10 مللي ثانية
+        frames = bytearray()
+        for i in range(total):
+            gain = 1.0
+            if fade and i < fade:
+                gain = i / fade
+            elif fade and i >= total - fade:
+                gain = (total - 1 - i) / fade
+            sample = int(0.8 * 32767 * gain
+                         * _math.sin(2 * _math.pi * freq * i / rate))
+            frames += struct.pack("<h", sample)
+        try:
+            with wave.open(path, "wb") as wav:
+                wav.setnchannels(1)
+                wav.setsampwidth(2)
+                wav.setframerate(rate)
+                wav.writeframes(bytes(frames))
+        except (OSError, wave.Error):
+            raise _RumhLibError(
+                f"ما قدرتش نكتب الصوت «{path}»: تأكد من المسار والصلاحيات.")
+        return total
+    if m == "معلومات":
+        _media_need(args, 1, "معلومات من الصوت عند «نغمة.wav»")
+        path = str(args[0])
+        try:
+            with wave.open(path, "rb") as wav:
+                rate = wav.getframerate()
+                channels = wav.getnchannels()
+                total = wav.getnframes()
+        except (OSError, wave.Error, EOFError):
+            raise _RumhLibError(
+                f"ما قدرتش نقرا الصوت «{path}»: تأكد أنه ملف WAV موجود.")
+        return {"التردد": rate, "القنوات": channels,
+                "المدة": total / rate if rate else 0.0,
+                "العينات": total}
+    if m == "شغل":  # شغّل/شغل ملف WAV
+        _media_need(args, 1, "شغّل من الصوت عند «نغمة.wav»")
+        path = str(args[0])
+        try:
+            with wave.open(path, "rb") as wav:
+                channels = wav.getnchannels()
+                width = wav.getsampwidth()
+                rate = wav.getframerate()
+                frames = wav.readframes(wav.getnframes())
+        except (OSError, wave.Error, EOFError):
+            raise _RumhLibError(
+                f"ما قدرتش نقرا الصوت «{path}»: تأكد أنه ملف WAV موجود.")
+        if channels not in (1, 2) or width not in (1, 2, 3, 4):
+            raise _RumhLibError(
+                "تشغيل WAV يدعم PCM بقناة أو قناتين فقط.")
+        if width == 2:
+            samples = frames
+        else:
+            out = bytearray()
+            for i in range(0, len(frames) - width + 1, width):
+                if width == 1:
+                    value = (frames[i] - 128) * 256
+                elif width == 3:
+                    value = int.from_bytes(
+                        frames[i:i + 3], "little", signed=True) >> 8
+                else:
+                    value = int.from_bytes(
+                        frames[i:i + 4], "little", signed=True) >> 16
+                out += struct.pack("<h", max(-32768, min(32767, value)))
+            samples = bytes(out)
+        return _audio_play_s16(state, samples, channels, rate)
+    if m == "شغل_نغمة":  # شغّل_نغمة/شغل_نغمة تردد ومدة
+        _media_need(args, 2, "شغّل_نغمة من الصوت عند 440 و 0.25")
+        try:
+            freq = float(args[0])
+            seconds = float(args[1])
+        except (TypeError, ValueError):
+            raise _RumhLibError("تردد النغمة ومدتها خاصهم يكونو عددين.")
+        if not (1 <= freq <= 20000):
+            raise _RumhLibError("تردد النغمة خاصو يكون بين 1 و20000 هرتز.")
+        if not (0 < seconds <= 600):
+            raise _RumhLibError("مدة النغمة خاصها تكون بين 0 و600 ثانية.")
+        rate = 44100
+        total = int(round(seconds * rate))
+        fade = min(int(0.01 * rate), total // 2)
+        frames = bytearray()
+        for i in range(total):
+            gain = 1.0
+            if fade and i < fade:
+                gain = i / fade
+            elif fade and i >= total - fade:
+                gain = (total - 1 - i) / fade
+            sample = int(0.8 * 32767 * gain
+                         * _math.sin(2 * _math.pi * freq * i / rate))
+            frames += struct.pack("<h", sample)
+        return _audio_play_s16(state, bytes(frames), 1, rate)
+    raise _RumhLibError(
+        f"الدالة «{method}» من مكتبة «الصوت» ما مدعوماش بعد. "
+        "المتوفر: نغمة، معلومات، شغّل، شغّل_نغمة.")
+
+
+def _rumh_media_call(lib, method, args, state):
+    """نقطة دخول المكتبات الثلاث؛ state قاموس حالة لكل مفسّر."""
+    if lib == "الواجهة":
+        return _gui_call(state, method, args)
+    if lib == "الصورة":
+        return _image_call(method, args)
+    if lib == "الصوت":
+        return _audio_call(state, method, args)
+    raise _RumhLibError(f"المكتبة «{lib}» ما مدعوماش هنا.")
+
+
+def _rumh_media_dispatch(interp, nd, lib, method, args):
+    """يحوّل _RumhLibError إلى RumhRuntimeError بسطر المصدر."""
+    state = interp.__dict__.setdefault("_media_state", {})
+    try:
+        return _rumh_media_call(lib, method, args, state)
+    except _RumhLibError as exc:
+        error_type = globals().get("RumhRuntimeError")
+        if error_type is not None:
+            raise error_type(nd.line, str(exc), nd.raw) from exc
+        raise
+
 
 
 # ---------------------------------------------------------------- المنفّذ
@@ -1798,7 +3024,13 @@ class Interpreter:
     """يمشي على شجرة رُمح وينفّذها عقدة عقدة."""
 
     def __init__(self, input_fn=None, output_fn=None, max_steps=1_000_000,
-                 base_dir=None, program_args=None):
+                 base_dir=None, program_args=None, debug_hook=None):
+        # خطّاف المصحّح: None (الافتراضي) = بلا أي تغيير في السلوك.
+        # إن وُجد يُنادى قبل تنفيذ كل تعليمة بـ(interp, node, env)،
+        # وله أن يوقف التنفيذ برفع DebugQuit. debug_source مسار
+        # الملف الجاري تنفيذه (يحدّثه الاستيراد) لتمييز الأسطر.
+        self.debug_hook = debug_hook
+        self.debug_source = None
         self.globals = Env()
         self.globals.define("وسائط_البرنامج", list(program_args or []))
         self.globals.define("آخر_قيمة", None)
@@ -1818,13 +3050,54 @@ class Interpreter:
         self._gen_rfd = None  # في عملية ابن المولد فقط
         self._gen_wfd = None
 
+    def _pattern_loader(self, base_dir, seen=None):
+        """محمّل أنماط عبارات الملفات المستوردة لمحلّل المستورِد."""
+        seen = set() if seen is None else seen
+
+        def loader(path, alias, line):
+            fake = Node("import_file", line.number, line.raw,
+                        {"path": path, "alias": alias})
+            saved = self.base_dir
+            self.base_dir = base_dir
+            try:
+                resolved = self._resolve_import(fake, path)
+            finally:
+                self.base_dir = saved
+            real = os.path.realpath(resolved)
+            key = (real, alias or "")
+            if key in seen:
+                return []
+            seen.add(key)
+            with open(resolved, encoding="utf-8") as fh:
+                source = fh.read()
+            sub = Parser(source, pattern_loader=self._pattern_loader(
+                os.path.dirname(resolved), seen))
+            out = []
+            for pat in sub.patterns:
+                pat_alias = pat[5] if len(pat) > 5 else None
+                if alias and pat_alias is None:
+                    out.append(pat[:5] + (alias,))
+                elif not alias:
+                    out.append(pat)
+                # عبارات باسم داخل المستورَد لا تظهر في فضاء الوحدة
+            return out
+
+        return loader
+
     # -- تشغيل
     def run(self, source: str):
-        program = Parser(source).parse_program()
+        program = Parser(
+            source,
+            pattern_loader=self._pattern_loader(self.base_dir),
+        ).parse_program()
         try:
             self.exec_block(program, self.globals)
-        except _Return:
-            pass
+        except _Return as ret:
+            raise RumhRuntimeError(
+                ret.line,
+                "«أرجع» كتخدم غير داخل دالة. إلا بغيتي توقف "
+                "البرنامج اكتب «أنهِ».",
+                ret.raw)
         except (_Break, _Continue):
             raise RumhRuntimeError(
                 1, "«اخرج» و«تابع» يخدمو غير داخل تكرار."
@@ -1854,11 +3127,11 @@ class Interpreter:
         elif isinstance(exc, FileNotFoundError):
             msg = f"الملف ما تلقاش: {exc.filename or exc}."
         elif isinstance(exc, ValueError):
-            msg = f"قيمة ما صالحاش هنا: {exc}."
+            msg = "قيمة ما صالحاش هنا. راجع القيمة اللي عطيتي."
         elif isinstance(exc, TypeError):
-            msg = f"خلطت بين أنواع ما كتتوافقش: {exc}."
+            msg = "خلطت بين أنواع ما كتتوافقش. راجع أنواع القيم."
         else:
-            msg = f"وقع خطأ: {exc}."
+            msg = "وقع خطأ ما توقعتوش. راجع هاد السطر."
         return RumhRuntimeError(nd.line, msg, nd.raw)
 
     # -- تعليمات
@@ -1868,6 +3141,8 @@ class Interpreter:
 
     def exec_stmt(self, nd, env):
         self._tick(nd)
+        if self.debug_hook is not None:
+            self.debug_hook(self, nd, env)
         kind, a = nd.kind, nd.args
         try:
             if kind == "assign":
@@ -1890,7 +3165,9 @@ class Interpreter:
                 target.append(env.get("آخر_قيمة", nd))
             elif kind == "set_field":
                 value = self.evaluate(a["value"], env)
-                obj = env.get(a["obj"], nd)
+                obj = (self.evaluate(a["obj"], env)
+                       if isinstance(a["obj"], Node)
+                       else env.get(a["obj"], nd))
                 self._set_field(nd, obj, a["field"], value)
             elif kind == "augment":
                 current = env.get(a["name"], nd)
@@ -2002,7 +3279,7 @@ class Interpreter:
             elif kind == "return":
                 value = (self.evaluate(a["value"], env)
                          if a["value"] is not None else None)
-                raise _Return(value)
+                raise _Return(value, nd.line, nd.raw)
             elif kind == "break":
                 raise _Break()
             elif kind == "continue":
@@ -2023,7 +3300,14 @@ class Interpreter:
                 if kind == "list_append":
                     target.append(self.evaluate(a["value"], env))
                 elif kind == "list_remove":
-                    target.remove(self.evaluate(a["value"], env))
+                    value = self.evaluate(a["value"], env)
+                    if value not in target:
+                        raise RumhRuntimeError(
+                            nd.line,
+                            "القيمة ما كايناش في القائمة. "
+                            "تأكد منها قبل الحذف.",
+                            nd.raw)
+                    target.remove(value)
                 elif kind == "list_sort":
                     target.sort()
                 else:
@@ -2051,6 +3335,8 @@ class Interpreter:
                     (a["key"], value if isinstance(value, str)
                      else format_value(value)))
                 db.commit()
+            elif kind == "breakpoint":
+                pass  # التوقف حدث في خطّاف المصحّح قبل التنفيذ
             elif kind == "import_file":
                 self._import_file(nd, env)
             elif kind == "server":
@@ -2074,7 +3360,7 @@ class Interpreter:
                 urllib.request.urlopen(request, timeout=10).read()
             else:  # pragma: no cover
                 raise RumhRuntimeError(nd.line, f"تعليمة مجهولة: {kind}", nd.raw)
-        except (_Return, _Break, _Continue, RumhError):
+        except (_Return, _Break, _Continue, RumhError, DebugQuit):
             raise
         except Exception as exc:
             raise self._runtime(nd, exc) from exc
@@ -2144,10 +3430,39 @@ class Interpreter:
         return path
 
     def _serve(self, nd, env):
-        """خادم HTTP: طلب واحد في كل مرة، مسارات بأسماء عربية."""
+        """خادم HTTP/HTTPS: طلب واحد في كل مرة، مسارات بأسماء عربية."""
         import http.server
 
         port = int(self.evaluate(nd.args["port"], env))
+        secure = bool(nd.args.get("secure"))
+        ssl_context = None
+        if secure:
+            import ssl
+            cert = str(self.evaluate(nd.args["cert"], env))
+            key = str(self.evaluate(nd.args["key"], env))
+            if not os.path.isfile(cert):
+                raise RumhRuntimeError(
+                    nd.line,
+                    f"ملف شهادة الخادم الآمن «{cert}» ما تلقاش. "
+                    "تأكد من المسار، أو صاوب شهادة ومفتاحاً أولاً.",
+                    nd.raw)
+            if not os.path.isfile(key):
+                raise RumhRuntimeError(
+                    nd.line,
+                    f"ملف مفتاح الخادم الآمن «{key}» ما تلقاش. "
+                    "تأكد من المسار، أو صاوب شهادة ومفتاحاً أولاً.",
+                    nd.raw)
+            ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ssl_context.minimum_version = ssl.TLSVersion.TLSv1_2
+            try:
+                ssl_context.load_cert_chain(certfile=cert, keyfile=key)
+            except (ssl.SSLError, OSError, ValueError) as exc:
+                raise RumhRuntimeError(
+                    nd.line,
+                    "شهادة الخادم الآمن أو مفتاحه ما صالحينش، أو "
+                    f"المفتاح ما كيطابقش الشهادة: {exc}. تأكد أنهما "
+                    "ملفا PEM صحيحان ومتطابقان.",
+                    nd.raw)
         routes = list(nd.args["routes"])
         fallback = nd.args["fallback"]
         interp = self
@@ -2209,8 +3524,12 @@ class Interpreter:
                 f"ما قدرش الخادم يفتح المنفذ {port}: {exc}. "
                 "ربما المنفذ مستعمل.",
                 nd.raw)
+        if ssl_context is not None:
+            server.socket = ssl_context.wrap_socket(
+                server.socket, server_side=True)
         self._server = server
-        self.output_fn(f"الخادم خدام على المنفذ {port}\n")
+        self.output_fn(
+            f"الخادم {'الآمن ' if secure else ''}خدام على المنفذ {port}\n")
         try:
             server.serve_forever()
         except KeyboardInterrupt:
@@ -2235,16 +3554,23 @@ class Interpreter:
             except OSError as exc:
                 raise RumhRuntimeError(
                     nd.line, f"ما قدرتش نقرا الملف المستورد: {exc}.", nd.raw)
-            program = Parser(source).parse_program()
+            program = Parser(
+                source,
+                pattern_loader=self._pattern_loader(
+                    os.path.dirname(resolved)),
+            ).parse_program()
             module_env = Env(parent=self.globals)
             self._imported[real] = module_env
             self._import_stack.append(real)
             saved = self.base_dir
+            saved_source = self.debug_source
             self.base_dir = os.path.dirname(resolved)
+            self.debug_source = real
             try:
                 self.exec_block(program, module_env)
             finally:
                 self.base_dir = saved
+                self.debug_source = saved_source
                 self._import_stack.pop()
         if alias:
             env.define(alias, RumhModule(alias, module_env))
@@ -2314,6 +3640,7 @@ class Interpreter:
         sys.stdout.flush()
         pid = os.fork()
         if pid == 0:  # الابن: ينتظر أول طلب قبل تنفيذ الجسم
+            self.debug_hook = None  # لا تصحيح داخل ابن المولد
             try:
                 os.close(down_w)
                 os.close(up_r)
@@ -2611,6 +3938,20 @@ class Interpreter:
                 left = self.evaluate(a["left"], env)
                 right = self.evaluate(a["right"], env)
                 op = a["op"]
+                if op == "+" and (isinstance(left, str)
+                                  or isinstance(right, str)):
+                    return format_value(left) + format_value(right)
+                if op == "+" and isinstance(left, list) and isinstance(right, list):
+                    return left + right
+                if not (isinstance(left, (int, float))
+                        and not isinstance(left, bool)
+                        and isinstance(right, (int, float))
+                        and not isinstance(right, bool)):
+                    raise RumhRuntimeError(
+                        nd.line,
+                        "العملية خاصها أعداد. إلا بغيتي توصل نصاً "
+                        "استعمل «زائد» مع نص في أحد الطرفين.",
+                        nd.raw)
                 if op == "+":
                     return left + right
                 if op == "-":
@@ -2636,6 +3977,15 @@ class Interpreter:
                 left = self.evaluate(a["left"], env)
                 right = self.evaluate(a["right"], env)
                 op = a["op"]
+                if op in (">", "<", ">=", "<=") and (
+                        isinstance(left, str) != isinstance(right, str)
+                        or isinstance(left, (list, dict))
+                        or isinstance(right, (list, dict))):
+                    raise RumhRuntimeError(
+                        nd.line,
+                        "ما يمكنش تقارن هاد الأنواع. قارن عدداً بعدد "
+                        "أو نصاً بنص.",
+                        nd.raw)
                 if op == "==":
                     return left == right
                 if op == "!=":
@@ -2672,8 +4022,10 @@ class Interpreter:
                         "وقت_الآن", "تاريخ_اليوم"):
                     return self._library_call(nd, "التاريخ",
                                               a["field"], [])
-                return self._get_field(
-                    nd, self._obj_value(nd, env, a["obj"]), a["field"])
+                obj = (self.evaluate(a["obj"], env)
+                       if isinstance(a["obj"], Node)
+                       else self._obj_value(nd, env, a["obj"]))
+                return self._get_field(nd, obj, a["field"])
             if kind == "dynamic_field":
                 key = self.evaluate(a["key"], env)
                 return self._get_field(
@@ -2734,16 +4086,19 @@ class Interpreter:
                 return {"النص": proc.stdout,
                         "الرمز": proc.returncode}
             if kind == "fetch":
-                url = self.evaluate(a["url"], env)
+                url = self._check_url(nd, self.evaluate(a["url"], env))
                 with urllib.request.urlopen(url, timeout=10) as resp:
                     return resp.read().decode("utf-8", "replace")
             if kind == "page":
+                def esc(t):
+                    return (str(t).replace("&", "&amp;").replace("<", "&lt;")
+                            .replace(">", "&gt;").replace('"', "&quot;"))
                 parts = "".join(
-                    f"<{tag}>{format_value(self.evaluate(v, env))}</{tag}>"
+                    f"<{tag}>{esc(format_value(self.evaluate(v, env)))}</{tag}>"
                     for tag, v in a["parts"])
                 return (
                     '<!DOCTYPE html><html lang="ar" dir="rtl"><head>'
-                    f'<meta charset="utf-8"><title>{a["title"]}</title>'
+                    f'<meta charset="utf-8"><title>{esc(a["title"])}</title>'
                     f"</head><body>{parts}</body></html>")
             if kind == "new":
                 klass = env.get(a["class_name"], nd)
@@ -2844,7 +4199,7 @@ class Interpreter:
                          if not isinstance(args[1], str) else args[1]))
                     db.commit()
                     return None
-                if a["obj"] in ("التاريخ", "المقابس", "المقابس_الحية", "الربط", "الشبكة") or (
+                if a["obj"] in ("التاريخ", "المقابس", "المقابس_الحية", "الربط", "الشبكة", "الواجهة", "الصورة", "الصوت") or (
                         a["obj"] == "القاعدة" and a["method"] in (
                             "افتح", "نفّذ", "نفذ", "استعلم",
                             "أغلق", "اغلق")) or (
@@ -2873,7 +4228,7 @@ class Interpreter:
                 if a["method"] in ("بصمة", "sha256") and hasattr(result, "hexdigest"):
                     return result.hexdigest()
                 return result
-        except RumhError:
+        except (RumhError, DebugQuit):
             raise
         except Exception as exc:
             raise self._runtime(nd, exc) from exc
@@ -2922,7 +4277,15 @@ class Interpreter:
                 nd.line, "الرؤوس خاصها قائمة نصوص أو بطاقة.", nd.raw)
         return pairs
 
+    def _check_url(self, nd, url):
+        if any(ord(c) <= 32 or ord(c) == 127 for c in str(url)):
+            raise RumhRuntimeError(
+                nd.line, "الرابط فيه مسافة أو سطر جديد. رمّزه قبل الطلب.",
+                nd.raw)
+        return url
+
     def _http_request(self, nd, url, data, headers, full):
+        url = self._check_url(nd, url)
         pairs = self._http_headers(nd, headers)
         request = urllib.request.Request(
             str(url),
@@ -3185,8 +4548,9 @@ class Interpreter:
                 raise RumhRuntimeError(
                     nd.line, f"خطأ في المقبس: {exc}", nd.raw) from exc
         if lib == "المقابس_الحية":
-            # عميل WebSocket ws://: مصافحة بتحقق القبول، إطارات
-            # نصية مقنّعة، تجميع شظايا، ping/pong. wss غير مدعوم.
+            # عميل WebSocket ws:// وwss:// (TLS بتحقق افتراضي،
+            # وبطاقة خيارات «التحقق» خطأ لشهادة ذاتية محلية):
+            # مصافحة بتحقق القبول، إطارات مقنّعة، ping/pong.
             import base64
             import hashlib
             import os as _os
@@ -3227,25 +4591,45 @@ class Interpreter:
                 conn[0].sendall(head + mask + masked)
             try:
                 if method in ("اتصل", "افتح"):
-                    url = str(args[0])
-                    if url.startswith("wss://"):
-                        raise RumhRuntimeError(
-                            nd.line,
-                            "المقابس الحية المشفرة wss:// ما مدعوماش "
-                            "بعد: استعمل ws://.", nd.raw)
+                    url = str(self._check_url(nd, args[0]))
                     parsed = urlparse(url)
-                    if parsed.scheme != "ws" or not parsed.hostname:
+                    if parsed.scheme not in ("ws", "wss") \
+                            or not parsed.hostname:
                         raise RumhRuntimeError(
                             nd.line,
-                            "رابط المقبس الحي خاصو يبدأ بـws:// بحال "
-                            "ws://127.0.0.1:9000/مسار.", nd.raw)
-                    port = parsed.port or 80
+                            "رابط المقبس الحي خاصو يبدأ بـws:// أو "
+                            "wss:// بحال ws://127.0.0.1:9000/مسار.",
+                            nd.raw)
+                    port = parsed.port or (443 if parsed.scheme == "wss"
+                                           else 80)
                     path = parsed.path or "/"
                     if parsed.query:
                         path += "?" + parsed.query
                     sock = socket.create_connection(
                         (parsed.hostname, port), timeout=10)
                     sock.settimeout(10)
+                    if parsed.scheme == "wss":
+                        import ssl as _ssl
+                        options = args[1] if len(args) > 1 else None
+                        verify = True
+                        if isinstance(options, dict):
+                            verify = truthy(options.get(
+                                "التحقق", options.get("التحقق", True)))
+                        if verify:
+                            ctx = _ssl.create_default_context()
+                        else:
+                            ctx = _ssl._create_unverified_context()
+                        try:
+                            sock = ctx.wrap_socket(
+                                sock, server_hostname=parsed.hostname)
+                        except Exception as exc:
+                            sock.close()
+                            raise RumhRuntimeError(
+                                nd.line,
+                                "فشلات مصافحة TLS أو تحقق الشهادة: "
+                                "تأكد من الخادم، أو عطّل «التحقق» "
+                                f"لشهادة ذاتية محلية. ({exc})",
+                                nd.raw) from exc
                     key = base64.b64encode(_os.urandom(16)).decode()
                     request = (
                         f"GET {path} HTTP/1.1\r\n"
@@ -3395,6 +4779,8 @@ class Interpreter:
                 fn.restype = ctypes.c_longlong
                 fn.argtypes = [ctypes.c_char_p]
                 return fn(str(rest[0]).encode("utf-8"))
+        if lib in ("الواجهة", "الصورة", "الصوت"):
+            return _rumh_media_dispatch(self, nd, lib, method, args)
         raise RumhRuntimeError(
             nd.line,
             f"الدالة «{method}» من مكتبة «{lib}» ما مدعوماش بعد.",
@@ -3410,6 +4796,7 @@ class Interpreter:
         sys.stdout.flush()
         pid = os.fork()
         if pid == 0:  # الابن
+            self.debug_hook = None  # لا تصحيح داخل ابن المهمة
             try:
                 os.close(read_fd)
                 try:
@@ -3535,9 +4922,40 @@ def run_rumh(source: str, stdin_text: str = None,
     return RumhResult("".join(out), None, 0)
 
 
-def parse_rumh(source: str):
+def parse_rumh(source: str, pattern_loader=None):
     """حلّل المصدر إلى شجرة رُمح دون تنفيذ (للفحص والتعليم)."""
-    return Parser(source).parse_program()
+    return Parser(source, pattern_loader=pattern_loader).parse_program()
+
+
+def make_pattern_loader(resolve_fn):
+    """محمّل أنماط عام: resolve_fn(path, alias, line, base_dir)
+    يعيد مسار الملف المستورد. يستعمله rumhc بنفس دلالات المفسر."""
+    def factory(base_dir, seen=None):
+        seen = set() if seen is None else seen
+
+        def loader(path, alias, line):
+            resolved = resolve_fn(path, alias, line, base_dir)
+            real = os.path.realpath(resolved)
+            key = (real, alias or "")
+            if key in seen:
+                return []
+            seen.add(key)
+            with open(resolved, encoding="utf-8") as fh:
+                source = fh.read()
+            sub = Parser(source, pattern_loader=factory(
+                os.path.dirname(resolved), seen))
+            out = []
+            for pat in sub.patterns:
+                pat_alias = pat[5] if len(pat) > 5 else None
+                if alias and pat_alias is None:
+                    out.append(pat[:5] + (alias,))
+                elif not alias:
+                    out.append(pat)
+            return out
+
+        return loader
+
+    return factory
 
 
 def main(argv=None) -> int:

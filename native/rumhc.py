@@ -15,12 +15,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(
     0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "converter")
 )
-from rumh_interpreter import parse_rumh, RumhError, Node  # noqa: E402
+from rumh_interpreter import (  # noqa: E402
+    Node, RumhError, make_pattern_loader, parse_rumh)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIBS = {"الرياضيات", "العشوائي", "الوقت", "النظام", "الشبكة",
         "التشفير", "التاريخ", "البيانات", "القاعدة", "الأنماط", "المقابس",
-        "الربط", "المقابس_الحية"}
+        "الربط", "المقابس_الحية", "الواجهة", "الصورة", "الصوت"}
 PREDEFINED = {"وسائط_البرنامج", "آخر_قيمة", "آخر_اسم"}
 SERVER_PREDEFINED = {"المسار", "الطريقة", "الجسم", "الاستعلام"}
 
@@ -56,6 +57,9 @@ def _own_nodes(body):
             continue
         if st.kind == "server":
             yield from _children(st.args["port"])
+            if st.args.get("secure"):
+                yield from _children(st.args["cert"])
+                yield from _children(st.args["key"])
             continue
         for v in st.args.values():
             yield from _own_children(v)
@@ -86,7 +90,8 @@ def _node_refs(nd):
     if k == "method_call":
         return (set() if a["obj"] in LIBS else {a["obj"]}), set(), set()
     if k in ("field", "dynamic_field", "set_field"):
-        return {a["obj"]}, set(), set()
+        return ({a["obj"]} if isinstance(a["obj"], str) else set(),
+                set(), set())
     if k in ("upper", "lower", "list_append", "list_remove",
              "list_sort", "list_reverse", "augment"):
         return {a["name"]}, set(), set()
@@ -363,6 +368,9 @@ class Compiler:
                     "وقت_الآن", "تاريخ_اليوم"):
                 return ("rumh_date_now()" if a["field"] == "وقت_الآن"
                         else "rumh_date_today()")
+            if isinstance(a["obj"], Node):
+                return (f"rumh_field_value({line},"
+                        f"{self.expr(a['obj'])},{cstr(a['field'])})")
             if a["obj"] in self.slots:
                 return (f"rumh_field_value({line},"
                         f"{self._read_name(a['obj'], line)},"
@@ -409,13 +417,15 @@ class Compiler:
             path = cstr(p.args["value"]) if p.kind == "literal" else f"value_to_string({self.expr(p)})"
             return f"rumh_read_file({line},{path})"
         if k == "page":
+            _esc = (a["title"].replace("&", "&amp;").replace("<", "&lt;")
+                    .replace(">", "&gt;").replace('"', "&quot;"))
             html_head = ('<!DOCTYPE html><html lang="ar" dir="rtl"><head>'
-                         '<meta charset="utf-8"><title>' + a["title"] +
+                         '<meta charset="utf-8"><title>' + _esc +
                          "</title></head><body>")
             exprs = [f"v_str({cstr(html_head)})"]
             for tag, val in a["parts"]:
                 exprs.append(f"v_str({cstr('<' + tag + '>')})")
-                exprs.append(self.expr(val))
+                exprs.append(f"rumh_html_escape({self.expr(val)})")
                 exprs.append(f"v_str({cstr('</' + tag + '>')})")
             exprs.append(f"v_str({cstr('</body></html>')})")
             out = exprs[0]
@@ -454,12 +464,12 @@ class Compiler:
                 f" int _ex{t}; Value _sv{t}=rumh_env_save(env,"
                 f"{cstr(a['name'])},&_ex{t});"
                 f" int _n{t}=_src{t}.type==13?0:rumh_len_int(_src{t},{line});"
-                f" int _i{t}=0; Value _gv{t};"
+                f" int _i{t}=0; Value _gv{t}; const char* _cur{t}=0;"
                 f" while(1){{ int _has{t};"
                 f" if(_src{t}.type==13)"
                 f" _has{t}=rumh_gen_next({line},_src{t},&_gv{t});"
                 f" else{{ _has{t}=_i{t}<_n{t};"
-                f" if(_has{t})_gv{t}=rumh_iter_item(_src{t},_i{t}++,{line}); }}"
+                f" if(_has{t})_gv{t}=rumh_iter_item_cur(_src{t},_i{t}++,&_cur{t},{line}); }}"
                 f" if(!_has{t})break;"
                 f" env_define(env,{cstr(a['name'])},_gv{t});"
                 f" if({cond})rumh_list_append_value({line},_res{t},"
@@ -605,6 +615,9 @@ class Compiler:
         if obj == "المقابس_الحية":
             if m in ("اتصل", "افتح") and len(args) == 1:
                 return f"rumh_ws_connect({line},{self.expr(args[0])})"
+            if m in ("اتصل", "افتح") and len(args) == 2:
+                return (f"rumh_ws_connect_opts({line},"
+                        f"{self.expr(args[0])},{self.expr(args[1])})")
             if m in ("ابعث", "أرسل", "ارسل") and len(args) == 2:
                 return (f"rumh_ws_send({line},{self.expr(args[0])},"
                         f"{self.expr(args[1])})")
@@ -627,6 +640,38 @@ class Compiler:
                         f"{self.expr(args[1])},{self.expr(args[2])})")
             if m in ("أغلق", "اغلق") and len(args) == 1:
                 return f"rumh_ffi_close({self.expr(args[0])})"
+        if obj == "الواجهة":
+            gui = {"افتح": ("rumh_gui_open", 3), "امسح": ("rumh_gui_clear", 2),
+                   "ارسم_مستطيل": ("rumh_gui_rect", 6),
+                   "ارسم_خط": ("rumh_gui_line", 6),
+                   "ارسم_نص": ("rumh_gui_text", 5),
+                   "شكّل": ("rumh_gui_shape", 1), "شكل": ("rumh_gui_shape", 1),
+                   "اعرض": ("rumh_gui_present", 1),
+                   "حدث": ("rumh_gui_event", 1),
+                   "أغلق": ("rumh_gui_close", 1), "اغلق": ("rumh_gui_close", 1),
+                   "توقف": ("rumh_gui_delay", 1)}
+            if m in gui and len(args) == gui[m][1]:
+                rest = ",".join(self.expr(x) for x in args)
+                return f"{gui[m][0]}({line},{rest})"
+        if obj == "الصورة":
+            img = {"اقرأ": ("rumh_img_read", 1), "اقرا": ("rumh_img_read", 1),
+                   "اكتب": ("rumh_img_write", 2),
+                   "أنشئ": ("rumh_img_create", 3), "انشئ": ("rumh_img_create", 3),
+                   "رمّد": ("rumh_img_gray", 1), "رمد": ("rumh_img_gray", 1),
+                   "صغّر": ("rumh_img_resize", 3), "صغر": ("rumh_img_resize", 3)}
+            if m in img and len(args) == img[m][1]:
+                rest = ",".join(self.expr(x) for x in args)
+                return f"{img[m][0]}({line},{rest})"
+        if obj == "الصوت":
+            snd = {"نغمة": ("rumh_audio_tone", 3),
+                   "معلومات": ("rumh_audio_info", 1),
+                   "شغّل": ("rumh_audio_play", 1),
+                   "شغل": ("rumh_audio_play", 1),
+                   "شغّل_نغمة": ("rumh_audio_play_tone", 2),
+                   "شغل_نغمة": ("rumh_audio_play_tone", 2)}
+            if m in snd and len(args) == snd[m][1]:
+                rest = ",".join(self.expr(x) for x in args)
+                return f"{snd[m][0]}({line},{rest})"
         raise RumhError(
             line,
             f"الدالة «{m}» من مكتبة «{obj}» ما مدعوماش بعد في الأصلي.",
@@ -713,6 +758,10 @@ class Compiler:
             return [f"{pad}{{ {sync}rumh_append_last(env,{line});"
                     f"{back} }}"]
         if k == "set_field":
+            if isinstance(a["obj"], Node):
+                return [f"{pad}rumh_set_field_value({line},"
+                        f"{self.expr(a['obj'])},"
+                        f"{cstr(a['field'])},{self.expr(a['value'])});"]
             if a["obj"] in self.slots:
                 return [f"{pad}rumh_set_field_value({line},"
                         f"{self._read_name(a['obj'], line)},"
@@ -788,12 +837,12 @@ class Compiler:
             lines = [
                 f"{pad}{{ Value _it{t}={self.expr(a['iterable'])};"
                 f" int _n{t}=_it{t}.type==13?0:rumh_len_int(_it{t},{line});"
-                f" int _i{t}=0; Value _gv{t};",
+                f" int _i{t}=0; Value _gv{t}; const char* _cur{t}=0;",
                 f"{pad}  while(1) {{ int _has{t};"
                 f" if(_it{t}.type==13)"
                 f" _has{t}=rumh_gen_next({line},_it{t},&_gv{t});"
                 f" else {{ _has{t}=_i{t}<_n{t};"
-                f" if(_has{t})_gv{t}=rumh_iter_item(_it{t},_i{t}++,{line}); }}"
+                f" if(_has{t})_gv{t}=rumh_iter_item_cur(_it{t},_i{t}++,&_cur{t},{line}); }}"
                 f" if(!_has{t})break;",
                 f"{pad}    {assign}",
             ]
@@ -928,6 +977,12 @@ class Compiler:
             else:
                 fb = "NULL"
             args = ",".join(parts)
+            if a.get("secure"):
+                return [f"{pad}rumh_serve_tls({line},env,"
+                        f"{self.expr(a['port'])},{self.expr(a['cert'])},"
+                        f"{self.expr(a['key'])},"
+                        f"{len(a['routes'])}{',' + args if args else ''},"
+                        f"{fb});"]
             return [f"{pad}rumh_serve({line},env,{self.expr(a['port'])},"
                     f"{len(a['routes'])}{',' + args if args else ''},{fb});"]
         if k == "expr_stmt":
@@ -974,6 +1029,8 @@ class Compiler:
                     f"{self.expr(a['url'])});"]
         if k == "sleep":
             return [f"{pad}rumh_sleep({self.expr(a['value'])});"]
+        if k == "breakpoint":
+            return [f"{pad}/* نقطة توقف: للمصحّح فقط */"]
         if k == "use_library":
             if a["name"] in LIBS:
                 return [f"{pad}/* مكتبة {a['name']} */"]
@@ -1089,7 +1146,9 @@ class Compiler:
                 continue
             imported.add(key)
             with open(resolved, encoding="utf-8") as fh:
-                module = parse_rumh(fh.read())
+                module = parse_rumh(
+                    fh.read(),
+                    pattern_loader=self._loader(os.path.dirname(resolved)))
             expanded = self._expand_imports(
                 module, os.path.dirname(resolved), imported,
                 stack + [real])
@@ -1098,11 +1157,18 @@ class Compiler:
             out.extend(expanded)
         return out
 
+    def _loader(self, base_dir):
+        def resolve(path, alias, line, base):
+            fake = Node("import_file", line.number, line.raw,
+                        {"path": path, "alias": alias})
+            return self._resolve_import(fake, path, base)
+        return make_pattern_loader(resolve)(base_dir)
+
     def compile(self, source: str, base_dir: str = None) -> str:
+        base = os.path.abspath(base_dir) if base_dir else os.getcwd()
         program = self._expand_imports(
-            parse_rumh(source),
-            os.path.abspath(base_dir) if base_dir else os.getcwd(),
-            set(), [])
+            parse_rumh(source, pattern_loader=self._loader(base)),
+            base, set(), [])
         self.top_names = _top_level_names(program)
         self.ref_counts = _ref_counts(program)
         main_slots, _ = _analyze_body(

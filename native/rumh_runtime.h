@@ -460,7 +460,20 @@ static int values_equal(Value a,Value b){
 static int value_cmp(Value a,Value b,int line){
     if(is_num(a)&&is_num(b)){ double x=as_double(a),y=as_double(b); return x<y?-1:x>y?1:0; }
     if(is_str(a)&&is_str(b)) return strcmp(str_cstr(a),str_cstr(b));
-    rumh_error(line,"ما يمكنش تقارن هاد الأنواع."); return 0;
+    rumh_error(line,"ما يمكنش تقارن هاد الأنواع. قارن عدداً بعدد أو نصاً بنص."); return 0;
+}
+/* هروب HTML لأجزاء «صفحة»: قيمة من مستخدم لا تُحقن وسماً (XSS) */
+static Value rumh_html_escape(Value v){
+    char* s=value_to_string(v);
+    size_t cap=strlen(s)*6+1,len=0; char* out=malloc(cap);
+    for(size_t i=0;s[i];i++){
+        const char* rep=NULL;
+        if(s[i]=='&')rep="&amp;"; else if(s[i]=='<')rep="&lt;";
+        else if(s[i]=='>')rep="&gt;"; else if(s[i]=='"')rep="&quot;";
+        if(rep){ size_t rl=strlen(rep); memcpy(out+len,rep,rl); len+=rl; }
+        else out[len++]=s[i];
+    }
+    out[len]=0; free(s); return v_str_own(out);
 }
 static Value rumh_binop(int line,const char* op,Value a,Value b){
     /* مسار سريع: عددان صحيحان وعملية من حرف واحد (الحالة الشائعة) */
@@ -490,7 +503,7 @@ static Value rumh_binop(int line,const char* op,Value a,Value b){
         for(int i=0;i<b.list->len;i++){ if(r.list->len>=r.list->cap){r.list->cap=r.list->cap?r.list->cap*2:8;r.list->items=realloc(r.list->items,r.list->cap*sizeof(Value));} r.list->items[r.list->len++]=b.list->items[i]; }
         return r;
     }
-    if(!is_num(a)||!is_num(b)) rumh_error(line,"العملية خاصها أعداد.");
+    if(!is_num(a)||!is_num(b)) rumh_error(line,"العملية خاصها أعداد. إلا بغيتي توصل نصاً استعمل «زائد» مع نص في أحد الطرفين.");
     double x=as_double(a),y=as_double(b);
     int both_int=(a.type!=3&&b.type!=3);
     if(!strcmp(op,"+")) return both_int?v_int(a.i+b.i):v_double(x+y);
@@ -602,6 +615,23 @@ static Value rumh_iter_item(Value it,int i,int line){
     if(it.type==6||it.type==7)return v_str(it.map->keys[i]);
     rumh_error(line,"ما يمكنش تدور على هاد القيمة."); return v_nil();
 }
+/* دوران متسلسل على نص بمؤشر متحرك: utf8_at من البداية في كل خطوة
+   يجعل «لكل حرف في نص طويل» تربيعياً (88% من وقت ترجمة المترجم
+   نفسه ذاتياً)، والمؤشر يجعله خطياً. النصوص لا تتغير، والمؤشر
+   خاص بكل حلقة في الكود المولّد. */
+static Value rumh_iter_item_cur(Value it,int i,const char** cur,int line){
+    if(is_str(it)){
+        const unsigned char* p=(const unsigned char*)
+            (i==0||!*cur?str_cstr(it):*cur);
+        if(!*p){ *cur=(const char*)p; return v_str(""); }
+        const unsigned char* start=p; p++;
+        while((*p&0xC0)==0x80)p++;
+        *cur=(const char*)p;
+        size_t n=(size_t)(p-start); char* r=malloc(n+1);
+        memcpy(r,start,n); r[n]=0; return v_str_own(r);
+    }
+    return rumh_iter_item(it,i,line);
+}
 static void list_push(Value* lst,Value item){
     if(lst->list->len>=lst->list->cap){lst->list->cap=lst->list->cap?lst->list->cap*2:8;
         lst->list->items=realloc(lst->list->items,lst->list->cap*sizeof(Value));}
@@ -616,7 +646,7 @@ static void rumh_list_remove(Env* e,int line,const char* name,Value item){
     for(int i=0;i<v.list->len;i++) if(values_equal(v.list->items[i],item)){
         memmove(&v.list->items[i],&v.list->items[i+1],(v.list->len-i-1)*sizeof(Value));
         v.list->len--; return; }
-    rumh_error(line,"القيمة ما كايناش في القائمة.");
+    rumh_error(line,"القيمة ما كايناش في القائمة. تأكد منها قبل الحذف.");
 }
 static int cmp_values_qsort(const void* a,const void* b){
     Value x=*(const Value*)a,y=*(const Value*)b;
@@ -642,7 +672,7 @@ static void rumh_list_remove_value(int line,Value v,Value item){
     for(int i=0;i<v.list->len;i++) if(values_equal(v.list->items[i],item)){
         memmove(&v.list->items[i],&v.list->items[i+1],(v.list->len-i-1)*sizeof(Value));
         v.list->len--; return; }
-    rumh_error(line,"القيمة ما كايناش في القائمة."); }
+    rumh_error(line,"القيمة ما كايناش في القائمة. تأكد منها قبل الحذف."); }
 static void rumh_list_sort(Env* e,int line,const char* name){
     Value v=env_get(e,name,line); if(v.type!=5)rumh_error(line,"رتب خاصها قائمة.");
     qsort(v.list->items,v.list->len,sizeof(Value),cmp_values_qsort);
@@ -1770,11 +1800,13 @@ static Value rumh_sock_close(Value sock){
     return v_nil();
 }
 
-/* --- مكتبة المقابس الحية: عميل WebSocket (ws://) ---
+/* --- مكتبة المقابس الحية: عميل WebSocket (ws:// وwss://) ---
    مصافحة HTTP مع تحقق Sec-WebSocket-Accept (SHA-1 + base64
    بتنفيذ خاص)، إطارات نصية مقنّعة كما يفرض البروتوكول على
    الزبون، تجميع الشظايا، رد ping بـpong، وإغلاق نظيف.
-   wss:// (TLS) غير مدعوم بعد ويعطي خطأ عربياً واضحاً. */
+   wss:// عبر OpenSSL تُفتح بـdlopen إن وُجدت (libssl.so.3):
+   تحقق الشهادة والمضيف افتراضياً، وبطاقة خيارات فيها
+   «التحقق» خطأ تعطّله (لشهادة ذاتية محلية فقط). */
 static void rumh_sha1(const unsigned char* data,size_t len,
                       unsigned char out[20]){
     unsigned int h[5]={0x67452301u,0xEFCDAB89u,0x98BADCFEu,
@@ -1831,7 +1863,67 @@ static void rumh_random_bytes(unsigned char* buf,size_t n){
     srand((unsigned)(time(NULL)^getpid()));
     for(size_t i=0;i<n;i++)buf[i]=(unsigned char)rand();
 }
-typedef struct { int fd; unsigned char* buf; size_t len,cap,pos; } WsConn;
+typedef struct { int fd; unsigned char* buf; size_t len,cap,pos;
+                 void* ssl; void* ssl_ctx; } WsConn;
+/* OpenSSL بـdlopen: لا ربط وقت البناء، وغيابها خطأ عربي عند wss
+   وعند الخادم الآمن (HTTPS) */
+static void* ssl_lib; static int ssl_tried;
+static const void* (*p_TLS_client_method)(void);
+static const void* (*p_TLS_server_method)(void);
+static void* (*p_SSL_CTX_new)(const void*);
+static void (*p_SSL_CTX_set_verify)(void*,int,void*);
+static int (*p_SSL_CTX_set_default_verify_paths)(void*);
+static long (*p_SSL_CTX_ctrl)(void*,int,long,void*);
+static int (*p_SSL_CTX_use_certificate_chain_file)(void*,const char*);
+static int (*p_SSL_CTX_use_PrivateKey_file)(void*,const char*,int);
+static int (*p_SSL_CTX_check_private_key)(void*);
+static void* (*p_SSL_new)(void*);
+static int (*p_SSL_set_fd)(void*,int);
+static long (*p_SSL_ctrl)(void*,int,long,void*);
+static int (*p_SSL_set1_host)(void*,const char*);
+static int (*p_SSL_connect)(void*);
+static int (*p_SSL_accept)(void*);
+static int (*p_SSL_read)(void*,void*,int);
+static int (*p_SSL_write)(void*,const void*,int);
+static int (*p_SSL_shutdown)(void*);
+static void (*p_SSL_free)(void*);
+static void (*p_SSL_CTX_free)(void*);
+static int ssl_load(void){
+    if(ssl_tried) return ssl_lib!=NULL;
+    ssl_tried=1;
+    if(is_static_executable()) return 0;
+    ssl_lib=dlopen("libssl.so.3",RTLD_NOW);
+    if(!ssl_lib) ssl_lib=dlopen("libssl.so",RTLD_NOW);
+    if(!ssl_lib) return 0;
+    p_TLS_client_method=dlsym(ssl_lib,"TLS_client_method");
+    p_TLS_server_method=dlsym(ssl_lib,"TLS_server_method");
+    p_SSL_CTX_new=dlsym(ssl_lib,"SSL_CTX_new");
+    p_SSL_CTX_set_verify=dlsym(ssl_lib,"SSL_CTX_set_verify");
+    p_SSL_CTX_set_default_verify_paths=
+        dlsym(ssl_lib,"SSL_CTX_set_default_verify_paths");
+    p_SSL_CTX_ctrl=dlsym(ssl_lib,"SSL_CTX_ctrl");
+    p_SSL_CTX_use_certificate_chain_file=
+        dlsym(ssl_lib,"SSL_CTX_use_certificate_chain_file");
+    p_SSL_CTX_use_PrivateKey_file=
+        dlsym(ssl_lib,"SSL_CTX_use_PrivateKey_file");
+    p_SSL_CTX_check_private_key=
+        dlsym(ssl_lib,"SSL_CTX_check_private_key");
+    p_SSL_new=dlsym(ssl_lib,"SSL_new");
+    p_SSL_set_fd=dlsym(ssl_lib,"SSL_set_fd");
+    p_SSL_ctrl=dlsym(ssl_lib,"SSL_ctrl");
+    p_SSL_set1_host=dlsym(ssl_lib,"SSL_set1_host");
+    p_SSL_connect=dlsym(ssl_lib,"SSL_connect");
+    p_SSL_accept=dlsym(ssl_lib,"SSL_accept");
+    p_SSL_read=dlsym(ssl_lib,"SSL_read");
+    p_SSL_write=dlsym(ssl_lib,"SSL_write");
+    p_SSL_shutdown=dlsym(ssl_lib,"SSL_shutdown");
+    p_SSL_free=dlsym(ssl_lib,"SSL_free");
+    p_SSL_CTX_free=dlsym(ssl_lib,"SSL_CTX_free");
+    if(!p_TLS_client_method||!p_SSL_CTX_new||!p_SSL_new||!p_SSL_set_fd
+       ||!p_SSL_connect||!p_SSL_read||!p_SSL_write||!p_SSL_free){
+        ssl_lib=NULL; return 0; }
+    return 1;
+}
 #define WS_MAX 64
 static WsConn ws_conns[WS_MAX];
 static WsConn* ws_find(int line,Value v){
@@ -1848,7 +1940,9 @@ static int ws_fill(WsConn* c){
         c->cap=(c->len+4096)*2;
         c->buf=realloc(c->buf,c->cap);
     }
-    ssize_t r=recv(c->fd,c->buf+c->len,c->cap-c->len,0);
+    ssize_t r=c->ssl?p_SSL_read(c->ssl,c->buf+c->len,
+                                (int)(c->cap-c->len))
+                     :recv(c->fd,c->buf+c->len,c->cap-c->len,0);
     if(r<=0)return 0;
     c->len+=(size_t)r; return 1;
 }
@@ -1864,13 +1958,19 @@ static int ws_read_exact(WsConn* c,unsigned char* dst,size_t n){
     }
     return 1;
 }
-static void ws_send_all(int line,int fd,const void* data,size_t n){
+static void ws_send_all_conn(int line,WsConn* c,const void* data,size_t n){
     const char* p=data; size_t sent=0;
     while(sent<n){
-        ssize_t r=send(fd,p+sent,n-sent,0);
+        ssize_t r=(c&&c->ssl)?p_SSL_write(c->ssl,p+sent,(int)(n-sent))
+                              :send(c?c->fd:-1,p+sent,n-sent,0);
         if(r<=0)rumh_error(line,"فشل إرسال المعطيات في المقبس الحي.");
         sent+=(size_t)r;
     }
+}
+static WsConn* ws_by_fd(int fd){
+    for(int i=0;i<WS_MAX;i++)
+        if(ws_conns[i].fd==fd&&fd>0)return &ws_conns[i];
+    return NULL;
 }
 static void ws_send_frame(int line,int fd,int opcode,
                           const unsigned char* payload,size_t len){
@@ -1883,28 +1983,34 @@ static void ws_send_frame(int line,int fd,int opcode,
         for(int i=7;i>=0;i--)head[hn++]=(unsigned char)(len>>(8*i)); }
     unsigned char mask[4]; rumh_random_bytes(mask,4);
     memcpy(head+hn,mask,4); hn+=4;
-    ws_send_all(line,fd,head,(size_t)hn);
+    ws_send_all_conn(line,ws_by_fd(fd),head,(size_t)hn);
     if(len){
         unsigned char* masked=malloc(len);
         for(size_t i=0;i<len;i++)masked[i]=payload[i]^mask[i%4];
-        ws_send_all(line,fd,masked,len);
+        ws_send_all_conn(line,ws_by_fd(fd),masked,len);
         free(masked);
     }
 }
-static Value rumh_ws_connect(int line,Value url_v){
+static int url_bad(const char* u){
+    for(size_t i=0;u[i];i++) if((unsigned char)u[i]<=32||u[i]==127) return 1;
+    return 0; }
+static Value rumh_ws_connect_opts(int line,Value url_v,Value options){
     char* url=value_to_string(url_v);
-    if(!strncmp(url,"wss://",6)){ free(url);
-        rumh_error(line,"المقابس الحية المشفرة wss:// ما مدعوماش بعد: "
-                        "استعمل ws://."); }
-    if(strncmp(url,"ws://",5)){ free(url);
-        rumh_error(line,"رابط المقبس الحي خاصو يبدأ بـws:// بحال "
+    if(url_bad(url)){ free(url);
+        rumh_error(line,"الرابط فيه مسافة أو سطر جديد. رمّزه قبل الاتصال."); }
+    int tls=!strncmp(url,"wss://",6);
+    int verify=1;
+    if(options.type==6){ Value v;
+        if(rumh_map_get_field(options.map,"التحقق",&v))verify=truthy(v); }
+    if(!tls&&strncmp(url,"ws://",5)){ free(url);
+        rumh_error(line,"رابط المقبس الحي خاصو يبدأ بـws:// أو wss:// بحال "
                         "ws://127.0.0.1:9000/مسار."); }
-    char* rest=url+5;
+    char* rest=url+(tls?6:5);
     char* slash=strchr(rest,'/');
     char* path=xstrdup(slash?slash:"/");
     char* authority=xstrdup(rest);
     if(slash)authority[slash-rest]=0;
-    char host[512]; int port=80;
+    char host[512]; int port=tls?443:80;
     if(authority[0]=='['){
         char* closeb=strchr(authority,']');
         if(!closeb||(size_t)(closeb-authority-1)>=sizeof host){
@@ -1922,6 +2028,44 @@ static Value rumh_ws_connect(int line,Value url_v){
         rumh_error(line,"رابط المقبس الحي ما صحيحش: خاص مضيف ومنفذ."); }
     Value fd_v=rumh_sock_connect(line,v_str(host),v_int(port));
     int fd=(int)fd_v.i;
+    WsConn* conn=NULL;
+    for(int i=0;i<WS_MAX;i++)if(!ws_conns[i].fd){ conn=&ws_conns[i]; break; }
+    if(!conn){ close(fd); free(url); free(path); free(authority);
+        rumh_error(line,"فتحتي مقابس حية كثيرة بزاف (الحد 64)."); }
+    conn->fd=fd; conn->buf=NULL; conn->len=conn->cap=conn->pos=0;
+    conn->ssl=NULL; conn->ssl_ctx=NULL;
+    if(tls){
+        if(!ssl_load()){ close(fd); conn->fd=0;
+            free(url); free(path); free(authority);
+            rumh_error(line,"المقابس الحية المشفرة wss:// خاصها "
+                            "مكتبة OpenSSL (libssl) وما تلقاتش."); }
+        void* ctx=p_SSL_CTX_new(p_TLS_client_method());
+        if(!ctx){ close(fd); conn->fd=0;
+            free(url); free(path); free(authority);
+            rumh_error(line,"فشل إنشاء سياق TLS للمقبس الحي."); }
+        if(verify){
+            if(p_SSL_CTX_set_verify)p_SSL_CTX_set_verify(ctx,1,NULL);
+            if(p_SSL_CTX_set_default_verify_paths)
+                p_SSL_CTX_set_default_verify_paths(ctx);
+        }
+        void* ssl=p_SSL_new(ctx);
+        if(!ssl||!p_SSL_set_fd(ssl,fd)){
+            if(ssl)p_SSL_free(ssl);
+            if(p_SSL_CTX_free)p_SSL_CTX_free(ctx);
+            close(fd); conn->fd=0; free(url); free(path); free(authority);
+            rumh_error(line,"فشل إنشاء اتصال TLS للمقبس الحي."); }
+        if(p_SSL_ctrl)p_SSL_ctrl(ssl,55,0,host); /* SNI */
+        if(verify&&p_SSL_set1_host)p_SSL_set1_host(ssl,host);
+        if(p_SSL_connect(ssl)!=1){
+            p_SSL_free(ssl);
+            if(p_SSL_CTX_free)p_SSL_CTX_free(ctx);
+            close(fd); conn->fd=0; free(url); free(path); free(authority);
+            rumh_error(line,verify
+                ?"فشلات مصافحة TLS أو تحقق الشهادة: تأكد من "
+                 "الخادم، أو عطّل «التحقق» لشهادة ذاتية محلية."
+                :"فشلات مصافحة TLS مع خادم المقبس الحي."); }
+        conn->ssl=ssl; conn->ssl_ctx=ctx;
+    }
     unsigned char nonce[16]; rumh_random_bytes(nonce,16);
     char* key=rumh_b64(nonce,16);
     char req[4096];
@@ -1932,12 +2076,7 @@ static Value rumh_ws_connect(int line,Value url_v){
     free(url); free(path); free(authority);
     if(rn<0||rn>=(int)sizeof req){ close(fd); free(key);
         rumh_error(line,"رابط المقبس الحي طويل بزاف."); }
-    ws_send_all(line,fd,req,(size_t)rn);
-    WsConn* conn=NULL;
-    for(int i=0;i<WS_MAX;i++)if(!ws_conns[i].fd){ conn=&ws_conns[i]; break; }
-    if(!conn){ close(fd); free(key);
-        rumh_error(line,"فتحتي مقابس حية كثيرة بزاف (الحد 64)."); }
-    conn->fd=fd; conn->buf=NULL; conn->len=conn->cap=conn->pos=0;
+    ws_send_all_conn(line,conn,req,(size_t)rn);
     /* قراءة ترويسات الرد حتى سطر فارغ، والباقي يبقى في المخزن */
     size_t hcap=8192,hlen=0; char* head=malloc(hcap);
     int done=0;
@@ -1960,11 +2099,17 @@ static Value rumh_ws_connect(int line,Value url_v){
     char* expected=rumh_b64(digest,20);
     int ok=done&&strstr(head," 101")!=NULL&&strstr(head,expected)!=NULL;
     free(head); free(key); free(expected);
-    if(!ok){ close(fd); free(conn->buf); conn->fd=0; conn->buf=NULL;
+    if(!ok){ if(conn->ssl){p_SSL_free(conn->ssl);conn->ssl=NULL;}
+        if(conn->ssl_ctx&&p_SSL_CTX_free)p_SSL_CTX_free(conn->ssl_ctx);
+        conn->ssl_ctx=NULL;
+        close(fd); free(conn->buf); conn->fd=0; conn->buf=NULL;
         conn->len=conn->cap=conn->pos=0;
         rumh_error(line,"المصافحة مع خادم المقبس الحي فشلات: "
                         "تأكد أنه خادم WebSocket."); }
     return v_int(fd);
+}
+static Value rumh_ws_connect(int line,Value url_v){
+    return rumh_ws_connect_opts(line,url_v,v_nil());
 }
 static Value rumh_ws_send(int line,Value sock,Value data){
     WsConn* c=ws_find(line,sock);
@@ -2021,6 +2166,12 @@ static Value rumh_ws_close(Value sock){
     int fd=(int)sock.i;
     for(int i=0;i<WS_MAX;i++)if(ws_conns[i].fd==fd&&fd>0){
         ws_send_frame(0,fd,8,NULL,0);
+        if(ws_conns[i].ssl){
+            if(p_SSL_shutdown)p_SSL_shutdown(ws_conns[i].ssl);
+            p_SSL_free(ws_conns[i].ssl); ws_conns[i].ssl=NULL; }
+        if(ws_conns[i].ssl_ctx&&p_SSL_CTX_free)
+            p_SSL_CTX_free(ws_conns[i].ssl_ctx);
+        ws_conns[i].ssl_ctx=NULL;
         close(fd); free(ws_conns[i].buf);
         ws_conns[i].fd=0; ws_conns[i].buf=NULL;
         ws_conns[i].len=ws_conns[i].cap=ws_conns[i].pos=0;
@@ -2913,6 +3064,8 @@ static Value http_via_socket(int line,const char* url,const char* post_data,
 static Value http_request(int line,Value url_v,const char* post_data,
                           Value headers,int full){
     char* url=value_to_string(url_v);
+    if(url_bad(url)){ free(url);
+        rumh_error(line,"الرابط فيه مسافة أو سطر جديد. رمّزه قبل الطلب."); }
     int n_headers=0;
     char** req_headers=http_headers_list(line,headers,&n_headers);
     Value r = curl_load()
@@ -3000,13 +3153,27 @@ static long header_content_length(const char* req){
     return 0;
 }
 typedef Value (*RumhRouteFn)(Env*,Value*,int,int);
-static void rumh_handle_client(int cli,Env* env,const char** paths,RumhRouteFn* fns,int nroutes,RumhRouteFn fallback,int line){
+/* ssl غير NULL في الخادم الآمن: القراءة والكتابة عبر TLS،
+   وإلا مقبس عادي كما كان */
+static int rumh_client_send_all(int cli,void* ssl,const char* data,size_t len){
+    size_t sent=0;
+    while(sent<len){
+        ssize_t r=ssl?(ssize_t)p_SSL_write(ssl,data+sent,(int)(len-sent))
+                      :send(cli,data+sent,len-sent,0);
+        if(r<=0)return 0;
+        sent+=(size_t)r;
+    }
+    return 1;
+}
+static void rumh_handle_client(int cli,void* ssl,Env* env,const char** paths,RumhRouteFn* fns,int nroutes,RumhRouteFn fallback,int line){
     struct timeval tv={5,0};
     setsockopt(cli,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof tv);
     static char req[262144]; size_t used=0;
     char* hdr_end=NULL; long want_body=0;
     while(used<sizeof(req)-1){
-        ssize_t r=recv(cli,req+used,sizeof(req)-1-used,0);
+        ssize_t r=ssl?(ssize_t)p_SSL_read(ssl,req+used,
+                                          (int)(sizeof(req)-1-used))
+                      :recv(cli,req+used,sizeof(req)-1-used,0);
         if(r<=0)break;
         used+=(size_t)r; req[used]=0;
         if(!hdr_end){
@@ -3068,21 +3235,36 @@ static void rumh_handle_client(int cli,Env* env,const char** paths,RumhRouteFn* 
         "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n",
         status,status==200?"OK":status==404?"Not Found":"Error",
         ctype,strlen(body));
-    send(cli,head,hn,0);
-    send(cli,body,strlen(body),0);
+    rumh_client_send_all(cli,ssl,head,(size_t)hn);
+    rumh_client_send_all(cli,ssl,body,strlen(body));
     free(body);
 }
-static void rumh_serve(int line,Env* env,Value port_v,int nroutes,...){
-    /* وسائط متغيرة: مسار، دالة، مسار، دالة... ثم دالة الاحتياط أو NULL */
-    const char* paths[128]; RumhRouteFn fns[128];
-    va_list ap; va_start(ap,nroutes);
-    for(int i=0;i<nroutes&&i<128;i++){
-        paths[i]=va_arg(ap,const char*);
-        fns[i]=va_arg(ap,RumhRouteFn);
+/* خدمة اتصال واحد: مصافحة TLS أولاً في الخادم الآمن (فشلها — كطلب
+   HTTP عادي على منفذ آمن — يسدّ الاتصال فقط ولا يقتل الخادم) */
+static void rumh_serve_one(int cli,void* ssl_ctx,Env* env,
+                           const char** paths,RumhRouteFn* fns,
+                           int nroutes,RumhRouteFn fallback,int line){
+    void* ssl=NULL;
+    if(ssl_ctx){
+        struct timeval tv={5,0};
+        setsockopt(cli,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof tv);
+        ssl=p_SSL_new(ssl_ctx);
+        if(!ssl||!p_SSL_set_fd(ssl,cli)||p_SSL_accept(ssl)!=1){
+            if(ssl)p_SSL_free(ssl);
+            close(cli);
+            return;
+        }
     }
-    RumhRouteFn fallback=va_arg(ap,RumhRouteFn);
-    va_end(ap);
-    int port=(int)as_double(port_v);
+    rumh_handle_client(cli,ssl,env,paths,fns,nroutes,fallback,line);
+    if(ssl){
+        if(p_SSL_shutdown)p_SSL_shutdown(ssl);
+        p_SSL_free(ssl);
+    }
+    close(cli);
+}
+static void rumh_serve_impl(int line,Env* env,int port,void* ssl_ctx,
+                            const char** paths,RumhRouteFn* fns,
+                            int nroutes,RumhRouteFn fallback){
     signal(SIGPIPE,SIG_IGN);
     int srv=socket(AF_INET,SOCK_STREAM,0);
     if(srv<0)rumh_error(line,"ما قدرش الخادم يفتح مقبساً.");
@@ -3095,7 +3277,8 @@ static void rumh_serve(int line,Env* env,Value port_v,int nroutes,...){
         snprintf(buf,sizeof buf,"ما قدرش الخادم يفتح المنفذ %d. ربما المنفذ مستعمل.",port);
         rumh_error(line,buf);
     }
-    printf("الخادم خدام على المنفذ %d\n",port); fflush(stdout);
+    printf(ssl_ctx?"الخادم الآمن خدام على المنفذ %d\n"
+                  :"الخادم خدام على المنفذ %d\n",port); fflush(stdout);
     signal(SIGCHLD,SIG_IGN); /* لا عمليات زومبي */
     for(;;){
         int cli=accept(srv,NULL,NULL);
@@ -3105,16 +3288,98 @@ static void rumh_serve(int line,Env* env,Value port_v,int nroutes,...){
             /* عملية فرعية لكل طلب: تزامن حقيقي، وذاكرة الطلب كلها
                تتحرر بخروج العملية (ساحة ذاكرة لكل طلب) */
             close(srv);
-            rumh_handle_client(cli,env,paths,fns,nroutes,fallback,line);
-            close(cli);
+            rumh_serve_one(cli,ssl_ctx,env,paths,fns,nroutes,fallback,line);
             fflush(NULL);
             _exit(0);
         }
         if(pid>0){ close(cli); continue; }
         /* فشل fork: خدم الطلب هنا مباشرة */
-        rumh_handle_client(cli,env,paths,fns,nroutes,fallback,line);
-        close(cli);
+        rumh_serve_one(cli,ssl_ctx,env,paths,fns,nroutes,fallback,line);
     }
+}
+static void rumh_serve(int line,Env* env,Value port_v,int nroutes,...){
+    /* وسائط متغيرة: مسار، دالة، مسار، دالة... ثم دالة الاحتياط أو NULL */
+    const char* paths[128]; RumhRouteFn fns[128];
+    va_list ap; va_start(ap,nroutes);
+    for(int i=0;i<nroutes&&i<128;i++){
+        paths[i]=va_arg(ap,const char*);
+        fns[i]=va_arg(ap,RumhRouteFn);
+    }
+    RumhRouteFn fallback=va_arg(ap,RumhRouteFn);
+    va_end(ap);
+    rumh_serve_impl(line,env,(int)as_double(port_v),NULL,
+                    paths,fns,nroutes,fallback);
+}
+/* خادم HTTPS: OpenSSL بـdlopen (libssl.so.3/libssl.so) بلا ربط -lssl.
+   الشهادة والمفتاح ملفا PEM؛ أخطاؤهما عربية وقابلة للالتقاط بـ«حاول»
+   كسائر أخطاء التشغيل (rumh_error)، وتُفحص قبل فتح المنفذ. */
+static void rumh_serve_tls(int line,Env* env,Value port_v,
+                           Value cert_v,Value key_v,int nroutes,...){
+    const char* paths[128]; RumhRouteFn fns[128];
+    va_list ap; va_start(ap,nroutes);
+    for(int i=0;i<nroutes&&i<128;i++){
+        paths[i]=va_arg(ap,const char*);
+        fns[i]=va_arg(ap,RumhRouteFn);
+    }
+    RumhRouteFn fallback=va_arg(ap,RumhRouteFn);
+    va_end(ap);
+    char* cert=value_to_string(cert_v);
+    char* key=value_to_string(key_v);
+    char buf[1024];
+    if(!cert[0]||access(cert,R_OK)!=0){
+        snprintf(buf,sizeof buf,
+            "ملف شهادة الخادم الآمن «%s» ما تلقاش. تأكد من المسار، "
+            "أو صاوب شهادة ومفتاحاً أولاً.",cert);
+        free(cert); free(key); rumh_error(line,buf);
+    }
+    if(!key[0]||access(key,R_OK)!=0){
+        snprintf(buf,sizeof buf,
+            "ملف مفتاح الخادم الآمن «%s» ما تلقاش. تأكد من المسار، "
+            "أو صاوب شهادة ومفتاحاً أولاً.",key);
+        free(cert); free(key); rumh_error(line,buf);
+    }
+    if(!ssl_load()||!p_TLS_server_method||!p_SSL_accept
+       ||!p_SSL_CTX_use_certificate_chain_file
+       ||!p_SSL_CTX_use_PrivateKey_file
+       ||!p_SSL_CTX_check_private_key){
+        free(cert); free(key);
+        rumh_error(line,"الخادم الآمن خاصو مكتبة OpenSSL (libssl) "
+                        "وما تلقاتش في هاد الجهاز. ثبّتها أو استعمل "
+                        "الخادم العادي بلا «آمن».");
+    }
+    void* ctx=p_SSL_CTX_new(p_TLS_server_method());
+    if(!ctx){
+        free(cert); free(key);
+        rumh_error(line,"فشل إنشاء سياق TLS للخادم الآمن.");
+    }
+    /* TLS 1.2 على الأقل: SSL_CTRL_SET_MIN_PROTO_VERSION=123، TLS1_2=0x0303 */
+    if(p_SSL_CTX_ctrl)p_SSL_CTX_ctrl(ctx,123,0x0303,NULL);
+    /* المفتاح قبل الشهادة: تحميله بعدها يفشل أيضاً عند عدم
+       التطابق فيُقال «ما صالحش» خطأً؛ بهذا الترتيب يفصل
+       check_private_key بين المفتاح الفاسد وغير المطابق */
+    if(p_SSL_CTX_use_PrivateKey_file(ctx,key,1)!=1){ /* 1=PEM */
+        snprintf(buf,sizeof buf,
+            "مفتاح الخادم الآمن «%s» ما صالحش. تأكد أنه ملف "
+            "مفتاح PEM صحيح بلا كلمة سر.",key);
+        if(p_SSL_CTX_free)p_SSL_CTX_free(ctx);
+        free(cert); free(key); rumh_error(line,buf);
+    }
+    if(p_SSL_CTX_use_certificate_chain_file(ctx,cert)!=1){
+        snprintf(buf,sizeof buf,
+            "شهادة الخادم الآمن «%s» ما صالحاش. تأكد أنها ملف "
+            "شهادة PEM صحيح.",cert);
+        if(p_SSL_CTX_free)p_SSL_CTX_free(ctx);
+        free(cert); free(key); rumh_error(line,buf);
+    }
+    if(p_SSL_CTX_check_private_key(ctx)!=1){
+        if(p_SSL_CTX_free)p_SSL_CTX_free(ctx);
+        free(cert); free(key);
+        rumh_error(line,"مفتاح الخادم الآمن ما كيطابقش الشهادة. "
+                        "تأكد أنهما زوج واحد.");
+    }
+    free(cert); free(key);
+    rumh_serve_impl(line,env,(int)as_double(port_v),ctx,
+                    paths,fns,nroutes,fallback);
 }
 
 /* ===== نظام: سرد مجلد وتشغيل أمر — أصلي بلا Python ===== */
@@ -3173,6 +3438,7 @@ static Value rumh_run_command(int line,Value cmd_v){
 }
 
 static void rumh_init_args(int argc,char** argv){
+    signal(SIGPIPE,SIG_IGN); /* كتابة لمقبس مسدود خطأ لا قتل */
     /* مكدس كبير للتكرار العميق (منفّذ يشغّل منفّذاً) */
     struct rlimit rl;
     if(getrlimit(RLIMIT_STACK,&rl)==0&&rl.rlim_cur<512*1024*1024){
@@ -3189,4 +3455,1274 @@ static void rumh_init_args(int argc,char** argv){
     env_define(global_env,"آخر_اسم",v_nil());
 }
 static void rumh_init(void){ rumh_init_args(0,NULL); }
+/* --- الواجهة الرسومية والصور والصوت ---
+   الواجهة: SDL2 تُفتح وقت التشغيل بـdlopen (libSDL2-2.0.so.0) فلا
+   اعتماد عند الربط؛ غيابها أو ملف تنفيذي ثابت يعطي خطأ عربياً.
+   النص يُرسم بـFreeType (libfreetype.so.6 بـdlopen أيضاً) وخط
+   عربي من /usr/share/fonts إن وُجد (NotoSansArabic ثم
+   NotoNaskhArabic ثم DejaVuSans؛ أو مسار في RUMH_FONT).
+   النص العربي يُشكَّل بأشكال العرض مع وصل الحروف ولا-ألف
+   وترتيب بصري مبسّط للمقاطع العربية/اللاتينية (بلا UAX#9
+   كامل)؛ و«شكّل» من الواجهة ترجع النص البصري نفسه.
+   الصور: PPM (P6/P3) وBMP (24/32) وPNG (zlib بـdlopen).
+   الصوت: توليد نغمة WAV وقراءة ترويسة WAV وتشغيلهما
+   بـSDL (طابور صوت)؛ غياب SDL خطأ عربي.
+   يُلصق هذا القسم داخل rumh_runtime.h بعد utf8_decode وقبل
+   #endif الأخيرة. كل الدوال ترجع Value (مقبض/بطاقة/نص/لاشيء). */
+#include <sys/stat.h>
+
+/* لون: اسم عربي أو «#rrggbb» */
+static void rumh_parse_color(int line,Value v,int* r,int* g,int* b){
+    static const struct{const char* name;int r,g,b;} names[]={
+        {"أسود",0,0,0},{"أبيض",255,255,255},{"أحمر",255,0,0},
+        {"أخضر",0,200,0},{"أزرق",0,0,255},{"أصفر",255,255,0},
+        {"رمادي",128,128,128},{"برتقالي",255,128,0},
+        {"بنفسجي",128,0,255},{"وردي",255,105,180},
+        {"بني",139,69,19},{"سماوي",0,191,255}};
+    char* s=value_to_string(v);
+    for(size_t i=0;i<sizeof names/sizeof names[0];i++)
+        if(!strcmp(s,names[i].name)){
+            *r=names[i].r;*g=names[i].g;*b=names[i].b;free(s);return; }
+    if(s[0]=='#'&&strlen(s)==7){
+        int ok=1,val[3];
+        for(int i=0;i<3;i++){ val[i]=0;
+            for(int j=0;j<2;j++){ char c=s[1+i*2+j]; int d;
+                if(c>='0'&&c<='9')d=c-'0';
+                else if(c>='a'&&c<='f')d=c-'a'+10;
+                else if(c>='A'&&c<='F')d=c-'A'+10;
+                else{ ok=0;break; }
+                val[i]=val[i]*16+d; }
+            if(!ok)break; }
+        if(ok){ *r=val[0];*g=val[1];*b=val[2];free(s);return; } }
+    free(s);
+    rumh_error(line,"لون ما معروفش: اكتب اسماً عربياً (أسود، أبيض، أحمر، أخضر، أزرق، أصفر، رمادي، برتقالي، بنفسجي، وردي، بني، سماوي) أو «#rrggbb».");
+}
+static int rumh_arg_int(int line,Value v,const char* what){
+    if(!is_num(v)){ char buf[256];
+        snprintf(buf,sizeof buf,"%s خاصو يكون عدداً.",what);
+        rumh_error(line,buf); }
+    return (int)as_double(v);
+}
+
+/* --- الواجهة الرسومية: SDL2 بـdlopen --- */
+#define GUI_MAX 16
+typedef struct{int x,y,w,h;} GuiRect;
+static void* gui_lib; static int gui_state; /*0 لم تُفحص 1 خدامة*/
+static int (*p_SDL_Init)(unsigned);
+static void* (*p_SDL_CreateWindow)(const char*,int,int,int,int,unsigned);
+static void* (*p_SDL_CreateRenderer)(void*,int,unsigned);
+static int (*p_SDL_SetRenderDrawColor)(void*,unsigned char,unsigned char,unsigned char,unsigned char);
+static int (*p_SDL_SetRenderDrawBlendMode)(void*,int);
+static int (*p_SDL_RenderClear)(void*);
+static int (*p_SDL_RenderFillRect)(void*,const GuiRect*);
+static int (*p_SDL_RenderDrawLine)(void*,int,int,int,int);
+static int (*p_SDL_RenderDrawPoint)(void*,int,int);
+static void (*p_SDL_RenderPresent)(void*);
+static int (*p_SDL_PollEvent)(void*);
+static void (*p_SDL_Delay)(unsigned);
+static void (*p_SDL_DestroyRenderer)(void*);
+static void (*p_SDL_DestroyWindow)(void*);
+static unsigned (*p_SDL_GetWindowID)(void*);
+static const char* (*p_SDL_GetKeyName)(int);
+static const char* (*p_SDL_GetError)(void);
+static struct{void* win;void* ren;} gui_wins[GUI_MAX];
+
+static void gui_require(int line){
+    if(gui_state==1) return;
+    if(is_static_executable())
+        rumh_error(line,"الواجهة الرسومية ما خداماش في ملف تنفيذي ثابت: خاصها dlopen ومكتبة SDL2.");
+    gui_lib=dlopen("libSDL2-2.0.so.0",RTLD_NOW);
+    if(!gui_lib)
+        rumh_error(line,"ما لقيناش مكتبة SDL2 (libSDL2-2.0.so.0) في هاد الجهاز: ثبّتها باش تخدم الواجهة الرسومية.");
+#define GUI_SYM(name) p_##name=dlsym(gui_lib,#name)
+    GUI_SYM(SDL_Init); GUI_SYM(SDL_CreateWindow);
+    GUI_SYM(SDL_CreateRenderer); GUI_SYM(SDL_SetRenderDrawColor);
+    GUI_SYM(SDL_SetRenderDrawBlendMode); GUI_SYM(SDL_RenderClear);
+    GUI_SYM(SDL_RenderFillRect); GUI_SYM(SDL_RenderDrawLine);
+    GUI_SYM(SDL_RenderDrawPoint); GUI_SYM(SDL_RenderPresent);
+    GUI_SYM(SDL_PollEvent); GUI_SYM(SDL_Delay);
+    GUI_SYM(SDL_DestroyRenderer); GUI_SYM(SDL_DestroyWindow);
+    GUI_SYM(SDL_GetWindowID); GUI_SYM(SDL_GetKeyName);
+    GUI_SYM(SDL_GetError);
+#undef GUI_SYM
+    if(!p_SDL_Init||!p_SDL_CreateWindow||!p_SDL_CreateRenderer
+       ||!p_SDL_SetRenderDrawColor||!p_SDL_RenderClear
+       ||!p_SDL_RenderFillRect||!p_SDL_RenderDrawLine
+       ||!p_SDL_RenderDrawPoint||!p_SDL_RenderPresent
+       ||!p_SDL_PollEvent||!p_SDL_Delay||!p_SDL_DestroyRenderer
+       ||!p_SDL_DestroyWindow||!p_SDL_GetWindowID||!p_SDL_GetKeyName
+       ||!p_SDL_GetError)
+        rumh_error(line,"مكتبة SDL2 في هاد الجهاز ناقصاها دوال الواجهة الرسومية.");
+    if(p_SDL_Init(0x20)!=0){ /* SDL_INIT_VIDEO */
+        char buf[1024]; snprintf(buf,sizeof buf,
+            "ما قدرتش نبدا الواجهة الرسومية: %s",p_SDL_GetError());
+        rumh_error(line,buf); }
+    gui_state=1;
+}
+static int gui_lookup(int line,Value h){
+    long long id=is_num(h)?(long long)as_double(h):0;
+    if(id<1||id>GUI_MAX||!gui_wins[id-1].win)
+        rumh_error(line,"هاد مقبض النافذة ما مفتوحش أو تسدّ.");
+    return (int)id-1;
+}
+static void gui_set_color(int line,int idx,Value color){
+    int r,g,b; rumh_parse_color(line,color,&r,&g,&b);
+    p_SDL_SetRenderDrawColor(gui_wins[idx].ren,
+        (unsigned char)r,(unsigned char)g,(unsigned char)b,255);
+}
+static Value rumh_gui_open(int line,Value title,Value w_v,Value h_v){
+    gui_require(line);
+    int w=rumh_arg_int(line,w_v,"عرض النافذة");
+    int h=rumh_arg_int(line,h_v,"ارتفاع النافذة");
+    if(w<1||h<1||w>16384||h>16384)
+        rumh_error(line,"أبعاد النافذة خاصها تكون بين 1 و16384.");
+    int slot=-1;
+    for(int i=0;i<GUI_MAX;i++) if(!gui_wins[i].win){ slot=i;break; }
+    if(slot<0) rumh_error(line,"فتحتي نوافذ كثيرة بزاف (الحد 16).");
+    char* t=value_to_string(title);
+    /* SDL_WINDOWPOS_CENTERED, SDL_WINDOW_SHOWN */
+    void* win=p_SDL_CreateWindow(t,0x2FFF0000,0x2FFF0000,w,h,4);
+    free(t);
+    if(!win){ char buf[1024]; snprintf(buf,sizeof buf,
+        "ما قدرتش نفتح النافذة: %s",p_SDL_GetError());
+        rumh_error(line,buf); }
+    /* معجَّل أولاً، والبرمجي احتياط (يخدم بلا شاشة: dummy) */
+    void* ren=p_SDL_CreateRenderer(win,-1,2); /* ACCELERATED */
+    if(!ren) ren=p_SDL_CreateRenderer(win,-1,1); /* SOFTWARE */
+    if(!ren){ char buf[1024]; snprintf(buf,sizeof buf,
+        "ما قدرتش نجهّز رسم النافذة: %s",p_SDL_GetError());
+        p_SDL_DestroyWindow(win); rumh_error(line,buf); }
+    gui_wins[slot].win=win; gui_wins[slot].ren=ren;
+    return v_int(slot+1);
+}
+static Value rumh_gui_clear(int line,Value win,Value color){
+    gui_require(line); int idx=gui_lookup(line,win);
+    gui_set_color(line,idx,color);
+    p_SDL_RenderClear(gui_wins[idx].ren);
+    return v_nil();
+}
+static Value rumh_gui_rect(int line,Value win,Value x_v,Value y_v,
+                           Value w_v,Value h_v,Value color){
+    gui_require(line); int idx=gui_lookup(line,win);
+    GuiRect rc={rumh_arg_int(line,x_v,"موضع المستطيل"),
+                rumh_arg_int(line,y_v,"موضع المستطيل"),
+                rumh_arg_int(line,w_v,"عرض المستطيل"),
+                rumh_arg_int(line,h_v,"ارتفاع المستطيل")};
+    gui_set_color(line,idx,color);
+    p_SDL_RenderFillRect(gui_wins[idx].ren,&rc);
+    return v_nil();
+}
+static Value rumh_gui_line(int line,Value win,Value x1_v,Value y1_v,
+                           Value x2_v,Value y2_v,Value color){
+    gui_require(line); int idx=gui_lookup(line,win);
+    gui_set_color(line,idx,color);
+    p_SDL_RenderDrawLine(gui_wins[idx].ren,
+        rumh_arg_int(line,x1_v,"موضع الخط"),
+        rumh_arg_int(line,y1_v,"موضع الخط"),
+        rumh_arg_int(line,x2_v,"موضع الخط"),
+        rumh_arg_int(line,y2_v,"موضع الخط"));
+    return v_nil();
+}
+static Value rumh_gui_present(int line,Value win){
+    gui_require(line); int idx=gui_lookup(line,win);
+    p_SDL_RenderPresent(gui_wins[idx].ren);
+    return v_nil();
+}
+static Value rumh_gui_close(int line,Value win){
+    gui_require(line); int idx=gui_lookup(line,win);
+    p_SDL_DestroyRenderer(gui_wins[idx].ren);
+    p_SDL_DestroyWindow(gui_wins[idx].win);
+    gui_wins[idx].win=NULL; gui_wins[idx].ren=NULL;
+    return v_nil();
+}
+static Value rumh_gui_delay(int line,Value ms_v){
+    int ms=rumh_arg_int(line,ms_v,"مدة الانتظار");
+    if(ms<=0) return v_nil();
+    if(gui_state==1) p_SDL_Delay((unsigned)ms);
+    else usleep((useconds_t)ms*1000); /* بلا SDL: انتظار عادي */
+    return v_nil();
+}
+/* حدث واحد بلا انتظار: «لاشيء» أو «إغلاق» أو «مفتاح:X» أو
+   «نقر:X:Y» أو «حركة:X:Y». أحداث نوافذ أخرى تُستهلك وتُهمل. */
+static Value rumh_gui_event(int line,Value win){
+    gui_require(line); int idx=gui_lookup(line,win);
+    unsigned my_id=p_SDL_GetWindowID(gui_wins[idx].win);
+    unsigned char ev[64]; /* SDL_Event: 56 بايتاً */
+    while(p_SDL_PollEvent(ev)){
+        unsigned type; memcpy(&type,ev,4);
+        unsigned wid; memcpy(&wid,ev+8,4);
+        if(type==0x100) return v_str("إغلاق"); /* SDL_QUIT */
+        if(wid!=my_id) continue;
+        if(type==0x200){ /* SDL_WINDOWEVENT */
+            if(ev[12]==14) return v_str("إغلاق"); /* CLOSE */
+            continue; }
+        if(type==0x300){ /* SDL_KEYDOWN: keysym.sym عند 20 */
+            int sym; memcpy(&sym,ev+20,4);
+            const char* name=p_SDL_GetKeyName(sym);
+            char buf[128];
+            if(name&&*name) snprintf(buf,sizeof buf,"مفتاح:%s",name);
+            else snprintf(buf,sizeof buf,"مفتاح:%d",sym);
+            return v_str(buf); }
+        if(type==0x401||type==0x400){ /* نقر / حركة: x عند 20، y عند 24 */
+            int x,y; memcpy(&x,ev+20,4); memcpy(&y,ev+24,4);
+            char buf[64]; snprintf(buf,sizeof buf,"%s:%d:%d",
+                type==0x401?"نقر":"حركة",x,y);
+            return v_str(buf); }
+        /* غيرها (رفع مفتاح/زر، عجلة...) نتجاوزه للحدث الموالي */
+    }
+    return v_str("لاشيء");
+}
+
+/* --- تشكيل النص العربي وترتيبه البصري ---
+   أشكال عرض (Presentation Forms-B) للحروف العربية الأساسية
+   وبعض حروف فارسية/مغاربية، مع وصل لا-ألف، وترتيب بصري
+   مبسّط: مقاطع عربية/لاتينية تُعكس عند قاعدة عربية.
+   حدّ صريح: ماشي UAX#9 كاملاً (لا تضمينات متداخلة ولا
+   علامات اتجاه)، والحركات تبقى ملتصقة بحرفها بلا ضبط
+   موضع دقيق، وحروف خارج الجدول تبقى كما هي. */
+/* أشكال العرض: معزول، أخير، أول، وسط */
+static const unsigned rumh_ar_forms[][4]={
+    {0xFE80,0,0,0}, /* U+0621 ء */
+    {0xFE81,0xFE82,0,0}, /* U+0622 آ */
+    {0xFE83,0xFE84,0,0}, /* U+0623 أ */
+    {0xFE85,0xFE86,0,0}, /* U+0624 ؤ */
+    {0xFE87,0xFE88,0,0}, /* U+0625 إ */
+    {0xFE89,0xFE8A,0xFE8B,0xFE8C}, /* U+0626 ئ */
+    {0xFE8D,0xFE8E,0,0}, /* U+0627 ا */
+    {0xFE8F,0xFE90,0xFE91,0xFE92}, /* U+0628 ب */
+    {0xFE93,0xFE94,0,0}, /* U+0629 ة */
+    {0xFE95,0xFE96,0xFE97,0xFE98}, /* U+062A ت */
+    {0xFE99,0xFE9A,0xFE9B,0xFE9C}, /* U+062B ث */
+    {0xFE9D,0xFE9E,0xFE9F,0xFEA0}, /* U+062C ج */
+    {0xFEA1,0xFEA2,0xFEA3,0xFEA4}, /* U+062D ح */
+    {0xFEA5,0xFEA6,0xFEA7,0xFEA8}, /* U+062E خ */
+    {0xFEA9,0xFEAA,0,0}, /* U+062F د */
+    {0xFEAB,0xFEAC,0,0}, /* U+0630 ذ */
+    {0xFEAD,0xFEAE,0,0}, /* U+0631 ر */
+    {0xFEAF,0xFEB0,0,0}, /* U+0632 ز */
+    {0xFEB1,0xFEB2,0xFEB3,0xFEB4}, /* U+0633 س */
+    {0xFEB5,0xFEB6,0xFEB7,0xFEB8}, /* U+0634 ش */
+    {0xFEB9,0xFEBA,0xFEBB,0xFEBC}, /* U+0635 ص */
+    {0xFEBD,0xFEBE,0xFEBF,0xFEC0}, /* U+0636 ض */
+    {0xFEC1,0xFEC2,0xFEC3,0xFEC4}, /* U+0637 ط */
+    {0xFEC5,0xFEC6,0xFEC7,0xFEC8}, /* U+0638 ظ */
+    {0xFEC9,0xFECA,0xFECB,0xFECC}, /* U+0639 ع */
+    {0xFECD,0xFECE,0xFECF,0xFED0}, /* U+063A غ */
+    {0,0,0,0}, /* U+063B ػ */
+    {0,0,0,0}, /* U+063C ؼ */
+    {0,0,0,0}, /* U+063D ؽ */
+    {0,0,0,0}, /* U+063E ؾ */
+    {0,0,0,0}, /* U+063F ؿ */
+    {0,0,0,0}, /* U+0640 ـ */
+    {0xFED1,0xFED2,0xFED3,0xFED4}, /* U+0641 ف */
+    {0xFED5,0xFED6,0xFED7,0xFED8}, /* U+0642 ق */
+    {0xFED9,0xFEDA,0xFEDB,0xFEDC}, /* U+0643 ك */
+    {0xFEDD,0xFEDE,0xFEDF,0xFEE0}, /* U+0644 ل */
+    {0xFEE1,0xFEE2,0xFEE3,0xFEE4}, /* U+0645 م */
+    {0xFEE5,0xFEE6,0xFEE7,0xFEE8}, /* U+0646 ن */
+    {0xFEE9,0xFEEA,0xFEEB,0xFEEC}, /* U+0647 ه */
+    {0xFEED,0xFEEE,0,0}, /* U+0648 و */
+    {0xFEEF,0xFEF0,0,0}, /* U+0649 ى */
+    {0xFEF1,0xFEF2,0xFEF3,0xFEF4}, /* U+064A ي */
+};
+static const struct{unsigned base;unsigned f[4];} rumh_ar_extra[]={
+    {0x067E,{0xFB56,0xFB57,0xFB58,0xFB59}}, /* پ */
+    {0x0686,{0xFB7A,0xFB7B,0xFB7C,0xFB7D}}, /* چ */
+    {0x06A4,{0xFB6A,0xFB6B,0xFB6C,0xFB6D}}, /* ڤ */
+    {0x06A9,{0xFB8E,0xFB8F,0xFB90,0xFB91}}, /* ک */
+    {0x06AF,{0xFB92,0xFB93,0xFB94,0xFB95}}, /* گ */
+    {0x06CC,{0xFBFC,0xFBFD,0xFBFE,0xFBFF}}, /* ی */
+};
+static const unsigned* rumh_ar_form(unsigned cp){
+    if(cp>=0x621&&cp<=0x64A) return rumh_ar_forms[cp-0x621];
+    for(size_t i=0;i<sizeof rumh_ar_extra/sizeof rumh_ar_extra[0];i++)
+        if(rumh_ar_extra[i].base==cp) return rumh_ar_extra[i].f;
+    return NULL;
+}
+static int rumh_ar_mark(unsigned cp){
+    return (cp>=0x64B&&cp<=0x65F)||cp==0x670
+        ||(cp>=0x6D6&&cp<=0x6DC)||(cp>=0x6DF&&cp<=0x6E4)
+        ||cp==0x6E7||cp==0x6E8||(cp>=0x6EA&&cp<=0x6ED);
+}
+static int rumh_ar_can_back(unsigned cp){
+    if(cp==0x640||cp==0x200D) return 1; /* تطويل / وصل */
+    const unsigned* f=rumh_ar_form(cp);
+    return f&&f[1]!=0;
+}
+static int rumh_ar_can_fwd(unsigned cp){
+    if(cp==0x640||cp==0x200D) return 1;
+    const unsigned* f=rumh_ar_form(cp);
+    return f&&f[2]!=0;
+}
+/* يشكّل مقطعاً عربياً منطقياً [a,b) ويرجع وحدات بصرية معكوسة
+   في out (كل وحدة: حرف مشكّل + حركاته)؛ يرجع عدد الرموز. */
+static int rumh_shape_rtl_run(const unsigned* cps,int a,int b,
+                              unsigned* out){
+    /* وحدات منطقية أولاً: حدودها في starts، ورموزها في tmp */
+    unsigned* tmp=malloc(sizeof(unsigned)*((b-a)*2+2));
+    int* starts=malloc(sizeof(int)*((b-a)+2));
+    int tn=0,units=0;
+    for(int i=a;i<b;i++){
+        unsigned cp=cps[i];
+        if(cp==0x200C||cp==0x200D) continue; /* كسر/وصل: بلا رسم */
+        if(rumh_ar_mark(cp)&&units>0){ tmp[tn++]=cp; continue; }
+        /* جيران الوصل متجاوزين الحركات، واقفين عند كسر الوصل */
+        int join_prev=0,join_next=0;
+        for(int j=i-1;j>=a;j--){
+            if(rumh_ar_mark(cps[j])) continue;
+            if(cps[j]==0x200C) break;
+            join_prev=rumh_ar_can_fwd(cps[j])
+                      &&rumh_ar_can_back(cp);
+            break; }
+        int next_i=-1;
+        for(int j=i+1;j<b;j++){
+            if(rumh_ar_mark(cps[j])) continue;
+            if(cps[j]==0x200C) break;
+            next_i=j; break; }
+        if(next_i>=0)
+            join_next=rumh_ar_can_fwd(cp)
+                      &&rumh_ar_can_back(cps[next_i]);
+        starts[units++]=tn;
+        /* لا-ألف: ل + ا/آ/أ/إ في رمز واحد */
+        if(cp==0x644&&next_i>=0&&(cps[next_i]==0x627
+           ||cps[next_i]==0x622||cps[next_i]==0x623
+           ||cps[next_i]==0x625)){
+            unsigned lig=cps[next_i]==0x627?(join_prev?0xFEFC:0xFEFB)
+                :cps[next_i]==0x622?(join_prev?0xFEF6:0xFEF5)
+                :cps[next_i]==0x623?(join_prev?0xFEF8:0xFEF7)
+                :(join_prev?0xFEFA:0xFEF9);
+            tmp[tn++]=lig;
+            for(int j=i+1;j<next_i;j++) tmp[tn++]=cps[j];
+            i=next_i; /* حركات الألف تلتصق بالوحدة في الدورة الجاية */
+            continue; }
+        const unsigned* f=rumh_ar_form(cp);
+        unsigned shaped=cp;
+        if(f){
+            int form=join_prev&&join_next?3:join_prev?1:join_next?2:0;
+            shaped=f[form]?f[form]:(f[0]?f[0]:cp); }
+        tmp[tn++]=shaped;
+    }
+    starts[units]=tn;
+    int on=0;
+    for(int u=units-1;u>=0;u--)
+        for(int k=starts[u];k<starts[u+1];k++) out[on++]=tmp[k];
+    free(tmp); free(starts);
+    return on;
+}
+/* نص منطقي -> رموز بصرية جاهزة للرسم من اليسار لليمين */
+static unsigned* rumh_shape_visual(const char* text,int* out_n){
+    int cap=64,n=0; unsigned* cps=malloc(cap*sizeof(unsigned));
+    for(const unsigned char* p=(const unsigned char*)text;*p;){
+        int adv; unsigned cp=utf8_decode(p,&adv); p+=adv;
+        if(n>=cap){ cap*=2; cps=realloc(cps,cap*sizeof(unsigned)); }
+        cps[n++]=cp; }
+    /* تصنيف: 1 عربي قوي، 2 لاتيني/رقم قوي، 0 محايد */
+    int* cls=malloc(sizeof(int)*(n?n:1));
+    int base=2;
+    for(int i=0;i<n;i++){ unsigned cp=cps[i];
+        if((cp>=0x600&&cp<=0x6FF&&!(cp>=0x660&&cp<=0x669)
+            &&!(cp>=0x6F0&&cp<=0x6F9))
+           ||(cp>=0x750&&cp<=0x77F)||(cp>=0x8A0&&cp<=0x8FF)
+           ||(cp>=0xFB50&&cp<=0xFDFF)||(cp>=0xFE70&&cp<=0xFEFF))
+            cls[i]=1;
+        else if((cp>='0'&&cp<='9')||(cp>='A'&&cp<='Z')
+                ||(cp>='a'&&cp<='z')||cp>=0xC0
+                ||(cp>=0x660&&cp<=0x669)||(cp>=0x6F0&&cp<=0x6F9))
+            cls[i]=2;
+        else cls[i]=0;
+        if(base==2&&cls[i]==1&&i==0) base=1;
+    }
+    /* القاعدة: أول حرف قوي */
+    for(int i=0;i<n;i++) if(cls[i]){ base=cls[i]; break; }
+    for(int i=0;i<n;i++) if(!cls[i]){
+        int prev=0,next=0;
+        for(int j=i-1;j>=0;j--) if(cls[j]){ prev=cls[j]; break; }
+        for(int j=i+1;j<n;j++) if(cls[j]){ next=cls[j]; break; }
+        cls[i]=(prev&&prev==next)?prev:base; }
+    unsigned* out=malloc(sizeof(unsigned)*(n*2+2));
+    int on=0;
+    /* مقاطع متجانسة، تُعكس ترتيبها عند قاعدة عربية */
+    int runs=0; int* rb=malloc(sizeof(int)*(n+2));
+    for(int i=0;i<n;i++) if(i==0||cls[i]!=cls[i-1]) rb[runs++]=i;
+    rb[runs]=n;
+    for(int r=0;r<runs;r++){
+        int idx=base==1?runs-1-r:r;
+        int a=rb[idx],b=rb[idx+1];
+        if(cls[a]==1) on+=rumh_shape_rtl_run(cps,a,b,out+on);
+        else for(int i=a;i<b;i++) out[on++]=cps[i];
+    }
+    free(cps); free(cls); free(rb);
+    *out_n=on;
+    return out;
+}
+static Value rumh_gui_shape(int line,Value text_v){
+    (void)line;
+    char* text=value_to_string(text_v);
+    int n; unsigned* cps=rumh_shape_visual(text,&n);
+    free(text);
+    char* buf=malloc((size_t)n*4+1); int len=0;
+    for(int i=0;i<n;i++) len+=utf8_encode(cps[i],buf+len);
+    buf[len]=0; free(cps);
+    return v_str_own(buf);
+}
+
+/* نص بـFreeType بـdlopen. إزاحات بنى FreeType ثابتة في ABI
+   (تُحقَّق من freetype.h): FT_FaceRec.glyph عند 152، وفي
+   FT_GlyphSlotRec: advance عند 128 وbitmap عند 152 و
+   bitmap_left عند 192 وbitmap_top عند 196؛ وفي FT_Bitmap:
+   rows ‏0 وwidth ‏4 وpitch ‏8 وbuffer ‏16 وpixel_mode ‏26. */
+static void* ft_lib; static void* ft_face; static int ft_state;
+static int (*p_FT_Init_FreeType)(void**);
+static int (*p_FT_New_Face)(void*,const char*,long,void**);
+static int (*p_FT_Set_Pixel_Sizes)(void*,unsigned,unsigned);
+static int (*p_FT_Load_Char)(void*,unsigned long,int);
+static char ft_font_path[1024]; static int ft_font_score;
+static void ft_scan_fonts(const char* dir,int depth){
+    if(depth>4) return;
+    DIR* d=opendir(dir); if(!d) return;
+    struct dirent* e;
+    while((e=readdir(d))!=NULL){
+        if(e->d_name[0]=='.') continue;
+        char path[1024];
+        if(snprintf(path,sizeof path,"%s/%s",dir,e->d_name)>=(int)sizeof path)
+            continue;
+        struct stat st;
+        if(stat(path,&st)!=0) continue;
+        if(S_ISDIR(st.st_mode)){ ft_scan_fonts(path,depth+1); continue; }
+        const char* n=e->d_name;
+        size_t ln=strlen(n);
+        if(ln<4||(strcmp(n+ln-4,".ttf")&&strcmp(n+ln-4,".otf")))
+            continue;
+        int score;
+        if(strstr(n,"NotoSansArabic")) score=0;
+        else if(strstr(n,"NotoNaskhArabic")) score=100;
+        else if(strstr(n,"DejaVuSans")&&!strstr(n,"Mono")
+                &&!strstr(n,"Condensed")) score=200;
+        else continue;
+        if(!strstr(n,"Regular")&&strcmp(n,"DejaVuSans.ttf")) score+=10;
+        if(strstr(n,"Bold")||strstr(n,"Oblique")) score+=5;
+        if(score<ft_font_score){
+            ft_font_score=score;
+            snprintf(ft_font_path,sizeof ft_font_path,"%s",path); }
+    }
+    closedir(d);
+}
+static void ft_require(int line){
+    if(ft_state==1) return;
+    if(is_static_executable())
+        rumh_error(line,"رسم النص ما خدامش في ملف تنفيذي ثابت: خاصو dlopen ومكتبة FreeType.");
+    ft_lib=dlopen("libfreetype.so.6",RTLD_NOW);
+    if(!ft_lib)
+        rumh_error(line,"رسم النص خاصو مكتبة FreeType (libfreetype.so.6) وما لقيناهاش في هاد الجهاز.");
+    p_FT_Init_FreeType=dlsym(ft_lib,"FT_Init_FreeType");
+    p_FT_New_Face=dlsym(ft_lib,"FT_New_Face");
+    p_FT_Set_Pixel_Sizes=dlsym(ft_lib,"FT_Set_Pixel_Sizes");
+    p_FT_Load_Char=dlsym(ft_lib,"FT_Load_Char");
+    if(!p_FT_Init_FreeType||!p_FT_New_Face||!p_FT_Set_Pixel_Sizes
+       ||!p_FT_Load_Char)
+        rumh_error(line,"مكتبة FreeType في هاد الجهاز ناقصاها دوال رسم النص.");
+    const char* env_font=getenv("RUMH_FONT");
+    if(env_font&&*env_font)
+        snprintf(ft_font_path,sizeof ft_font_path,"%s",env_font);
+    else{ ft_font_score=1<<30; ft_font_path[0]=0;
+        ft_scan_fonts("/usr/share/fonts",0); }
+    if(!ft_font_path[0])
+        rumh_error(line,"ما لقينا حتى خط في /usr/share/fonts (خاص NotoSansArabic أو NotoNaskhArabic أو DejaVuSans، أو عيّن RUMH_FONT).");
+    void* lib=NULL;
+    if(p_FT_Init_FreeType(&lib)!=0
+       ||p_FT_New_Face(lib,ft_font_path,0,&ft_face)!=0
+       ||p_FT_Set_Pixel_Sizes(ft_face,0,24)!=0)
+        rumh_error(line,"ما قدرتش نفتح خط رسم النص.");
+    ft_state=1;
+}
+/* (x,y) هي الزاوية العليا اليسرى لكتلة النص، الحجم ~24px.
+   النص يُشكَّل ويُرتَّب بصرياً قبل الرسم. */
+static Value rumh_gui_text(int line,Value win,Value text_v,
+                           Value x_v,Value y_v,Value color){
+    gui_require(line); int idx=gui_lookup(line,win);
+    ft_require(line);
+    int x=rumh_arg_int(line,x_v,"موضع النص");
+    int y=rumh_arg_int(line,y_v,"موضع النص");
+    int r,g,b; rumh_parse_color(line,color,&r,&g,&b);
+    char* text=value_to_string(text_v);
+    int n; unsigned* cps=rumh_shape_visual(text,&n);
+    free(text);
+    void* ren=gui_wins[idx].ren;
+    if(p_SDL_SetRenderDrawBlendMode)
+        p_SDL_SetRenderDrawBlendMode(ren,1); /* SDL_BLENDMODE_BLEND */
+    int baseline=y+20;
+    /* الرموز بصرية الترتيب: تُرسم من اليسار لليمين كما هي */
+    int cursor=x;
+    for(int i=0;i<n;i++){
+        if(p_FT_Load_Char(ft_face,cps[i],4)!=0) continue;
+        char* slot=*(char**)((char*)ft_face+152);
+        long adv_x; memcpy(&adv_x,slot+128,8);
+        int adv=(int)(adv_x>>6);
+        unsigned rows,width; int pitch,left,top;
+        unsigned char* buffer; unsigned char pixel_mode;
+        memcpy(&rows,slot+152,4); memcpy(&width,slot+156,4);
+        memcpy(&pitch,slot+160,4);
+        memcpy(&buffer,slot+168,sizeof buffer);
+        pixel_mode=(unsigned char)slot[152+26];
+        memcpy(&left,slot+192,4); memcpy(&top,slot+196,4);
+        if(buffer) for(unsigned row=0;row<rows;row++){
+            const unsigned char* src=buffer+(long)row*pitch;
+            for(unsigned col=0;col<width;col++){
+                int alpha;
+                if(pixel_mode==2) alpha=src[col]; /* GRAY */
+                else if(pixel_mode==1) /* MONO */
+                    alpha=(src[col>>3]>>(7-(col&7)))&1?255:0;
+                else alpha=0;
+                if(!alpha) continue;
+                p_SDL_SetRenderDrawColor(ren,(unsigned char)r,
+                    (unsigned char)g,(unsigned char)b,
+                    (unsigned char)alpha);
+                p_SDL_RenderDrawPoint(ren,cursor+left+(int)col,
+                    baseline-top+(int)row); } }
+        cursor+=adv;
+    }
+    free(cps);
+    return v_nil();
+}
+
+/* --- الصور: PPM وBMP بـC خالص --- */
+#define IMG_MAX_DIM 4096
+static Value img_make_card(int line,int w,int h,Value pixels){
+    return rumh_card(line,3,"العرض",v_int(w),"الارتفاع",v_int(h),
+                     "النقاط",pixels);
+}
+static Value img_pixel(int line,int r,int g,int b){
+    return rumh_list(line,3,v_int(r),v_int(g),v_int(b));
+}
+static void img_check_dims(int line,long long w,long long h){
+    if(w<1||h<1||w>IMG_MAX_DIM||h>IMG_MAX_DIM)
+        rumh_error(line,"أبعاد الصورة خاصها تكون بين 1 و4096 في كل جهة.");
+}
+/* فكّ بطاقة صورة مع التحقق؛ يرجع قائمة النقاط */
+static Value img_unpack(int line,Value img,int* w,int* h){
+    if(img.type!=6&&img.type!=7)
+        rumh_error(line,"الصورة خاصها تكون بطاقة فيها العرض والارتفاع والنقاط.");
+    Value wv,hv,pv;
+    if(!map_get(img.map,"العرض",&wv)||!map_get(img.map,"الارتفاع",&hv)
+       ||!map_get(img.map,"النقاط",&pv)||!is_num(wv)||!is_num(hv)
+       ||pv.type!=5)
+        rumh_error(line,"بطاقة الصورة ناقصاها العرض أو الارتفاع أو النقاط.");
+    long long W=(long long)as_double(wv),H=(long long)as_double(hv);
+    img_check_dims(line,W,H);
+    if((long long)pv.list->len!=W*H)
+        rumh_error(line,"عدد نقاط الصورة ما كيطابقش العرض في الارتفاع.");
+    *w=(int)W; *h=(int)H;
+    return pv;
+}
+static void img_pixel_rgb(int line,Value px,int* r,int* g,int* b){
+    if(px.type!=5||px.list->len<3||!is_num(px.list->items[0])
+       ||!is_num(px.list->items[1])||!is_num(px.list->items[2]))
+        rumh_error(line,"كل نقطة في الصورة خاصها تكون قائمة [أحمر، أخضر، أزرق] بأعداد.");
+    int v[3];
+    for(int i=0;i<3;i++){ v[i]=(int)as_double(px.list->items[i]);
+        if(v[i]<0)v[i]=0;
+        if(v[i]>255)v[i]=255; }
+    *r=v[0];*g=v[1];*b=v[2];
+}
+static unsigned char* img_read_all(int line,const char* path,size_t* len){
+    FILE* f=fopen(path,"rb");
+    if(!f) rumh_error(line,"الملف ما كاينش أو ما تقراش. تأكد من المسار.");
+    size_t cap=1<<16,n=0; unsigned char* buf=malloc(cap);
+    for(;;){ if(n==cap){ cap*=2; buf=realloc(buf,cap); }
+        size_t got=fread(buf+n,1,cap-n,f); n+=got;
+        if(got==0) break; }
+    fclose(f); *len=n; return buf;
+}
+static Value img_read_ppm(int line,unsigned char* buf,size_t len){
+    int binary=buf[1]=='6';
+    size_t pos=2; long vals[3]; int got=0;
+    while(got<3){
+        while(pos<len&&(buf[pos]==' '||buf[pos]=='\t'||buf[pos]=='\n'
+              ||buf[pos]=='\r')) pos++;
+        if(pos<len&&buf[pos]=='#'){
+            while(pos<len&&buf[pos]!='\n') pos++;
+            continue; }
+        if(pos>=len||!isdigit(buf[pos]))
+            rumh_error(line,"ترويسة PPM ما مفهوماش.");
+        long v=0;
+        while(pos<len&&isdigit(buf[pos])) v=v*10+(buf[pos++]-'0');
+        vals[got++]=v; }
+    long w=vals[0],h=vals[1],maxval=vals[2];
+    img_check_dims(line,w,h);
+    if(maxval<1||maxval>65535)
+        rumh_error(line,"قيمة اللون القصوى في PPM ما صالحاش.");
+    Value pixels=rumh_list(line,0);
+    if(binary){
+        if(pos<len&&(buf[pos]==' '||buf[pos]=='\t'||buf[pos]=='\n'
+           ||buf[pos]=='\r')) pos++; /* فاصل واحد بعد الترويسة */
+        int bytes=maxval>255?2:1;
+        if(len-pos<(size_t)w*h*3*bytes)
+            rumh_error(line,"ملف PPM مقطوع: النقاط ناقصة.");
+        for(long i=0;i<w*h;i++){ int c[3];
+            for(int j=0;j<3;j++){ long v=bytes==1?buf[pos]
+                :((long)buf[pos]<<8)|buf[pos+1]; pos+=bytes;
+                c[j]=(int)(v*255/maxval); }
+            list_push(&pixels,img_pixel(line,c[0],c[1],c[2])); }
+    }else{
+        for(long i=0;i<w*h;i++){ int c[3];
+            for(int j=0;j<3;j++){
+                while(pos<len&&!(isdigit(buf[pos]))) pos++;
+                if(pos>=len)
+                    rumh_error(line,"ملف PPM مقطوع: النقاط ناقصة.");
+                long v=0;
+                while(pos<len&&isdigit(buf[pos]))
+                    v=v*10+(buf[pos++]-'0');
+                c[j]=(int)(v*255/maxval); }
+            list_push(&pixels,img_pixel(line,c[0],c[1],c[2])); }
+    }
+    return img_make_card(line,(int)w,(int)h,pixels);
+}
+static unsigned img_le16(const unsigned char* p){
+    return p[0]|((unsigned)p[1]<<8); }
+static unsigned long img_le32(const unsigned char* p){
+    return p[0]|((unsigned long)p[1]<<8)|((unsigned long)p[2]<<16)
+        |((unsigned long)p[3]<<24); }
+static Value img_read_bmp(int line,unsigned char* buf,size_t len){
+    if(len<54) rumh_error(line,"ملف BMP قصير بزاف وما صالحش.");
+    unsigned long data_off=img_le32(buf+10);
+    unsigned long dib=img_le32(buf+14);
+    if(dib<40) rumh_error(line,"صيغة BMP هادي قديمة وما مدعوماش.");
+    long w=(long)(int)img_le32(buf+18);
+    long h_signed=(long)(int)img_le32(buf+22);
+    unsigned planes=img_le16(buf+26),bpp=img_le16(buf+28);
+    unsigned long compression=img_le32(buf+30);
+    if(planes!=1||(bpp!=24&&bpp!=32)||compression!=0)
+        rumh_error(line,"BMP المدعوم هو 24 أو 32 بت بلا ضغط فقط.");
+    int top_down=h_signed<0;
+    long h=top_down?-h_signed:h_signed;
+    img_check_dims(line,w,h);
+    size_t stride=((size_t)w*bpp+31)/32*4;
+    if(data_off+stride*(size_t)h>len)
+        rumh_error(line,"ملف BMP مقطوع: النقاط ناقصة.");
+    Value pixels=rumh_list(line,0);
+    for(long row=0;row<h;row++){
+        long src_row=top_down?row:(h-1-row);
+        const unsigned char* p=buf+data_off+src_row*stride;
+        for(long col=0;col<w;col++){
+            const unsigned char* px=p+col*(bpp/8); /* BGR(A) */
+            list_push(&pixels,img_pixel(line,px[2],px[1],px[0])); } }
+    return img_make_card(line,(int)w,(int)h,pixels);
+}
+static Value img_read_png(int line,unsigned char* buf,size_t len);
+static Value img_write_png(int line,int w,int h,Value pixels,FILE* f);
+static Value img_read_jpeg(int line,unsigned char* buf,size_t len);
+static Value rumh_img_read(int line,Value path_v){
+    char* path=value_to_string(path_v);
+    size_t len; unsigned char* buf=img_read_all(line,path,&len);
+    free(path);
+    Value r;
+    if(len>=2&&buf[0]=='P'&&(buf[1]=='6'||buf[1]=='3'))
+        r=img_read_ppm(line,buf,len);
+    else if(len>=2&&buf[0]=='B'&&buf[1]=='M')
+        r=img_read_bmp(line,buf,len);
+    else if(len>=4&&buf[0]==137&&buf[1]=='P'&&buf[2]=='N'&&buf[3]=='G')
+        r=img_read_png(line,buf,len);
+    else if(len>=2&&buf[0]==0xFF&&buf[1]==0xD8)
+        r=img_read_jpeg(line,buf,len);
+    else{ free(buf);
+        rumh_error(line,"صيغة الصورة ما مدعوماش: المدعوم PPM (P6/P3) وBMP وPNG وJPEG فقط.");
+        return v_nil(); }
+    free(buf);
+    return r;
+}
+static int img_has_ext(const char* path,const char* ext){
+    size_t lp=strlen(path),le=strlen(ext);
+    if(lp<le) return 0;
+    for(size_t i=0;i<le;i++)
+        if(tolower((unsigned char)path[lp-le+i])!=ext[i]) return 0;
+    return 1;
+}
+static void img_put_le16(FILE* f,unsigned v){
+    fputc(v&255,f); fputc((v>>8)&255,f); }
+static void img_put_le32(FILE* f,unsigned long v){
+    fputc(v&255,f); fputc((v>>8)&255,f);
+    fputc((v>>16)&255,f); fputc((v>>24)&255,f); }
+static Value rumh_img_write(int line,Value img,Value path_v){
+    int w,h; Value pixels=img_unpack(line,img,&w,&h);
+    char* path=value_to_string(path_v);
+    int ppm=img_has_ext(path,".ppm"),bmp=img_has_ext(path,".bmp"),
+        png=img_has_ext(path,".png");
+    if(!ppm&&!bmp&&!png){ free(path);
+        rumh_error(line,"امتداد ملف الصورة خاصو يكون .ppm أو .bmp أو .png."); }
+    FILE* f=fopen(path,"wb"); free(path);
+    if(!f) rumh_error(line,"ما قدرتش نكتب ملف الصورة. تأكد من المسار.");
+    if(png){
+        img_write_png(line,w,h,pixels,f);
+    }else if(ppm){
+        fprintf(f,"P6\n%d %d\n255\n",w,h);
+        for(int i=0;i<w*h;i++){ int r,g,b;
+            img_pixel_rgb(line,pixels.list->items[i],&r,&g,&b);
+            fputc(r,f); fputc(g,f); fputc(b,f); }
+    }else{
+        size_t stride=((size_t)w*24+31)/32*4;
+        unsigned long img_size=(unsigned long)(stride*h);
+        fputs("BM",f); img_put_le32(f,54+img_size);
+        img_put_le32(f,0); img_put_le32(f,54);
+        img_put_le32(f,40); img_put_le32(f,(unsigned long)w);
+        img_put_le32(f,(unsigned long)h);
+        img_put_le16(f,1); img_put_le16(f,24);
+        img_put_le32(f,0); img_put_le32(f,img_size);
+        img_put_le32(f,2835); img_put_le32(f,2835);
+        img_put_le32(f,0); img_put_le32(f,0);
+        for(int row=h-1;row>=0;row--){ size_t written=0;
+            for(int col=0;col<w;col++){ int r,g,b;
+                img_pixel_rgb(line,pixels.list->items[row*w+col],
+                              &r,&g,&b);
+                fputc(b,f); fputc(g,f); fputc(r,f); written+=3; }
+            while(written++<stride) fputc(0,f); }
+    }
+    if(fclose(f)!=0) rumh_error(line,"ما قدرتش نكمل كتابة ملف الصورة.");
+    return v_nil();
+}
+static Value rumh_img_create(int line,Value w_v,Value h_v,Value color){
+    int w=rumh_arg_int(line,w_v,"عرض الصورة");
+    int h=rumh_arg_int(line,h_v,"ارتفاع الصورة");
+    img_check_dims(line,w,h);
+    int r,g,b; rumh_parse_color(line,color,&r,&g,&b);
+    Value pixels=rumh_list(line,0);
+    for(int i=0;i<w*h;i++) list_push(&pixels,img_pixel(line,r,g,b));
+    return img_make_card(line,w,h,pixels);
+}
+static Value rumh_img_gray(int line,Value img){
+    int w,h; Value pixels=img_unpack(line,img,&w,&h);
+    Value out=rumh_list(line,0);
+    for(int i=0;i<w*h;i++){ int r,g,b;
+        img_pixel_rgb(line,pixels.list->items[i],&r,&g,&b);
+        int lum=(299*r+587*g+114*b+500)/1000;
+        list_push(&out,img_pixel(line,lum,lum,lum)); }
+    return img_make_card(line,w,h,out);
+}
+static Value rumh_img_resize(int line,Value img,Value w_v,Value h_v){
+    int w,h; Value pixels=img_unpack(line,img,&w,&h);
+    int nw=rumh_arg_int(line,w_v,"عرض الصورة الجديد");
+    int nh=rumh_arg_int(line,h_v,"ارتفاع الصورة الجديد");
+    img_check_dims(line,nw,nh);
+    Value out=rumh_list(line,0);
+    for(int y=0;y<nh;y++) for(int x=0;x<nw;x++){
+        int sx=(int)((long long)x*w/nw),sy=(int)((long long)y*h/nh);
+        int r,g,b;
+        img_pixel_rgb(line,pixels.list->items[sy*w+sx],&r,&g,&b);
+        list_push(&out,img_pixel(line,r,g,b)); }
+    return img_make_card(line,nw,nh,out);
+}
+
+/* --- PNG: zlib بـdlopen (libz.so.1)، بلا اعتماد ربط ---
+   قراءة: أنواع لون 0/2/3/4/6، عمق 8 و16 (يُؤخذ البايت
+   الأعلى)، و1/2/4 للرمادي واللوحة؛ فلاتر الصفوف الخمسة؛
+   الشفافية تُركَّب على أبيض. حدّ: لا تشابك Adam7.
+   كتابة: RGB بعمق 8. غياب libz أو البناء الثابت خطأ عربي. */
+static void* png_zlib; static int png_zlib_state;
+static int (*p_z_uncompress)(unsigned char*,unsigned long*,
+                             const unsigned char*,unsigned long);
+static int (*p_z_compress2)(unsigned char*,unsigned long*,
+                            const unsigned char*,unsigned long,int);
+static unsigned long (*p_z_compressBound)(unsigned long);
+static unsigned long (*p_z_crc32)(unsigned long,const unsigned char*,
+                                  unsigned);
+static void png_require_zlib(int line){
+    if(png_zlib_state==1) return;
+    if(is_static_executable())
+        rumh_error(line,"PNG ما خدامش في ملف تنفيذي ثابت: خاصو dlopen ومكتبة zlib.");
+    png_zlib=dlopen("libz.so.1",RTLD_NOW);
+    if(!png_zlib) png_zlib=dlopen("libz.so",RTLD_NOW);
+    if(!png_zlib)
+        rumh_error(line,"ما لقيناش مكتبة zlib (libz.so.1) اللازمة لـPNG في هاد الجهاز.");
+    p_z_uncompress=dlsym(png_zlib,"uncompress");
+    p_z_compress2=dlsym(png_zlib,"compress2");
+    p_z_compressBound=dlsym(png_zlib,"compressBound");
+    p_z_crc32=dlsym(png_zlib,"crc32");
+    if(!p_z_uncompress||!p_z_compress2||!p_z_compressBound||!p_z_crc32)
+        rumh_error(line,"مكتبة zlib في هاد الجهاز ناقصاها دوال PNG.");
+    png_zlib_state=1;
+}
+static unsigned long png_be32(const unsigned char* p){
+    return ((unsigned long)p[0]<<24)|((unsigned long)p[1]<<16)
+        |((unsigned long)p[2]<<8)|p[3]; }
+static int png_paeth(int a,int b,int c){
+    int p=a+b-c,pa=abs(p-a),pb=abs(p-b),pc=abs(p-c);
+    return pa<=pb&&pa<=pc?a:pb<=pc?b:c; }
+static Value img_read_png(int line,unsigned char* buf,size_t len){
+    png_require_zlib(line);
+    static const unsigned char sig[8]={137,80,78,71,13,10,26,10};
+    if(len<8||memcmp(buf,sig,8))
+        rumh_error(line,"هاد الملف ما شي PNG صالح (التوقيع غلط).");
+    long w=0,h=0; int depth=0,ctype=-1,interlace=0,have_ihdr=0;
+    unsigned char palette[256][3]; int palette_n=0;
+    unsigned char* idat=NULL; size_t idat_len=0,idat_cap=0;
+    size_t pos=8;
+    while(pos+12<=len){
+        unsigned long clen=png_be32(buf+pos);
+        const unsigned char* type=buf+pos+4;
+        if(pos+12+clen>len){ free(idat);
+            rumh_error(line,"ملف PNG مقطوع: قطعة ناقصة."); }
+        const unsigned char* data=buf+pos+8;
+        if(!memcmp(type,"IHDR",4)&&clen>=13){
+            w=(long)png_be32(data); h=(long)png_be32(data+4);
+            depth=data[8]; ctype=data[9]; interlace=data[12];
+            have_ihdr=1; }
+        else if(!memcmp(type,"PLTE",4)){
+            palette_n=(int)(clen/3);
+            if(palette_n>256) palette_n=256;
+            memcpy(palette,data,(size_t)palette_n*3); }
+        else if(!memcmp(type,"IDAT",4)){
+            if(idat_len+clen>idat_cap){
+                idat_cap=(idat_len+clen)*2+64;
+                idat=realloc(idat,idat_cap); }
+            memcpy(idat+idat_len,data,clen); idat_len+=clen; }
+        else if(!memcmp(type,"IEND",4)) break;
+        pos+=12+clen; }
+    if(!have_ihdr||!idat_len){ free(idat);
+        rumh_error(line,"ملف PNG ناقصاه الترويسة أو البيانات."); }
+    img_check_dims(line,w,h);
+    if(interlace){ free(idat);
+        rumh_error(line,"PNG المتشابك (Adam7) ما مدعومش بعد: احفظه بلا تشابك."); }
+    int channels=ctype==0?1:ctype==2?3:ctype==3?1:ctype==4?2
+                :ctype==6?4:-1;
+    int depth_ok=channels>0&&((ctype==0||ctype==3)
+        ?(depth==1||depth==2||depth==4||depth==8||depth==16)
+        :(depth==8||depth==16));
+    if(!depth_ok){ free(idat);
+        rumh_error(line,"نوع لون أو عمق PNG هادا ما مدعومش."); }
+    if(ctype==3&&!palette_n){ free(idat);
+        rumh_error(line,"PNG باللوحة ناقصاه اللوحة (PLTE)."); }
+    size_t row_bytes=((size_t)w*channels*depth+7)/8;
+    unsigned long raw_len=(unsigned long)((row_bytes+1)*(size_t)h);
+    unsigned char* raw=malloc(raw_len);
+    unsigned long got=raw_len;
+    int zr=p_z_uncompress(raw,&got,idat,idat_len);
+    free(idat);
+    if(zr!=0||got!=raw_len){ free(raw);
+        rumh_error(line,"بيانات PNG المضغوطة ما تفكّاتش: الملف فاسد؟"); }
+    /* فك فلاتر الصفوف في المكان نفسه */
+    size_t bpp=(size_t)((channels*depth+7)/8); /* بايتات لكل نقطة */
+    for(long y=0;y<h;y++){
+        unsigned char* row=raw+(size_t)y*(row_bytes+1);
+        int filter=row[0]; unsigned char* cur=row+1;
+        unsigned char* prev=y?raw+(size_t)(y-1)*(row_bytes+1)+1:NULL;
+        if(filter>4){ free(raw);
+            rumh_error(line,"فلتر صف PNG ما معروفش."); }
+        for(size_t i=0;i<row_bytes;i++){
+            int a=i>=bpp?cur[i-bpp]:0;
+            int b=prev?prev[i]:0;
+            int c=(prev&&i>=bpp)?prev[i-bpp]:0;
+            int v=cur[i];
+            if(filter==1) v+=a;
+            else if(filter==2) v+=b;
+            else if(filter==3) v+=(a+b)/2;
+            else if(filter==4) v+=png_paeth(a,b,c);
+            cur[i]=(unsigned char)(v&255); } }
+    Value pixels=rumh_list(line,0);
+    for(long y=0;y<h;y++){
+        const unsigned char* row=raw+(size_t)y*(row_bytes+1)+1;
+        for(long x=0;x<w;x++){
+            int comp[4]={0,0,0,255};
+            if(depth==16){
+                const unsigned char* px=row+((size_t)x*channels)*2;
+                for(int k=0;k<channels;k++) comp[k]=px[k*2]; }
+            else if(depth==8){
+                const unsigned char* px=row+(size_t)x*channels;
+                for(int k=0;k<channels;k++) comp[k]=px[k]; }
+            else{ /* 1/2/4 بت: قيمة واحدة لكل نقطة */
+                size_t bit=(size_t)x*depth;
+                int v=(row[bit/8]>>(8-depth-(bit%8)))
+                      &((1<<depth)-1);
+                comp[0]=ctype==3?v:v*255/((1<<depth)-1); }
+            int r,g,b;
+            if(ctype==3){
+                if(comp[0]>=palette_n){ free(raw);
+                    rumh_error(line,"مؤشر لون PNG خارج اللوحة."); }
+                r=palette[comp[0]][0]; g=palette[comp[0]][1];
+                b=palette[comp[0]][2]; }
+            else if(ctype==0){ r=g=b=comp[0]; }
+            else if(ctype==4){ /* رمادي+شفافية على أبيض */
+                int a=comp[1];
+                r=g=b=(comp[0]*a+255*(255-a))/255; }
+            else if(ctype==6){ /* RGBA على أبيض */
+                int a=comp[3];
+                r=(comp[0]*a+255*(255-a))/255;
+                g=(comp[1]*a+255*(255-a))/255;
+                b=(comp[2]*a+255*(255-a))/255; }
+            else{ r=comp[0]; g=comp[1]; b=comp[2]; }
+            list_push(&pixels,img_pixel(line,r,g,b)); } }
+    free(raw);
+    return img_make_card(line,(int)w,(int)h,pixels);
+}
+static void png_put_be32(FILE* f,unsigned long v){
+    fputc((int)(v>>24)&255,f); fputc((int)(v>>16)&255,f);
+    fputc((int)(v>>8)&255,f); fputc((int)v&255,f); }
+static void png_write_chunk(int line,FILE* f,const char* type,
+                            const unsigned char* data,unsigned long n){
+    png_put_be32(f,n); fputs(type,f);
+    if(n) fwrite(data,1,n,f);
+    unsigned long crc=p_z_crc32(0,(const unsigned char*)type,4);
+    if(n) crc=p_z_crc32(crc,data,(unsigned)n);
+    png_put_be32(f,crc);
+    (void)line;
+}
+static Value img_write_png(int line,int w,int h,Value pixels,FILE* f){
+    png_require_zlib(line);
+    static const unsigned char sig[8]={137,80,78,71,13,10,26,10};
+    fwrite(sig,1,8,f);
+    unsigned char ihdr[13];
+    ihdr[0]=(w>>24)&255; ihdr[1]=(w>>16)&255;
+    ihdr[2]=(w>>8)&255; ihdr[3]=w&255;
+    ihdr[4]=(h>>24)&255; ihdr[5]=(h>>16)&255;
+    ihdr[6]=(h>>8)&255; ihdr[7]=h&255;
+    ihdr[8]=8; ihdr[9]=2; ihdr[10]=0; ihdr[11]=0; ihdr[12]=0;
+    png_write_chunk(line,f,"IHDR",ihdr,13);
+    size_t raw_len=(size_t)h*(1+(size_t)w*3);
+    unsigned char* raw=malloc(raw_len);
+    for(int y=0;y<h;y++){
+        unsigned char* row=raw+(size_t)y*(1+(size_t)w*3);
+        row[0]=0; /* بلا فلتر */
+        for(int x=0;x<w;x++){ int r,g,b;
+            img_pixel_rgb(line,pixels.list->items[y*w+x],&r,&g,&b);
+            row[1+x*3]=(unsigned char)r;
+            row[2+x*3]=(unsigned char)g;
+            row[3+x*3]=(unsigned char)b; } }
+    unsigned long comp_len=p_z_compressBound((unsigned long)raw_len);
+    unsigned char* comp=malloc(comp_len);
+    int zr=p_z_compress2(comp,&comp_len,raw,(unsigned long)raw_len,6);
+    free(raw);
+    if(zr!=0){ free(comp);
+        rumh_error(line,"ما قدرتش نضغط بيانات PNG."); }
+    png_write_chunk(line,f,"IDAT",comp,comp_len);
+    free(comp);
+    png_write_chunk(line,f,"IEND",NULL,0);
+    return v_nil();
+}
+
+/* --- JPEG: قراءة فقط بـlibjpeg عبر dlopen، بلا اعتماد ربط ---
+   بلا ترويسة jpeglib.h: بنية فك الضغط تُخصَّص بسخاء، وإصدار
+   الواجهة وحجم البنية يُكتشفان بتجربة الأزواج حتى يقبل
+   jpeg_CreateDecompress (يرفض أي زوج غير مطابق بخطأ يلتقطه
+   setjmp)، والأبعاد والمكونات من إزاحات ثابتة في أول البنية
+   (العرض 48، الارتفاع 52، مكونات الإدخال 56) منذ v6b.
+   الخرج الافتراضي RGB للملون ورمادي للأحادي. حدود: لا CMYK
+   (4 مكونات)، ولا كتابة JPEG، وغياب libjpeg أو البناء الثابت
+   خطأ عربي يلتقطه «حاول». */
+static void* jpeg_lib; static int jpeg_lib_state;
+static void* (*p_jpeg_std_error)(void*);
+static void (*p_jpeg_create)(void*,int,size_t);
+static void (*p_jpeg_mem_src)(void*,unsigned char*,unsigned long);
+static int (*p_jpeg_read_header)(void*,int);
+static int (*p_jpeg_start)(void*);
+static unsigned (*p_jpeg_read_scanlines)(void*,unsigned char**,unsigned);
+static int (*p_jpeg_finish)(void*);
+static void (*p_jpeg_destroy)(void*);
+static jmp_buf jpeg_jb;
+static void jpeg_err_exit(void* cinfo){ (void)cinfo; longjmp(jpeg_jb,1); }
+static void jpeg_quiet(void* cinfo,int level){ (void)cinfo; (void)level; }
+static void jpeg_require_lib(int line){
+    if(jpeg_lib_state==1) return;
+    if(is_static_executable())
+        rumh_error(line,"JPEG ما خدامش في ملف تنفيذي ثابت: خاصو dlopen ومكتبة libjpeg.");
+    const char* names[]={"libjpeg.so.8","libjpeg.so.62","libjpeg.so.7",
+                         "libjpeg.so",NULL};
+    for(int i=0;names[i]&&!jpeg_lib;i++)
+        jpeg_lib=dlopen(names[i],RTLD_NOW);
+    if(!jpeg_lib)
+        rumh_error(line,"ما لقيناش مكتبة libjpeg اللازمة لقراءة JPEG في هاد الجهاز.");
+    p_jpeg_std_error=dlsym(jpeg_lib,"jpeg_std_error");
+    p_jpeg_create=dlsym(jpeg_lib,"jpeg_CreateDecompress");
+    p_jpeg_mem_src=dlsym(jpeg_lib,"jpeg_mem_src");
+    p_jpeg_read_header=dlsym(jpeg_lib,"jpeg_read_header");
+    p_jpeg_start=dlsym(jpeg_lib,"jpeg_start_decompress");
+    p_jpeg_read_scanlines=dlsym(jpeg_lib,"jpeg_read_scanlines");
+    p_jpeg_finish=dlsym(jpeg_lib,"jpeg_finish_decompress");
+    p_jpeg_destroy=dlsym(jpeg_lib,"jpeg_destroy_decompress");
+    if(!p_jpeg_std_error||!p_jpeg_create||!p_jpeg_mem_src
+       ||!p_jpeg_read_header||!p_jpeg_start||!p_jpeg_read_scanlines
+       ||!p_jpeg_finish||!p_jpeg_destroy)
+        rumh_error(line,"مكتبة libjpeg في هاد الجهاز ناقصاها دوال فك JPEG.");
+    jpeg_lib_state=1;
+}
+static Value img_read_jpeg(int line,unsigned char* buf,size_t len){
+    jpeg_require_lib(line);
+    char* cinfo=calloc(1,8192);
+    char* err=calloc(1,1024);
+    unsigned char* volatile row=NULL;
+    volatile int created=0;
+    /* اكتشاف إصدار الواجهة وحجم البنية: الزوج المطابق وحده ينجح */
+    static const int versions[]={80,70,62};
+    for(volatile int vi=0;vi<3&&!created;vi++)
+        for(volatile size_t sz=400;sz<=900&&!created;sz+=8){
+            memset(cinfo,0,8192); memset(err,0,1024);
+            p_jpeg_std_error(err);
+            memcpy(cinfo,&err,sizeof err);
+            void* fn=(void*)jpeg_err_exit; memcpy(err,&fn,sizeof fn);
+            fn=(void*)jpeg_quiet; memcpy(err+sizeof fn,&fn,sizeof fn);
+            if(setjmp(jpeg_jb)==0){
+                p_jpeg_create(cinfo,versions[vi],sz);
+                created=1;
+            }
+        }
+    if(!created){
+        free(cinfo); free(err);
+        rumh_error(line,"مكتبة libjpeg في هاد الجهاز بإصدار ما كنعرفوش.");
+        return v_nil();
+    }
+    /* إعادة تسليح setjmp للفك: سياق الاكتشاف الداخلي انتهى */
+    if(setjmp(jpeg_jb)){
+        p_jpeg_destroy(cinfo);
+        free(row); free(cinfo); free(err);
+        rumh_error(line,"هاد الملف ما شي JPEG صالح أو مقطوع: ما قدرتش نفكّو.");
+        return v_nil();
+    }
+    p_jpeg_mem_src(cinfo,buf,(unsigned long)len);
+    if(p_jpeg_read_header(cinfo,1)!=1)
+        longjmp(jpeg_jb,1);
+    unsigned w,h; int comps;
+    memcpy(&w,cinfo+48,4); memcpy(&h,cinfo+52,4);
+    memcpy(&comps,cinfo+56,4);
+    if(comps!=1&&comps!=3){
+        p_jpeg_destroy(cinfo); free(cinfo); free(err);
+        rumh_error(line,"JPEG بـCMYK (4 مكونات) ما مدعومش بعد: حوّلو RGB أولاً.");
+        return v_nil();
+    }
+    if(w<1||h<1||w>IMG_MAX_DIM||h>IMG_MAX_DIM){
+        p_jpeg_destroy(cinfo); free(cinfo); free(err);
+        rumh_error(line,"أبعاد الصورة خاصها تكون بين 1 و4096 في كل جهة.");
+        return v_nil();
+    }
+    p_jpeg_start(cinfo);
+    row=malloc((size_t)w*comps);
+    Value pixels=rumh_list(line,0);
+    for(unsigned y=0;y<h;y++){
+        unsigned char* rp=row;
+        if(p_jpeg_read_scanlines(cinfo,&rp,1)!=1)
+            longjmp(jpeg_jb,1);
+        for(unsigned x=0;x<w;x++){
+            if(comps==1){
+                int v=row[x];
+                list_push(&pixels,img_pixel(line,v,v,v));
+            }else
+                list_push(&pixels,img_pixel(line,row[x*3],row[x*3+1],
+                                            row[x*3+2]));
+        }
+    }
+    p_jpeg_finish(cinfo);
+    p_jpeg_destroy(cinfo);
+    free(row); free(cinfo); free(err);
+    return img_make_card(line,(int)w,(int)h,pixels);
+}
+
+/* --- الصوت: WAV بـC خالص --- */
+static void aud_put_le16(FILE* f,unsigned v){
+    fputc(v&255,f); fputc((v>>8)&255,f); }
+static void aud_put_le32(FILE* f,unsigned long v){
+    fputc(v&255,f); fputc((v>>8)&255,f);
+    fputc((v>>16)&255,f); fputc((v>>24)&255,f); }
+/* نغمة جيبية 16 بت أحادي القناة 44100Hz مع خفوت في الطرفين؛
+   يرجع عدد العينات. */
+static Value rumh_audio_tone(int line,Value path_v,Value freq_v,
+                             Value seconds_v){
+    if(!is_num(freq_v)||!is_num(seconds_v))
+        rumh_error(line,"تردد النغمة ومدتها خاصهم يكونوا أعداداً.");
+    double freq=as_double(freq_v),seconds=as_double(seconds_v);
+    if(freq<=0||freq>20000)
+        rumh_error(line,"تردد النغمة خاصو يكون بين 1 و20000 هرتز.");
+    if(seconds<=0||seconds>3600)
+        rumh_error(line,"مدة النغمة خاصها تكون بين 0 و3600 ثانية.");
+    long long n=(long long)llround(seconds*44100.0);
+    if(n<1) n=1;
+    char* path=value_to_string(path_v);
+    FILE* f=fopen(path,"wb"); free(path);
+    if(!f) rumh_error(line,"ما قدرتش نكتب ملف الصوت. تأكد من المسار.");
+    unsigned long data_size=(unsigned long)(n*2);
+    fputs("RIFF",f); aud_put_le32(f,36+data_size); fputs("WAVE",f);
+    fputs("fmt ",f); aud_put_le32(f,16); aud_put_le16(f,1); /* PCM */
+    aud_put_le16(f,1); aud_put_le32(f,44100);
+    aud_put_le32(f,44100*2); aud_put_le16(f,2); aud_put_le16(f,16);
+    fputs("data",f); aud_put_le32(f,data_size);
+    long long fade=n<882?n/2:441; /* 10ms في كل طرف */
+    for(long long i=0;i<n;i++){
+        double env=1.0;
+        if(fade>0&&i<fade) env=(double)i/fade;
+        else if(fade>0&&i>=n-fade) env=(double)(n-1-i)/fade;
+        double s=sin(2.0*3.141592653589793*freq*(double)i/44100.0);
+        long v=lround(0.8*32767.0*env*s);
+        if(v>32767)v=32767;
+        if(v<-32768)v=-32768;
+        aud_put_le16(f,(unsigned)(v&0xFFFF)); }
+    if(fclose(f)!=0) rumh_error(line,"ما قدرتش نكمل كتابة ملف الصوت.");
+    return v_int(n);
+}
+static Value rumh_audio_info(int line,Value path_v){
+    char* path=value_to_string(path_v);
+    size_t len; unsigned char* buf=img_read_all(line,path,&len);
+    free(path);
+    if(len<44||memcmp(buf,"RIFF",4)||memcmp(buf+8,"WAVE",4)){
+        free(buf);
+        rumh_error(line,"هاد الملف ما شي WAV صالح."); }
+    unsigned channels=0,bits=0; unsigned long rate=0;
+    unsigned long data_size=0; int have_fmt=0,have_data=0;
+    size_t pos=12;
+    while(pos+8<=len){
+        unsigned long chunk=img_le32(buf+pos+4);
+        if(!memcmp(buf+pos,"fmt ",4)&&chunk>=16&&pos+8+16<=len){
+            channels=img_le16(buf+pos+10);
+            rate=img_le32(buf+pos+12);
+            bits=img_le16(buf+pos+22);
+            have_fmt=1; }
+        else if(!memcmp(buf+pos,"data",4)){
+            data_size=chunk; have_data=1;
+            if(pos+8+data_size>len) data_size=len-(pos+8); }
+        if(chunk>len) break;
+        pos+=8+chunk+(chunk&1); }
+    free(buf);
+    if(!have_fmt||!have_data||!channels||!rate||!bits)
+        rumh_error(line,"ملف WAV ناقصاه معلومات الصوت أو البيانات.");
+    unsigned long samples=data_size/(channels*(bits/8));
+    return rumh_card(line,4,
+        "التردد",v_int((long long)rate),
+        "القنوات",v_int(channels),
+        "المدة",v_double((double)samples/(double)rate),
+        "العينات",v_int((long long)samples));
+}
+
+/* --- تشغيل الصوت: SDL بـdlopen وطابور صوت ---
+   شغّل ملف WAV (PCM ‏8/16/24/32 أو float32، قناة أو
+   قناتان) أو نغمة مولّدة؛ ينتظر حتى يفرغ الطابور ويرجع
+   عدد العينات لكل قناة. بلا SDL أو في ثابت: خطأ عربي. */
+static int aud_state;
+static int (*p_SDL_InitSubSystem)(unsigned);
+static unsigned (*p_SDL_OpenAudioDevice)(const char*,int,
+    const void*,void*,int);
+static int (*p_SDL_QueueAudio)(unsigned,const void*,unsigned);
+static void (*p_SDL_PauseAudioDevice)(unsigned,int);
+static unsigned (*p_SDL_GetQueuedAudioSize)(unsigned);
+static void (*p_SDL_CloseAudioDevice)(unsigned);
+static void aud_require(int line){
+    if(aud_state==1) return;
+    if(is_static_executable())
+        rumh_error(line,"تشغيل الصوت ما خدامش في ملف تنفيذي ثابت: خاصو dlopen ومكتبة SDL2.");
+    if(!gui_lib) gui_lib=dlopen("libSDL2-2.0.so.0",RTLD_NOW);
+    if(!gui_lib)
+        rumh_error(line,"ما لقيناش مكتبة SDL2 (libSDL2-2.0.so.0) اللازمة لتشغيل الصوت في هاد الجهاز.");
+#define AUD_SYM(name) p_##name=dlsym(gui_lib,#name)
+    AUD_SYM(SDL_InitSubSystem); AUD_SYM(SDL_OpenAudioDevice);
+    AUD_SYM(SDL_QueueAudio); AUD_SYM(SDL_PauseAudioDevice);
+    AUD_SYM(SDL_GetQueuedAudioSize); AUD_SYM(SDL_CloseAudioDevice);
+    if(!p_SDL_Delay) AUD_SYM(SDL_Delay);
+    if(!p_SDL_GetError) AUD_SYM(SDL_GetError);
+#undef AUD_SYM
+    if(!p_SDL_InitSubSystem||!p_SDL_OpenAudioDevice||!p_SDL_QueueAudio
+       ||!p_SDL_PauseAudioDevice||!p_SDL_GetQueuedAudioSize
+       ||!p_SDL_CloseAudioDevice)
+        rumh_error(line,"مكتبة SDL2 في هاد الجهاز ناقصاها دوال الصوت.");
+    if(p_SDL_InitSubSystem(0x10)!=0){ /* SDL_INIT_AUDIO */
+        char buf[1024]; snprintf(buf,sizeof buf,
+            "ما قدرتش نبدا الصوت: %s",
+            p_SDL_GetError?p_SDL_GetError():"؟");
+        rumh_error(line,buf); }
+    aud_state=1;
+}
+/* يشغّل عينات S16 متداخلة القنوات وينتظر نهايتها */
+static Value aud_play_s16(int line,const short* samples,
+                          long long frames,int channels,int rate){
+    aud_require(line);
+    unsigned char spec[32]; memset(spec,0,sizeof spec);
+    int freq=rate; memcpy(spec,&freq,4);
+    unsigned short fmt=0x8010; memcpy(spec+4,&fmt,2); /* S16SYS */
+    spec[6]=(unsigned char)channels;
+    unsigned short chunk=4096; memcpy(spec+8,&chunk,2);
+    unsigned dev=p_SDL_OpenAudioDevice(NULL,0,spec,NULL,0);
+    if(!dev){ char buf[1024]; snprintf(buf,sizeof buf,
+        "ما قدرتش نفتح جهاز الصوت: %s",
+        p_SDL_GetError?p_SDL_GetError():"؟");
+        rumh_error(line,buf); }
+    unsigned bytes=(unsigned)(frames*channels*2);
+    if(p_SDL_QueueAudio(dev,samples,bytes)!=0){
+        p_SDL_CloseAudioDevice(dev);
+        rumh_error(line,"ما قدرتش ندفع الصوت لطابور SDL."); }
+    p_SDL_PauseAudioDevice(dev,0);
+    double seconds=rate?(double)frames/rate:0;
+    long long waited_ms=0;
+    long long limit_ms=(long long)(seconds*1000)+10000;
+    while(p_SDL_GetQueuedAudioSize(dev)>0){
+        if(waited_ms>limit_ms) break;
+        if(p_SDL_Delay) p_SDL_Delay(10); else usleep(10000);
+        waited_ms+=10; }
+    p_SDL_CloseAudioDevice(dev);
+    return v_int(frames);
+}
+static Value rumh_audio_play(int line,Value path_v){
+    char* path=value_to_string(path_v);
+    size_t len; unsigned char* buf=img_read_all(line,path,&len);
+    free(path);
+    if(len<44||memcmp(buf,"RIFF",4)||memcmp(buf+8,"WAVE",4)){
+        free(buf); rumh_error(line,"هاد الملف ما شي WAV صالح."); }
+    unsigned format=0,channels=0,bits=0; unsigned long rate=0;
+    const unsigned char* data=NULL; unsigned long data_size=0;
+    size_t pos=12;
+    while(pos+8<=len){
+        unsigned long chunk=img_le32(buf+pos+4);
+        if(!memcmp(buf+pos,"fmt ",4)&&chunk>=16&&pos+24<=len){
+            format=img_le16(buf+pos+8);
+            channels=img_le16(buf+pos+10);
+            rate=img_le32(buf+pos+12);
+            bits=img_le16(buf+pos+22); }
+        else if(!memcmp(buf+pos,"data",4)){
+            data=buf+pos+8; data_size=chunk;
+            if(pos+8+data_size>len) data_size=len-(pos+8); }
+        if(chunk>len) break;
+        pos+=8+chunk+(chunk&1); }
+    if(!data||!channels||channels>2||!rate
+       ||!((format==1&&(bits==8||bits==16||bits==24||bits==32))
+           ||(format==3&&bits==32))){
+        free(buf);
+        rumh_error(line,"تشغيل WAV يدعم PCM ‏8/16/24/32 أو float32 بقناة أو قناتين فقط."); }
+    long long frames=(long long)(data_size/(channels*(bits/8)));
+    short* samples=malloc(sizeof(short)*(size_t)(frames*channels+1));
+    for(long long i=0;i<frames*channels;i++){
+        long v;
+        if(format==3){ float fv; memcpy(&fv,data+i*4,4);
+            v=lround(fv*32767.0); }
+        else if(bits==8) v=((int)data[i]-128)*256;
+        else if(bits==16) v=(short)img_le16(data+i*2);
+        else if(bits==24){ int x=data[i*3]|(data[i*3+1]<<8)
+                |(data[i*3+2]<<16);
+            if(x&0x800000) x-=0x1000000;
+            v=x>>8; }
+        else v=(int)img_le32(data+i*4)>>16;
+        if(v>32767)v=32767;
+        if(v<-32768)v=-32768;
+        samples[i]=(short)v; }
+    free(buf);
+    Value r=aud_play_s16(line,samples,frames,(int)channels,(int)rate);
+    free(samples);
+    return r;
+}
+static Value rumh_audio_play_tone(int line,Value freq_v,Value seconds_v){
+    if(!is_num(freq_v)||!is_num(seconds_v))
+        rumh_error(line,"تردد النغمة ومدتها خاصهم يكونوا أعداداً.");
+    double freq=as_double(freq_v),seconds=as_double(seconds_v);
+    if(freq<=0||freq>20000)
+        rumh_error(line,"تردد النغمة خاصو يكون بين 1 و20000 هرتز.");
+    if(seconds<=0||seconds>3600)
+        rumh_error(line,"مدة النغمة خاصها تكون بين 0 و3600 ثانية.");
+    long long n=(long long)llround(seconds*44100.0);
+    if(n<1) n=1;
+    short* samples=malloc(sizeof(short)*(size_t)n);
+    long long fade=n<882?n/2:441;
+    for(long long i=0;i<n;i++){
+        double env=1.0;
+        if(fade>0&&i<fade) env=(double)i/fade;
+        else if(fade>0&&i>=n-fade) env=(double)(n-1-i)/fade;
+        double s=sin(2.0*3.141592653589793*freq*(double)i/44100.0);
+        long v=lround(0.8*32767.0*env*s);
+        if(v>32767)v=32767;
+        if(v<-32768)v=-32768;
+        samples[i]=(short)v; }
+    Value r=aud_play_s16(line,samples,n,1,44100);
+    free(samples);
+    return r;
+}
+
 #endif

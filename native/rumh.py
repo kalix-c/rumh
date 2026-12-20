@@ -19,8 +19,8 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "converter"))
 
 from rumhc import Compiler  # noqa: E402
-from rumh_interpreter import (Interpreter, Parser, RumhError, __version__,
-                              format_value)  # noqa: E402
+from rumh_interpreter import (DebugQuit, Interpreter, Parser, RumhError,
+                              __version__, format_value)  # noqa: E402
 
 
 def _cc(c_path: str, output: str, static: bool = False) -> int:
@@ -219,22 +219,163 @@ def _parse_manifest(source_dir: str):
             "deps": deps}
 
 
-def _install_package(source: str, project: str, seen: set) -> int:
-    """ثبّت حزمة من مجلد محلي أو رابط git في .rumh-packages."""
-    tmp_clone = None
-    if re.match(r"(https?://|git@)", source):
-        tmp_clone = tempfile.mkdtemp(prefix="rumh-pkg-")
+# مصدر حزمة مقبول: مجلد محلي، أو اختصار GitHub «owner/repo»، أو رابط
+# https://github.com/owner/repo[.git]، أو رابط git عام
+# (https/http/git/ssh/file أو git@host:path). ما عدا ذلك يُرفض قبل
+# أن يصل إلى git: بداية بـ«-» (حقن خيارات)، نقل ext::/fd:: وأي
+# «::»، مخططات مجهولة، مسافات/تحكم، وبيانات اعتماد داخل الرابط.
+_GH_OWNER_RE = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?"
+_GH_REPO_RE = r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}"
+_GITHUB_URL_RE = re.compile(
+    r"https?://(?:www\.)?github\.com/(" + _GH_OWNER_RE + r")/("
+    + _GH_REPO_RE + r")(?:\.git)?/?$")
+_SHORTHAND_RE = re.compile(
+    r"^(" + _GH_OWNER_RE + r")/(" + _GH_REPO_RE + r")(?:\.git)?$")
+_SCP_GIT_RE = re.compile(
+    r"^git@([A-Za-z0-9][A-Za-z0-9.-]*):([A-Za-z0-9._~/-]+)$")
+_URL_SCHEMES = ("https", "http", "git", "ssh", "file")
+
+
+def _normalize_package_source(source: str):
+    """طبّع مصدر حزمة إلى ("git", رابط) أو ("local", مسار مطلق).
+
+    يرفع ValueError برسالة عربية عند مصدر خطير/غير صالح. الاختصار
+    owner/repo يصير https://github.com/owner/repo.git ما لم يوجد
+    مجلد محلي بهذا المسار فعلاً (سلوك المجلدات القديم محفوظ)."""
+    src = (source or "").strip()
+    if not src:
+        raise ValueError("مصدر الحزمة خاوي.")
+    if src.startswith("-"):
+        raise ValueError(
+            f"مصدر الحزمة مرفوض: «{src}» يبدأ بـ«-» وقد يُقرأ خياراً.")
+    if "::" in src:
+        raise ValueError(
+            f"مصدر الحزمة مرفوض: «{src}» فيه «::» (نقل git خطير "
+            "بحال ext::).")
+    if any(ord(c) <= 32 or ord(c) == 127 for c in src):
+        # مسار محلي بمسافات يبقى مقبولاً إن وُجد فعلاً على القرص
+        if os.path.isdir(src):
+            return ("local", os.path.abspath(src))
+        raise ValueError(
+            f"مصدر الحزمة مرفوض: «{src}» فيه مسافة أو حرف تحكم.")
+    m = _GITHUB_URL_RE.match(src)
+    if m:
+        owner, repo = m.group(1), m.group(2)
+        if repo.endswith(".git"):
+            repo = repo[:-4]
+        if repo in (".", "..") or repo.endswith("."):
+            raise ValueError(f"اسم مستودع GitHub غير صالح: «{repo}».")
+        return ("git", f"https://github.com/{owner}/{repo}.git")
+    if re.match(r"https?://(?:www\.)?github\.com/", src):
+        raise ValueError(
+            f"رابط GitHub غير صالح: «{src}». اكتب "
+            "https://github.com/owner/repo أو owner/repo.")
+    if "://" in src:
+        from urllib.parse import urlsplit
+        parts = urlsplit(src)
+        if parts.scheme not in _URL_SCHEMES:
+            raise ValueError(
+                f"مصدر الحزمة مرفوض: مخطط «{parts.scheme}» ما مدعومش؛ "
+                "المقبول https/http/git/ssh/file.")
+        if parts.username or parts.password:
+            raise ValueError(
+                "مصدر الحزمة مرفوض: الرابط فيه اسم مستخدم/كلمة سر.")
+        if parts.scheme == "file":
+            if parts.hostname not in (None, "", "localhost"):
+                raise ValueError(
+                    "مصدر الحزمة مرفوض: file:// خاصو يكون محلياً.")
+            if not parts.path or parts.path == "/":
+                raise ValueError("رابط file:// بلا مسار مستودع.")
+            if parts.query or parts.fragment:
+                raise ValueError("رابط file:// فيه استعلام/جزء زائد.")
+        elif not parts.hostname or not parts.path.strip("/"):
+            raise ValueError(f"رابط الحزمة ناقص: «{src}».")
+        if ".." in parts.path.split("/"):
+            raise ValueError(f"رابط الحزمة فيه «..»: «{src}».")
+        return ("git", src)
+    m = _SCP_GIT_RE.match(src)
+    if m:
+        if ".." in m.group(2).split("/"):
+            raise ValueError(f"رابط الحزمة فيه «..»: «{src}».")
+        return ("git", src)
+    if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", src):
+        raise ValueError(
+            f"مصدر الحزمة مرفوض: «{src}» ماشي مجلداً ولا رابط git "
+            "معروفاً.")
+    if os.path.isdir(src):
+        return ("local", os.path.abspath(src))
+    m = _SHORTHAND_RE.match(src)
+    if m:
+        owner, repo = m.group(1), m.group(2)
+        if repo.endswith(".git"):
+            repo = repo[:-4]
+        if repo in (".", "..") or repo.endswith("."):
+            raise ValueError(f"اسم مستودع GitHub غير صالح: «{repo}».")
+        return ("git", f"https://github.com/{owner}/{repo}.git")
+    return ("local", os.path.abspath(src))
+
+
+def _package_clone_timeout() -> int:
+    try:
+        return max(1, int(os.environ.get("RUMH_PACKAGE_TIMEOUT", "120")))
+    except ValueError:
+        return 120
+
+
+def _clone_package(url: str, dest: str) -> bool:
+    """git clone --depth 1 بمهلة وبلا مطالبة اعتماد؛ True عند النجاح."""
+    env = dict(os.environ)
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    timeout = _package_clone_timeout()
+    try:
         proc = subprocess.run(
-            ["git", "clone", "--depth", "1", source, tmp_clone],
-            capture_output=True, text=True)
-        if proc.returncode != 0:
-            print(f"ما قدرتش نجيب الحزمة من git: {proc.stderr.strip()}",
-                  file=sys.stderr)
+            ["git", "-c", "protocol.ext.allow=never",
+             "-c", "protocol.fd.allow=never",
+             "clone", "--depth", "1", "--", url, dest],
+            capture_output=True, text=True, timeout=timeout, env=env)
+    except subprocess.TimeoutExpired:
+        print(f"سالات مهلة جلب الحزمة ({timeout} ثانية) من {url}؛ "
+              "راجع الاتصال أو الرابط.", file=sys.stderr)
+        return False
+    except OSError as exc:
+        print(f"ما قدرتش نشغّل git لجلب الحزمة: {exc}", file=sys.stderr)
+        return False
+    if proc.returncode != 0:
+        detail = [line for line in proc.stderr.strip().splitlines()
+                  if line.strip()]
+        fatal = next((line for line in detail
+                      if line.startswith("fatal:")), None)
+        print(f"ما قدرتش نجيب الحزمة من git ({url}): "
+              f"{fatal or (detail[-1] if detail else 'خطأ مجهول')}",
+              file=sys.stderr)
+        return False
+    return True
+
+
+def _valid_package_name(name: str) -> bool:
+    """اسم حزمة آمن كمجلد داخل .rumh-packages: بلا فواصل مسار/.."""
+    return bool(name) and name not in (".", "..") \
+        and not name.startswith(("-", ".")) \
+        and "/" not in name and "\\" not in name \
+        and not any(ord(c) <= 32 or ord(c) == 127 for c in name)
+
+
+def _install_package(source: str, project: str, seen: set) -> int:
+    """ثبّت حزمة من مجلد محلي أو اختصار/رابط git في .rumh-packages."""
+    try:
+        kind, normalized = _normalize_package_source(source)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    tmp_clone = None
+    if kind == "git":
+        tmp_clone = tempfile.mkdtemp(prefix="rumh-pkg-")
+        if not _clone_package(normalized, tmp_clone):
             shutil.rmtree(tmp_clone, ignore_errors=True)
             return 1
         source_dir = tmp_clone
     else:
-        source_dir = os.path.abspath(source)
+        source_dir = normalized
     try:
         manifest = _parse_manifest(source_dir)
         if not manifest or not manifest["name"]:
@@ -242,6 +383,10 @@ def _install_package(source: str, project: str, seen: set) -> int:
                   file=sys.stderr)
             return 1
         name = manifest["name"]
+        if not _valid_package_name(name):
+            print(f"اسم الحزمة في البيان غير صالح/خطير: «{name}».",
+                  file=sys.stderr)
+            return 1
         if name in seen:
             return 0
         seen.add(name)
@@ -258,8 +403,18 @@ def _install_package(source: str, project: str, seen: set) -> int:
         print(f"تثبّتت الحزمة «{name}» {manifest['version']} "
               f"({copied} ملفات) في {PKG_DIR}/{name}")
         for dep in manifest["deps"]:
-            dep_source = dep if re.match(r"(https?://|git@)", dep) \
-                else os.path.normpath(os.path.join(source_dir, dep))
+            # الاعتمادية قد تكون رابطاً/اختصار owner/repo أو مساراً
+            # نسبياً داخل الحزمة؛ مجلد نسبي موجود يسبق الاختصار.
+            local_dep = os.path.normpath(os.path.join(source_dir, dep))
+            if os.path.isdir(local_dep):
+                dep_source = local_dep
+            else:
+                try:
+                    dep_kind, _ = _normalize_package_source(dep)
+                except ValueError as exc:
+                    print(str(exc), file=sys.stderr)
+                    return 1
+                dep_source = dep if dep_kind == "git" else local_dep
             if _install_package(dep_source, project, seen) != 0:
                 return 1
         return 0
@@ -268,17 +423,20 @@ def _install_package(source: str, project: str, seen: set) -> int:
             shutil.rmtree(tmp_clone, ignore_errors=True)
 
 
+PKG_USAGE = ("اكتب: rumh package install "
+             "<مجلد|owner/repo|رابط GitHub|رابط git> | list | "
+             "remove <الاسم>")
+
+
 def package_command(rest) -> int:
     if not rest:
-        print("اكتب: rumh package install <مجلد|رابط git> | list | "
-              "remove <الاسم>", file=sys.stderr)
+        print(PKG_USAGE, file=sys.stderr)
         return 2
     sub, args = rest[0], rest[1:]
     project = os.getcwd()
     if sub == "install":
         if not args:
-            print("اكتب: rumh package install <مجلد|رابط git>",
-                  file=sys.stderr)
+            print(PKG_USAGE, file=sys.stderr)
             return 2
         return _install_package(args[0], project, set())
     if sub == "list":
@@ -295,6 +453,10 @@ def package_command(rest) -> int:
         if not args:
             print("اكتب: rumh package remove <الاسم>", file=sys.stderr)
             return 2
+        if not _valid_package_name(args[0]):
+            print(f"اسم الحزمة غير صالح/خطير: «{args[0]}».",
+                  file=sys.stderr)
+            return 1
         dest = os.path.join(project, PKG_DIR, args[0])
         if not os.path.isdir(dest):
             print(f"الحزمة «{args[0]}» ما مثبّتاش.", file=sys.stderr)
@@ -306,6 +468,218 @@ def package_command(rest) -> int:
     return 2
 
 
+# ---------------------------------------------------------------- المصحّح
+# rumh debug program.rumh [--break LINE]... [-- وسائط البرنامج]
+# تنفيذ بالمفسّر وخطّافه: التوقف قبل تنفيذ السطر. «خطوة» توقف عند
+# التعليمة المنفّذة التالية، بما فيها داخل الدوال والملفات المستوردة
+# (step into)، لكن لا داخل مولد/مهمة (ابن fork). سطر «نقطة توقف» في
+# المصدر يوقف أيضاً. أسطر --break تخص الملف الرئيسي وحده.
+DEBUG_HELP = (
+    "أوامر المصحّح:\n"
+    "  تابع            كمّل حتى نقطة التوقف التالية أو النهاية\n"
+    "  خطوة            نفّذ سطراً واحداً وتوقّف عند التالي\n"
+    "  اطبع <اسم>      اعرض قيمة متغير\n"
+    "  اعرض <تعبير>    احسب تعبير رُمح واعرضه (بحال: اعرض العدد زائد 1)\n"
+    "  المتغيرات       اعرض المتغيرات الظاهرة هنا\n"
+    "  مساعدة          هاد المساعدة\n"
+    "  اخرج            أوقف البرنامج واخرج من المصحّح")
+_DEBUG_HIDDEN = ("وسائط_البرنامج", "آخر_قيمة", "آخر_اسم")
+
+
+class _Debugger:
+    def __init__(self, breakpoints, main_path, source_lines):
+        self.breakpoints = set(breakpoints)
+        self.main_path = os.path.abspath(main_path)
+        self._lines = {self.main_path: source_lines}
+        self.stepping = False
+        self.disabled = False
+        self._in_repl = False
+
+    def _source_line(self, path, number, raw):
+        if path and path not in self._lines:
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    self._lines[path] = fh.read().splitlines()
+            except OSError:
+                self._lines[path] = []
+        lines = self._lines.get(path) or []
+        if 1 <= number <= len(lines):
+            return lines[number - 1].strip()
+        return (raw or "").strip()
+
+    def hook(self, interp, nd, env):
+        if self.disabled or self._in_repl:
+            return
+        path = interp.debug_source or self.main_path
+        is_main = os.path.abspath(path) == self.main_path
+        if not (self.stepping or nd.kind == "breakpoint"
+                or (is_main and nd.line in self.breakpoints)):
+            return
+        self.stepping = False
+        where = "" if is_main else f" في {os.path.basename(path)}"
+        print(f"توقّف عند السطر {nd.line}{where}: "
+              f"{self._source_line(path, nd.line, nd.raw)}")
+        self._repl(interp, nd, env)
+
+    def _lookup(self, env, name):
+        cur = env
+        while cur is not None:
+            if name in cur.vars:
+                return True, cur.vars[name]
+            cur = cur.parent
+        return False, None
+
+    def _show_expr(self, interp, env, text):
+        if not text:
+            print("اكتب: اطبع <اسم> أو اعرض <تعبير>.")
+            return
+        found, value = self._lookup(env, text)
+        if found and " " not in text:
+            print(f"{text} = {format_value(value)}")
+            return
+        try:
+            program = Parser(text).parse_program()
+            if len(program) != 1 \
+                    or program[0].kind != "expr_stmt":
+                print("«اعرض» خاصها تعبير واحد، بحال: اعرض العدد زائد 1.")
+                return
+            value = interp.evaluate(program[0].args["value"], env)
+        except RumhError as exc:
+            print(f"ما قدرتش نعرض «{text}»: {exc.message}")
+            return
+        except Exception as exc:  # تعبير يغيّر الحالة/ينادي دالة
+            print(f"ما قدرتش نعرض «{text}»: {exc}")
+            return
+        print(f"{text} = {format_value(value)}")
+
+    def _show_vars(self, env):
+        seen = {}
+        cur = env
+        while cur is not None:
+            for name, value in cur.vars.items():
+                if name not in seen and name not in _DEBUG_HIDDEN:
+                    seen[name] = value
+            cur = cur.parent
+        if not seen:
+            print("ما كاينينش متغيرات بعد.")
+            return
+        for name, value in seen.items():
+            print(f"  {name} = {format_value(value)}")
+
+    def _repl(self, interp, nd, env):
+        self._in_repl = True
+        try:
+            while True:
+                try:
+                    command = input("مصحّح> ").strip()
+                except EOFError:
+                    print("\nسالات أوامر المصحّح؛ كنكمّل التنفيذ "
+                          "بلا توقف.")
+                    self.disabled = True
+                    return
+                except KeyboardInterrupt:
+                    print()
+                    raise DebugQuit()
+                if not command:
+                    continue
+                head, _, rest = command.partition(" ")
+                rest = rest.strip()
+                if head in ("تابع", "متابعة", "continue", "c"):
+                    return
+                if head in ("خطوة", "step", "s"):
+                    self.stepping = True
+                    return
+                if head in ("اطبع", "اعرض", "print", "p"):
+                    self._show_expr(interp, env, rest)
+                elif head in ("المتغيرات", "متغيرات", "vars"):
+                    self._show_vars(env)
+                elif head in ("مساعدة", ":مساعدة", "help"):
+                    print(DEBUG_HELP)
+                elif head in ("اخرج", "خروج", "quit", "q"):
+                    raise DebugQuit()
+                else:
+                    print(f"أمر مصحّح مجهول: «{head}». "
+                          "اكتب «مساعدة».")
+        finally:
+            self._in_repl = False
+
+
+def debug_command(rest) -> int:
+    if not rest:
+        print("اكتب: rumh debug program.rumh [--break رقم_السطر]...",
+              file=sys.stderr)
+        return 2
+    source_path = rest[0]
+    breakpoints = []
+    program_args = []
+    i = 1
+    while i < len(rest):
+        arg = rest[i]
+        if arg == "--":
+            program_args = rest[i + 1:]
+            break
+        if arg == "--break" and i + 1 < len(rest):
+            value = rest[i + 1]
+            i += 2
+        elif arg.startswith("--break="):
+            value = arg[len("--break="):]
+            i += 1
+        else:
+            print(f"خيار مصحّح مجهول: {arg}. اكتب: rumh debug "
+                  "program.rumh [--break رقم_السطر]...",
+                  file=sys.stderr)
+            return 2
+        for piece in value.split(","):
+            try:
+                number = int(piece)
+            except ValueError:
+                number = 0
+            if number < 1:
+                print(f"رقم سطر نقطة التوقف غير صالح: «{piece}».",
+                      file=sys.stderr)
+                return 2
+            breakpoints.append(number)
+    try:
+        with open(source_path, encoding="utf-8") as fh:
+            source = fh.read()
+    except OSError as exc:
+        print(f"ما قدرتش نقرا الملف: {exc}", file=sys.stderr)
+        return 1
+    lines = source.splitlines()
+    for number in breakpoints:
+        if number > len(lines):
+            print(f"تنبيه: السطر {number} خارج الملف "
+                  f"({len(lines)} أسطر)؛ ما غاديش يوقف.",
+                  file=sys.stderr)
+    debugger = _Debugger(breakpoints, source_path, lines)
+    interp = Interpreter(
+        base_dir=os.path.dirname(os.path.abspath(source_path)),
+        program_args=program_args, debug_hook=debugger.hook)
+    interp.debug_source = os.path.abspath(source_path)
+    print(f"مصحّح رُمح: {source_path} — التوقف قبل تنفيذ السطر. "
+          "اكتب «مساعدة» عند التوقف.")
+    if breakpoints:
+        print("نقاط التوقف: "
+              + "، ".join(str(n) for n in sorted(set(breakpoints))))
+    elif not any(line.strip().rstrip(".") == "نقطة توقف"
+                 for line in lines):
+        print("ما كاينة حتى نقطة توقف؛ زيد --break رقم_السطر أو سطر "
+              "«نقطة توقف» في المصدر، وإلا غادي يخدم البرنامج "
+              "حتى يكمل.")
+    try:
+        interp.run(source)
+    except DebugQuit:
+        print("خرجتي من المصحّح؛ توقّف البرنامج.")
+        return 0
+    except RumhError as exc:
+        print(exc.format(), file=sys.stderr)
+        return 1
+    except SystemExit as exc:
+        return int(exc.code or 0)
+    print("كمل البرنامج.")
+    return 0
+
+
 OPENERS = ("إذا", "لكل", "كرر", "طالما", "دالة", "حاول", "صنف", "خادم",
            "طابق")
 REPL_KEYWORDS = (
@@ -313,7 +687,7 @@ REPL_KEYWORDS = (
     "التكرار الدالة دالة تأخذ أرجع حاول وإذا وقع خطأ المحاولة صنف عنده "
     "جديد يرث اسأل وضع الجواب قائمة فيها بطاقة ثم زائد ناقص مضروب "
     "مقسوم أكبر أصغر يساوي مختلف صحيح خطأ لاشيء استعمل مكتبة استورد "
-    "ملف باسم خادم على المنفذ عند طلب أرجع صفحة عنوانها طول مجموع "
+    "ملف باسم خادم آمن على المنفذ بشهادة ومفتاح عند طلب أرجع صفحة عنوانها طول مجموع "
     "تقريب مطلق اخرج تابع زد نقص بمقدار اخرج :مساعدة").split()
 REPL_HELP = (
     "أوامر الوضع التفاعلي:\n"
@@ -453,8 +827,10 @@ def main(argv=None) -> int:
               "  rumh format program.rumh [--stdout]\n"
               "  rumh check program.rumh\n"
               "  rumh test [مجلد|ملف اختبار]\n"
-              "  rumh package install <مجلد|رابط git> | list | "
+              "  rumh package install "
+              "<مجلد|owner/repo|رابط GitHub|رابط git> | list | "
               "remove <الاسم>\n"
+              "  rumh debug program.rumh [--break رقم_السطر]...\n"
               "  rumh repl\n"
               "  rumh version")
         return 0 if argv else 2
@@ -521,6 +897,8 @@ def main(argv=None) -> int:
         return run_tests(rest[0] if rest else None)
     if cmd == "package":
         return package_command(rest)
+    if cmd == "debug":
+        return debug_command(rest)
     if cmd == "run":
         if not rest:
             print("اكتب: rumh run program.rumh", file=sys.stderr)

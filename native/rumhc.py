@@ -252,6 +252,8 @@ def cstr(s: str) -> str:
             out.append("\\n")
         elif ch == "\t":
             out.append("\\t")
+        elif ch == "\r":
+            out.append("\\r")
         else:
             out.append(ch)
     return '"' + "".join(out) + '"'
@@ -269,7 +271,14 @@ class Compiler:
         self.top_names = set(PREDEFINED)
         self.ref_counts = {}
 
+    def _slot_name(self, name):
+        if name not in self.slots and isinstance(name, str) \
+                and name.startswith("ال") and name[2:] in self.slots:
+            return name[2:]
+        return name
+
     def _read_name(self, name, line):
+        name = self._slot_name(name)
         c = self.slots.get(name)
         if c is None:
             return f"env_get(env,{cstr(name)},{line})"
@@ -351,6 +360,17 @@ class Compiler:
         if k == "or":
             return (f"({{Value _t={self.expr(a['left'])};"
                     f"truthy(_t)?v_bool(1):v_bool(truthy({self.expr(a['right'])}));}})")
+        if k == "has_field":
+            _obj = a["obj"]
+            if _obj not in self.slots and _obj.startswith("ال") \
+                    and _obj[2:] in self.slots:
+                _obj = _obj[2:]
+            if _obj in self.slots:
+                return (f"v_bool(rumh_has_field("
+                        f"{self._read_name(_obj, line)},"
+                        f"{cstr(a['field'])}))")
+            return (f"rumh_has_field_env(env,{line},{cstr(a['obj'])},"
+                    f"{cstr(a['field'])})")
         if k == "keys":
             return f"rumh_card_keys({line},{self.expr(a['value'])})"
         if k == "builtin":
@@ -359,6 +379,7 @@ class Compiler:
             return (f"rumh_index({line},{self.expr(a['container'])},"
                     f"{self.expr(a['index'])})")
         if k == "dynamic_field":
+            a = dict(a, obj=self._slot_name(a["obj"]))
             if a["obj"] in self.slots:
                 return (f"rumh_field_dynamic_value({line},"
                         f"{self._read_name(a['obj'], line)},"
@@ -370,6 +391,8 @@ class Compiler:
                     "وقت_الآن", "تاريخ_اليوم"):
                 return ("rumh_date_now()" if a["field"] == "وقت_الآن"
                         else "rumh_date_today()")
+            if isinstance(a["obj"], str):
+                a = dict(a, obj=self._slot_name(a["obj"]))
             if isinstance(a["obj"], Node):
                 return (f"rumh_field_value({line},"
                         f"{self.expr(a['obj'])},{cstr(a['field'])})")
@@ -379,10 +402,12 @@ class Compiler:
                         f"{cstr(a['field'])})")
             return f"rumh_field(env,{line},{cstr(a['obj'])},{cstr(a['field'])})"
         if k == "upper":
+            a = dict(a, name=self._slot_name(a["name"]))
             if a["name"] in self.slots:
                 return f"rumh_upper_value({self._read_name(a['name'], line)})"
             return f"rumh_upper(env,{line},{cstr(a['name'])})"
         if k == "lower":
+            a = dict(a, name=self._slot_name(a["name"]))
             if a["name"] in self.slots:
                 return f"rumh_lower_value({self._read_name(a['name'], line)})"
             return f"rumh_lower(env,{line},{cstr(a['name'])})"
@@ -760,6 +785,8 @@ class Compiler:
             return [f"{pad}{{ {sync}rumh_append_last(env,{line});"
                     f"{back} }}"]
         if k == "set_field":
+            if isinstance(a["obj"], str):
+                a = dict(a, obj=self._slot_name(a["obj"]))
             if isinstance(a["obj"], Node):
                 return [f"{pad}rumh_set_field_value({line},"
                         f"{self.expr(a['obj'])},"

@@ -32,7 +32,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
-__version__ = "2.5.0"
+__version__ = "2.7.0"
 
 # ---------------------------------------------------------------- التطبيع
 _DIACRITICS = re.compile(r"[ً-ٰٟـ]")
@@ -140,6 +140,16 @@ STDLIB_PATTERNS = [
     ("تجميع النقاط في مجموعات", 2),
     ("تصنيف أقرب جار", 2),
     ("تصنيف بأقرب الجيران", 3),
+    ("إنشاء شبكة عصبية", 0),
+    ("تدريب الشبكة على الأمثلة", 3),
+    ("تنبؤ الشبكة بالمدخل", 2),
+    ("تصنيف الشبكة للمدخل", 2),
+    ("تدريب المدرك على الأمثلة", 2),
+    ("تنبؤ المدرك بالمدخل", 2),
+    ("إنشاء رسم أعمدة", 3),
+    ("إنشاء رسم خط", 3),
+    ("إنشاء قاعدة تلغرام", 1),
+    ("استخراج رد تلغرام", 1),
 ]
 
 
@@ -278,7 +288,7 @@ def _unescape(text):
     while i < len(text):
         if text[i] == "\\" and i + 1 < len(text):
             nxt = text[i + 1]
-            out.append({"n": "\n", "t": "\t", "\\": "\\", "«": "«", "»": "»", '"': '"'}.get(nxt, nxt))
+            out.append({"n": "\n", "t": "\t", "r": "\r", "\\": "\\", "«": "«", "»": "»", '"': '"'}.get(nxt, nxt))
             i += 2
         else:
             out.append(text[i])
@@ -785,6 +795,19 @@ class ExprParser:
             self.pos += 1
             return self.n("method_call", method="حلّل", obj="البيانات",
                           args=[self.parse_additive()])
+        if self.accept("وجد", "حقل"):
+            field = self.expect_name("اسم الحقل بعد «وجد حقل»")
+            self.expect("في", hint="اكتب: إذا وجد حقل الرسالة في التحديث.")
+            return self.n("has_field", field=field,
+                          obj=self.expect_name("اسم البطاقة"))
+        if self.accept("نص", "يتكون", "من"):
+            parts = [self.n("literal", value=""), self.parse_additive()]
+            while self.accept("ثم"):
+                parts.append(self.parse_additive())
+            out = parts[0]
+            for part in parts[1:]:
+                out = self.n("binop", op="+", left=out, right=part)
+            return out
         if self.accept("قائمة", "فارغة"):
             return self.n("list", items=[])
         if self.accept("قائمة", "من", "كل"):
@@ -798,6 +821,13 @@ class ExprParser:
                         hint="اكتب: قائمة من كل رقم في الأرقام فيها رقم مضروب في 2.")
             return self.n("comprehension", name=var, source=source,
                           cond=cond, value=self.parse_additive())
+        if self.accept("صف", "فيه"):
+            # صف داخل قائمة: عناصر تفصلها «و» حتى لا تلتبس بـ«ثم»
+            # الفاصلة بين الصفوف: قائمة فيها صف فيه 1 و2 ثم صف فيه 3 و4
+            items = [self.parse_additive()]
+            while self.accept("و"):
+                items.append(self.parse_additive())
+            return self.n("list", items=items)
         if self.accept("قائمة", "فيها"):
             items = [self.parse_additive()]
             while self.accept("ثم"):
@@ -1015,7 +1045,7 @@ _SECOND_PERSON = {
 _STATEMENT_STARTERS = {normalize(w) for w in (
     "اطبع ضع زد نقص اسأل أرجع أضف احذف رتب اعكس احفظ خزّن استورد "
     "استعمل انتظر أرسل استدعِ ناد كرر اخرج تابع أعط أنهِ احسب خذ "
-    "حلّل إذا لكل طالما حاول أريد أرجو اطبعه اطبعها ضعه ضعها "
+    "حلّل إذا لكل طالما حاول أريد أرجو اطبعه اطبعها ضعه ضعها اجعل استخرج أنشئ اطلب اقرأ "
     "احسبه احسبها خذه خذها أضفه أضفها").split()}
 _CONNECTORS = [
     tuple(normalize(w) for w in phrase.split())
@@ -1235,6 +1265,78 @@ class Parser:
         p.ensure_end()
         return n("assign", name=name, value=value)
 
+
+    def _parse_card_block(self, line):
+        p = self._expr(line)
+        p.expect("أنشئ", "بطاقة", "باسم",
+                 hint="اكتب: أنشئ بطاقة باسم الحمولة.")
+        name = p.expect_name("اسم البطاقة")
+        p.ensure_end()
+        self.pos += 1
+        pairs = []
+        while True:
+            nxt = self.current()
+            if nxt is None:
+                raise self.error(line, "نسيتي «نهاية البطاقة».")
+            if nxt.head("نهاية", "البطاقة"):
+                self.pos += 1
+                break
+            fp = self._expr(nxt)
+            field = fp.expect_name("اسم الحقل")
+            fp.expect("بقيمة", hint="اكتب: الحقل بقيمة القيمة.")
+            pairs.append((field, fp.parse()))
+            fp.ensure_end()
+            self.pos += 1
+        return node("assign", line, name=name,
+                    value=node("card", line, pairs=pairs))
+
+    def _parse_telegram_request(self, line):
+        p = self._expr(line)
+        p.expect("اطلب", "من", "تلغرام", "التحديثات", "الجديدة",
+                 hint="اكتب: اطلب من تلغرام التحديثات الجديدة.")
+        p.ensure_end()
+        self.pos += 1
+        base = timeout = offset = target = None
+        while True:
+            nxt = self.current()
+            if nxt is None:
+                raise self.error(line, "نسيتي «نهاية الطلب».")
+            if nxt.head("نهاية", "الطلب"):
+                self.pos += 1
+                break
+            bp = self._expr(nxt)
+            if nxt.head("بداية", "الطلب"):
+                bp.expect("بداية", "الطلب", "من")
+                base = bp.parse()
+            elif nxt.head("مهلة", "الانتظار"):
+                bp.expect("مهلة", "الانتظار")
+                timeout = bp.parse()
+            elif nxt.head("بداية", "الإزاحة"):
+                bp.expect("بداية", "الإزاحة", "من")
+                offset = bp.parse()
+            elif nxt.head("احفظ", "النتيجة"):
+                bp.expect("احفظ", "النتيجة", "في")
+                target = bp.expect_name("اسم النتيجة")
+            else:
+                raise self.error(nxt, "داخل الطلب اكتب: بداية الطلب من، مهلة الانتظار، بداية الإزاحة من، احفظ النتيجة في.")
+            bp.ensure_end()
+            self.pos += 1
+        if base is None or target is None:
+            raise self.error(line, "طلب تلغرام خاصو «بداية الطلب من» و«احفظ النتيجة في».")
+        n = lambda kind, **a: node(kind, line, **a)  # noqa: E731
+        url = n("binop", op="+", left=base,
+                right=n("literal", value="/getUpdates?timeout="))
+        url = n("binop", op="+", left=url,
+                right=timeout or n("literal", value=20))
+        if offset is not None:
+            url = n("binop", op="+", left=url,
+                    right=n("literal", value="&offset="))
+            url = n("binop", op="+", left=url, right=offset)
+        fetched = n("fetch", url=url)
+        parsed = n("method_call", method="حلّل", obj="البيانات",
+                   args=[fetched])
+        return n("assign", name=target, value=parsed)
+
     def parse_statement(self):
         line = self.current()
         if line.head("نقطة", "توقف"):
@@ -1267,6 +1369,10 @@ class Parser:
                 if stmt is not None:
                     return stmt
             return self.parse_match()
+        if line.head("أنشئ", "بطاقة"):
+            return self._parse_card_block(line)
+        if line.head("اطلب", "من", "تلغرام"):
+            return self._parse_telegram_request(line)
         if line.head("أرسل") or line.head("خزّن") \
                 or line.head("احذف") or line.head("أضف"):
             stmt = self._try_library_statement(line)
@@ -1279,6 +1385,41 @@ class Parser:
         self.pos += 1
         p = self._expr(line)
         n = lambda kind, **a: node(kind, line, **a)  # noqa: E731
+        if p.accept("اجعل"):
+            name = p.expect_name("الهدف بعد «اجعل»")
+            chain = p._idafa_chain(name)
+            value = p.parse()
+            p.ensure_end()
+            if chain is not None:
+                return n("set_field", field=chain.args["field"],
+                         obj=chain.args["obj"], value=value)
+            return n("assign", name=name, value=value)
+        if p.accept("استخرج"):
+            field = p.expect_name("اسم الحقل بعد «استخرج»")
+            p.expect("من", hint="اكتب: استخرج الحقل من البطاقة.")
+            obj = p.expect_name("اسم البطاقة")
+            alias = field
+            if p.accept("باسم"):
+                alias = p.expect_name("الاسم الجديد")
+            p.ensure_end()
+            return n("assign", name=alias,
+                     value=n("field", field=field, obj=obj))
+        if p.accept("اجلب", "محتوى"):
+            url = p.parse_before_prep("واحفظ")
+            p.expect("واحفظ", "الناتج", "في",
+                     hint="اكتب: اجلب محتوى الرابط واحفظ الناتج في الاسم.")
+            name = p.expect_name("اسم الناتج")
+            p.ensure_end()
+            return n("assign", name=name, value=n("fetch", url=url))
+        if p.accept("اقرأ"):
+            value = p.parse_before_prep("بصيغة")
+            p.expect("بصيغة", "جيسون", "واحفظ", "البيانات", "في",
+                     hint="اكتب: اقرأ النص بصيغة جيسون واحفظ البيانات في الاسم.")
+            name = p.expect_name("اسم البيانات")
+            p.ensure_end()
+            return n("assign", name=name,
+                     value=n("method_call", method="حلّل",
+                             obj="البيانات", args=[value]))
         if p.accept("ضعه") or p.accept("ضعها"):
             if p.accept("فيها"):
                 p.ensure_end()
@@ -1418,6 +1559,34 @@ class Parser:
             p.accept("ثواني") or p.accept("ثانية")
             p.ensure_end()
             return n("sleep", value=secs)
+        if line.head("أرسل"):
+            saved = p.pos
+            try:
+                p.accept("أرسل")
+                value = p.parse_before_prep("إلى")
+                p.expect("إلى")
+                target = p.parse_before_prep("عبر")
+                if p.accept("عبر", "تلغرام", "من"):
+                    base = p.parse()
+                    p.ensure_end()
+                    card = n("card", pairs=[("chat_id", target),
+                                            ("text", value)])
+                    url = n("binop", op="+", left=base,
+                            right=n("literal", value="/sendMessage"))
+                    return n("send", value=n("to_json", value=card),
+                             url=url)
+                p.pos = saved
+                p.accept("أرسل")
+                value = p.parse_before_prep("إلى")
+                p.expect("إلى")
+                url = p.parse_before_prep("بصيغة")
+                if p.accept("بصيغة", "جيسون"):
+                    p.ensure_end()
+                    return n("send", value=n("to_json", value=value),
+                             url=url)
+                p.pos = saved
+            except RumhSyntaxError:
+                p.pos = saved
         if p.accept("أرسل"):
             value = p.parse_before_prep("إلى")
             p.expect("إلى", hint="اكتب: أرسل النص إلى «https://example.com».")
@@ -3862,11 +4031,17 @@ class Interpreter:
     def _obj_value(self, nd, env, name):
         """شيء معلومة/أسلوب: متغير معرف، أو مكتبة معروفة باسمها
         في الجملة نفسها بلا حاجة إلى «استعمل مكتبة» قبلها."""
-        cur = env
-        while cur is not None:
-            if name in cur.vars:
-                return cur.vars[name]
-            cur = cur.parent
+        names = [name]
+        if name.startswith("ال") and len(name) > 2:
+            names.append(name[2:])
+        else:
+            names.append("ال" + name)
+        for candidate in names:
+            cur = env
+            while cur is not None:
+                if candidate in cur.vars:
+                    return cur.vars[candidate]
+                cur = cur.parent
         libs = _load_libraries()
         if name in libs:
             return libs[name]
@@ -3888,6 +4063,16 @@ class Interpreter:
             candidates.append(field_name[2:])
         else:
             candidates.append("ال" + field_name)
+        aliases = {"النتيجة": "result", "نتيجة": "result",
+                   "رقم_التحديث": "update_id",
+                   "الرسالة": "message", "رسالة": "message",
+                   "النص": "text", "نص": "text",
+                   "المحادثة": "chat", "محادثة": "chat",
+                   "الرقم": "id", "رقم": "id",
+                   "رقم_المحادثة": "chat_id",
+                   "الحالة": "ok", "الوصف": "description"}
+        if field_name in aliases:
+            candidates.append(aliases[field_name])
         for key in candidates:
             if key in mapping:
                 return key
@@ -4063,6 +4248,13 @@ class Interpreter:
                         "الترقيم في رُمح كيبدا من 1: العنصر 1 هو الأول.",
                         nd.raw)
                 return container[index - 1]
+            if kind == "has_field":
+                obj = self._obj_value(nd, env, a["obj"])
+                if isinstance(obj, dict):
+                    return self._field_key(obj, a["field"]) is not None
+                if isinstance(obj, RumhObject):
+                    return self._field_key(obj.fields, a["field"]) is not None
+                return False
             if kind == "field":
                 if a["obj"] == "التاريخ" and a["field"] in (
                         "وقت_الآن", "تاريخ_اليوم"):
@@ -4172,6 +4364,9 @@ class Interpreter:
             if kind == "task_result":
                 task = self.evaluate(a["value"], env)
                 return self._task_result(nd, task)
+            if kind == "method_call" and a["obj"] == "البيانات" \
+                    and a["method"] == "حلّل":
+                return json.loads(str(self.evaluate(a["args"][0], env)))
             if kind == "method_call":
                 if a["obj"] == "الأنماط" and a["method"] in (
                         "طابق", "ابحث", "استبدل_بنمط", "قسّم_بنمط",

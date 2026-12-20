@@ -251,6 +251,11 @@ class ExprParser:
             return "None"
         if self.accept("قائمة", "فارغة"):
             return "[]"
+        if self.accept("صف", "فيه"):
+            items = [self.parse_additive()]
+            while self.accept("و"):
+                items.append(self.parse_additive())
+            return "[" + ", ".join(items) + "]"
         if self.accept("قائمة", "فيها"):
             items = [self.parse_additive()]
             while self.accept("ثم"):

@@ -1575,7 +1575,7 @@ class TestNative(unittest.TestCase):
             self.assertEqual(run.stdout, expected, "evaluator")
 
     def test_release_tarball_install_and_run(self):
-        # make release ينتج rumh-2.5.0.tar.gz؛ استخراج وتثبيت في
+        # make release ينتج rumh-2.7.0.tar.gz؛ استخراج وتثبيت في
         # PREFIX مؤقت وبناء مثال بالمثبّت نفسه (مترجم ذاتي افتراضياً)
         with tempfile.TemporaryDirectory() as tmp:
             dist = os.path.join(tmp, "dist")
@@ -1584,7 +1584,7 @@ class TestNative(unittest.TestCase):
                 capture_output=True, text=True, timeout=120)
             self.assertEqual(make.returncode, 0,
                              make.stdout + make.stderr)
-            tarball = os.path.join(dist, "rumh-2.5.0.tar.gz")
+            tarball = os.path.join(dist, "rumh-2.7.0.tar.gz")
             self.assertTrue(os.path.isfile(tarball))
             extract = os.path.join(tmp, "extract")
             os.makedirs(extract)
@@ -1594,7 +1594,7 @@ class TestNative(unittest.TestCase):
             self.assertEqual(untar.returncode, 0, untar.stderr)
             prefix = os.path.join(tmp, "prefix")
             install = subprocess.run(
-                [os.path.join(extract, "rumh-2.5.0", "install.sh"),
+                [os.path.join(extract, "rumh-2.7.0", "install.sh"),
                  "--prefix", prefix],
                 capture_output=True, text=True, timeout=60)
             self.assertEqual(install.returncode, 0,
@@ -1603,7 +1603,7 @@ class TestNative(unittest.TestCase):
             version = subprocess.run([rumh, "version"],
                                      capture_output=True, text=True,
                                      timeout=60)
-            self.assertEqual(version.stdout.strip(), "رُمح RUMH 2.5.0")
+            self.assertEqual(version.stdout.strip(), "رُمح RUMH 2.7.0")
             src = os.path.join(tmp, "hello.rumh")
             with open(src, "w", encoding="utf-8") as fh:
                 fh.write("دالة مربع تأخذ العدد\n"
@@ -2286,6 +2286,47 @@ class TestNative(unittest.TestCase):
         expected = 'صحيح خطأ خطأ خطأ خطأ\nصحيح صحيح خطأ خطأ خطأ\nصحيح صحيح صحيح صحيح خطأ خطأ\nصحيح صحيح خطأ خطأ خطأ خطأ\nمرحبا بالعالم من رُمح\n2 [[0, 0], [0, 2]]\n2 [[10, 10], [10, 12]]\n[[0.0, 1.0], [10.0, 11.0]] 3\nقريب\nقريب\nبعيد\nعدد مجموعات خاطئ يلتقط\n'
         with tempfile.TemporaryDirectory() as tmp:
             prog = os.path.join(tmp, "تحقق_وتعلم.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(tmp, prog, expected)
+
+    def test_nested_rows_neural_chart_all_layers(self):
+        # صفوف متداخلة بلا أقواس، كتابة بسلسلة إضافة، شبكة
+        # عصبية تتعلم XOR ومدرك AND، ورسم SVG مهروب النص
+        src = (
+            'إلى الكمبيوتر.\n'
+            'ضع قائمة فيها صف فيه 1 و 2 ثم صف فيه 3 و 4 في المصفوفة.\n'
+            'اطبع المصفوفة ثم العنصر 2 من العنصر 2 من المصفوفة.\n'
+            'ضع بطاقة فيها الاسم «سارة» ثم الأخ بطاقة فيها الاسم «عمر» ثم العمر 12 في التلميذة.\n'
+            'ضع 13 في عمر أخ التلميذة.\n'
+            'اطبع اسم أخ التلميذة ثم عمر أخ التلميذة.\n'
+            'وشكراً.\n'
+        )
+        expected = "[[1, 2], [3, 4]] 4\nعمر 13\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "صفوف.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(tmp, prog, expected)
+        src = (
+            'استورد ملف «شبكة_عصبية»\n'
+            'ضع قائمة فيها (بطاقة فيها المدخل صف فيه 0 و 0 ثم الهدف 0) ثم (بطاقة فيها المدخل صف فيه 0 و 1 ثم الهدف 1) ثم (بطاقة فيها المدخل صف فيه 1 و 0 ثم الهدف 1) ثم (بطاقة فيها المدخل صف فيه 1 و 1 ثم الهدف 0) في أمثلة_خور\n'
+            'ضع استدعِ تدريب الشبكة على الأمثلة استدعِ إنشاء شبكة عصبية و أمثلة_خور و 500 في الشبكة\n'
+            'لكل مثال في أمثلة_خور\n'
+            'اطبع استدعِ تصنيف الشبكة للمدخل الشبكة و المدخل من مثال\n'
+            'نهاية التكرار\n'
+            'ضع قائمة فيها (بطاقة فيها المدخل صف فيه 0 و 0 ثم الهدف 0) ثم (بطاقة فيها المدخل صف فيه 0 و 1 ثم الهدف 0) ثم (بطاقة فيها المدخل صف فيه 1 و 0 ثم الهدف 0) ثم (بطاقة فيها المدخل صف فيه 1 و 1 ثم الهدف 1) في أمثلة_و\n'
+            'ضع استدعِ تدريب المدرك على الأمثلة أمثلة_و و 10 في المدرك\n'
+            'اطبع أوزان من المدرك ثم انحياز من المدرك ثم استدعِ تنبؤ المدرك بالمدخل المدرك و صف فيه 1 و 1 ثم استدعِ تنبؤ المدرك بالمدخل المدرك و صف فيه 1 و 0\n'
+            'استورد ملف «رسم_بياني»\n'
+            'ضع استدعِ إنشاء رسم أعمدة «نقط <التلاميذ> & الأقسام» و قائمة فيها 10 ثم 20 ثم 15 و قائمة فيها «الأول» ثم «الثاني» ثم «الثالث» في الأعمدة\n'
+            'اطبع الأعمدة يحتوي «&lt;التلاميذ&gt; &amp;» ثم الأعمدة يحتوي «<rect x="70"» ثم الأعمدة يحتوي «height="260"»\n'
+            'ضع استدعِ إنشاء رسم خط «التقدم» و قائمة فيها 1 ثم 3 ثم 2 و قائمة فيها «أ» ثم «ب» ثم «ج» في الخط\n'
+            'اطبع الخط يحتوي «<polyline points="150,253 330,80 510,167 "»\n'
+        )
+        expected = "0\n1\n1\n0\n[2, 1] -2 1 0\nصحيح صحيح صحيح\nصحيح\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "شبكة_ورسم.rumh")
             with open(prog, "w", encoding="utf-8") as fh:
                 fh.write(src)
             self._run_all_layers(tmp, prog, expected)
@@ -3098,6 +3139,88 @@ class TestNative(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+
+    def test_style_2_6_all_layers_mock_telegram(self):
+        # أسلوب 2.6.0: اجعل/استخرج/أنشئ بطاقة/نص يتكون/وجد حقل/تلغرام وهمي
+        import http.server
+        import json
+        import threading
+        received = []
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+            def _json(self, obj):
+                body = json.dumps(obj).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            def do_GET(self):
+                if self.path.startswith("/getUpdates"):
+                    received.append(("GET", self.path, ""))
+                    self._json({"ok": True, "result": [
+                        {"update_id": 7, "message": {
+                            "text": "سلام",
+                            "chat": {"id": 99}}}]})
+                else:
+                    received.append(("GET", self.path, ""))
+                    self._json({"ok": True, "result": []})
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(n).decode()
+                received.append(("POST", self.path, body))
+                self._json({"ok": True})
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = "http://127.0.0.1:%d" % server.server_address[1]
+        src = ("إلى الكمبيوتر.\n"
+               "استورد ملف «تلغرام».\n"
+               "اجعل الاسم «يوسف».\n"
+               "أنشئ بطاقة باسم التلميذ.\n"
+               "الاسم بقيمة الاسم.\n"
+               "العمر بقيمة 15.\n"
+               "نهاية البطاقة.\n"
+               "استخرج الاسم من التلميذ باسم اسم_التلميذ.\n"
+               "اطبع نص يتكون من اسم_التلميذ ثم « » ثم عمر التلميذ.\n"
+               "اجعل القاعدة «" + base + "».\n"
+               "اطلب من تلغرام التحديثات الجديدة.\n"
+               "بداية الطلب من القاعدة.\n"
+               "مهلة الانتظار 5.\n"
+               "بداية الإزاحة من 7.\n"
+               "احفظ النتيجة في الرد.\n"
+               "نهاية الطلب.\n"
+               "استخرج النتيجة من الرد.\n"
+               "لكل تحديث في النتيجة.\n"
+               "إذا وجد حقل الرسالة في التحديث إذن.\n"
+               "استخرج الرسالة من التحديث.\n"
+               "استخرج النص من الرسالة.\n"
+               "استخرج المحادثة من الرسالة.\n"
+               "استخرج الرقم من المحادثة باسم رقم_المحادثة.\n"
+               "اطبع النص ثم رقم_المحادثة.\n"
+               "اجعل الرد_النصي استدعِ استخراج رد تلغرام النص.\n"
+               "أرسل الرد_النصي إلى رقم_المحادثة عبر تلغرام من القاعدة.\n"
+               "نهاية الشرط.\n"
+               "نهاية التكرار.\n"
+               "وشكراً.\n")
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                prog = os.path.join(tmp, "أسلوب.rumh")
+                with open(prog, "w", encoding="utf-8") as fh:
+                    fh.write(src)
+                self._run_all_layers(
+                    tmp, prog, "يوسف 15\nسلام 99\n")
+            posts = [b for m, pth, b in received if m == "POST"]
+            self.assertTrue(posts and all(
+                json.loads(b) == {"chat_id": 99, "text": "قلت: سلام"}
+                for b in posts), received)
+            gets = [pth for m, pth, b in received if m == "GET"]
+            self.assertTrue(all(
+                g.startswith("/getUpdates?timeout=5&offset=7")
+                for g in gets), received)
+        finally:
+            server.shutdown()
 
 
 class TestExamplesAndFuzz(unittest.TestCase):

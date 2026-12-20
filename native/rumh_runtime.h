@@ -309,6 +309,13 @@ static Value env_get(Env* e,const char* name,int line){
     const char* key=intern_cached(name,0);
     if(key) for(Env* c=e;c;c=c->parent){ Value v;
         if(env_lookup_key(c,key,&v)) return v; }
+    /* حلّ أل: التحديث يجد تحديث والعكس */
+    char alt[256];
+    if(!strncmp(name,"ال",4)&&name[4]) snprintf(alt,sizeof alt,"%s",name+4);
+    else snprintf(alt,sizeof alt,"ال%s",name);
+    key=intern_cached(alt,0);
+    if(key) for(Env* c=e;c;c=c->parent){ Value v;
+        if(env_lookup_key(c,key,&v)) return v; }
     char buf[512]; snprintf(buf,sizeof buf,"ما عرفتش الاسم «%s». عرّفو بـ«ضع» قبل ما تستعملو.",name);
     rumh_error(line,buf); return v_nil();
 }
@@ -1127,13 +1134,34 @@ static Value rumh_new(Env* e,int line,const char* class_name,int n,...){
     va_end(ap); return v;
 }
 /* معلومة بأل أو بلا أل: عمر التلميذ يجد العمر، ولغة الكتاب يجد لغة */
+static const char* rumh_field_alias(const char* field){
+    static const char* pairs[][2]={
+        {"النتيجة","result"},{"نتيجة","result"},
+        {"رقم_التحديث","update_id"},
+        {"الرسالة","message"},{"رسالة","message"},
+        {"النص","text"},{"نص","text"},
+        {"المحادثة","chat"},{"محادثة","chat"},
+        {"الرقم","id"},{"رقم","id"},
+        {"رقم_المحادثة","chat_id"},
+        {"الحالة","ok"},{"الوصف","description"}};
+    for(size_t i=0;i<sizeof(pairs)/sizeof(pairs[0]);i++)
+        if(!strcmp(field,pairs[i][0]))return pairs[i][1];
+    return NULL;
+}
 static int rumh_map_get_field(Map* m,const char* field,Value* out){
     if(map_get(m,field,out))return 1;
-    if(!strncmp(field,"ال",4)&&field[4])
-        return map_get(m,field+4,out);
+    if(!strncmp(field,"ال",4)&&field[4]&&map_get(m,field+4,out))return 1;
     char* alt=malloc(strlen(field)+5);
     strcpy(alt,"ال"); strcat(alt,field);
-    int found=map_get(m,alt,out); free(alt); return found;
+    int found=map_get(m,alt,out); free(alt);
+    if(found)return 1;
+    const char* alias=rumh_field_alias(field);
+    return alias?map_get(m,alias,out):0;
+}
+static Value rumh_has_field_env(Env* e,int line,const char* obj,const char* field){
+    Value v=env_get(e,obj,line); Value t;
+    if(v.type!=6&&v.type!=7)return v_bool(0);
+    return v_bool(rumh_map_get_field(v.map,field,&t));
 }
 static void rumh_map_set_field(Map* m,const char* field,Value val){
     Value t;

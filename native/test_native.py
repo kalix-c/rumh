@@ -1587,7 +1587,7 @@ class TestNative(unittest.TestCase):
             self.assertEqual(run.stdout, expected, "evaluator")
 
     def test_release_tarball_install_and_run(self):
-        # make release ينتج rumh-2.12.3.tar.gz؛ استخراج وتثبيت في
+        # make release ينتج rumh-2.12.4.tar.gz؛ استخراج وتثبيت في
         # PREFIX مؤقت وبناء مثال بالمثبّت نفسه (مترجم ذاتي افتراضياً)
         with tempfile.TemporaryDirectory() as tmp:
             dist = os.path.join(tmp, "dist")
@@ -1596,7 +1596,7 @@ class TestNative(unittest.TestCase):
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
             self.assertEqual(make.returncode, 0,
                              make.stdout + make.stderr)
-            tarball = os.path.join(dist, "rumh-2.12.3.tar.gz")
+            tarball = os.path.join(dist, "rumh-2.12.4.tar.gz")
             self.assertTrue(os.path.isfile(tarball))
             extract = os.path.join(tmp, "extract")
             os.makedirs(extract)
@@ -1606,7 +1606,7 @@ class TestNative(unittest.TestCase):
             self.assertEqual(untar.returncode, 0, untar.stderr)
             prefix = os.path.join(tmp, "prefix")
             install = subprocess.run(
-                [os.path.join(extract, "rumh-2.12.3", "install.sh"),
+                [os.path.join(extract, "rumh-2.12.4", "install.sh"),
                  "--prefix", prefix],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
             self.assertEqual(install.returncode, 0,
@@ -1615,7 +1615,7 @@ class TestNative(unittest.TestCase):
             version = subprocess.run([rumh, "version"],
                                      capture_output=True, text=True, encoding="utf-8", errors="replace",
                                      timeout=60)
-            self.assertEqual(version.stdout.strip(), "رُمح RUMH 2.12.3")
+            self.assertEqual(version.stdout.strip(), "رُمح RUMH 2.12.4")
             src = os.path.join(tmp, "hello.rumh")
             with open(src, "w", encoding="utf-8") as fh:
                 fh.write("دالة مربع تأخذ العدد\n"
@@ -3578,7 +3578,7 @@ class TestNative(unittest.TestCase):
                     HERE, "stdlib")})
 
     def test_travel_sport_element_2_12_3_all_layers(self):
-        # 2.12.3: سفر + رياضة + أكبر/أصغر عنصر من القائمة
+        # 2.12.4: سفر + رياضة + أكبر/أصغر عنصر من القائمة
         src = ("استورد ملف «سفر».\nاستورد ملف «رياضة».\n"
                "اطبع استدعِ حساب كلفة الرحلة عند 300 و 3.\n"
                "اطبع استدعِ حساب كلفة الوقود عند 200 و 6 و 15.\n"
@@ -3592,6 +3592,29 @@ class TestNative(unittest.TestCase):
         expected = "900\n180.0\n3.0\n10\n7\nفوز\n60\n12\n"
         with tempfile.TemporaryDirectory() as tmp:
             prog = os.path.join(tmp, "سفر2123.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(
+                tmp, prog, expected,
+                env_extra={"RUMH_STDLIB": os.path.join(
+                    HERE, "stdlib")})
+
+    def test_economy_weather_grammar_2_12_4_all_layers(self):
+        # 2.12.4: اقتصاد + طقس + على الأقل/على الأكثر + صفر
+        src = ("استورد ملف «اقتصاد».\nاستورد ملف «طقس».\n"
+               "اطبع استدعِ حساب الربح عند 120 و 100.\n"
+               "اطبع استدعِ حساب نسبة الربح عند 120 و 100.\n"
+               "اطبع استدعِ حساب الفائدة البسيطة عند 1000 و 5 و 2.\n"
+               "اطبع استدعِ تصنيف حرارة اليوم عند 20.\n"
+               "اطبع استدعِ تصنيف سرعة الرياح عند 50.\n"
+               "أضف متغير باسم العمر.\nاجعل العمر 18.\n"
+               "إذا العمر على الأقل 18 فاطبع «راشد».\n"
+               "إذا العمر على الأكثر 60 فاطبع «في السن».\n"
+               "أضف متغير باسم العدد.\nاجعل العدد 0.\n"
+               "إذا العدد صفر فاطبع «صفر تماماً».\n")
+        expected = "20\n20.0\n100.0\nمعتدل\nقوية\nراشد\nفي السن\nصفر تماماً\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "اقتصاد2124.rumh")
             with open(prog, "w", encoding="utf-8") as fh:
                 fh.write(src)
             self._run_all_layers(

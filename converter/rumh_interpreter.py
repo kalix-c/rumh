@@ -33,7 +33,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
-__version__ = "2.12.3"
+__version__ = "2.12.4"
 
 # ---------------------------------------------------------------- التطبيع
 _DIACRITICS = re.compile(r"[ً-ٰٟـ]")
@@ -1514,7 +1514,7 @@ def _grammar_2_12(tokens):
                      and normalize(t.text[1:]) in _STATEMENT_STARTERS
                      for t in tokens[1:])
                  or any(n in {normalize(w) for w in
-                              "زوجي فردي موجب سالب فارغ فارغة أكبر أصغر يساوي مختلف يحتوي بين".split()}
+                              "زوجي فردي موجب سالب صفر فارغ فارغة أكبر أصغر يساوي مختلف يحتوي بين".split()}
                         for n in norms[1:]))):
         tokens = [mk("إذا")] + tokens[1:]
         norms = [t.norm for t in tokens]
@@ -1528,7 +1528,7 @@ def _grammar_2_12(tokens):
                 and nxt.norm == normalize("حروف")
                 and i + 2 < len(tokens)):
             out.append(mk("طول")); i += 2; continue
-        # أكبر/أصغر عنصر من القائمة = أكبر/أصغر قيمة في القائمة (2.12.3)
+        # أكبر/أصغر عنصر من القائمة = أكبر/أصغر قيمة في القائمة (2.12.4)
         if (t.norm in {normalize("أكبر"), normalize("أصغر")}
                 and nxt is not None and nxt.norm == normalize("عنصر")
                 and i + 3 < len(tokens)
@@ -1574,10 +1574,23 @@ def _grammar_2_12(tokens):
                         mk("في"), nxt, mk("مضروب"), mk("في"), nxt,
                         Token(")", ")", line)]
             i += 2; continue
-        # صفة بعد اسم: العدد زوجي/فردي/موجب/سالب، القائمة فارغة
+        # العمر على الأقل 18 / على الأكثر 60 (2.12.4)
+        if (nxt is not None and nxt.norm == normalize("على")
+                and i + 3 < len(tokens)
+                and tokens[i + 2].norm in {normalize("الأقل"),
+                                           normalize("الأكثر")}
+                and not t.is_string and not t.is_number
+                and t.norm not in _STATEMENT_STARTERS):
+            cmp_words = (["أكبر", "من", "أو", "يساوي"]
+                         if tokens[i + 2].norm == normalize("الأقل")
+                         else ["أصغر", "من", "أو", "يساوي"])
+            out += [Token("(", "(", line), t] + [mk(w) for w in cmp_words] \
+                + [tokens[i + 3], Token(")", ")", line)]
+            i += 4; continue
+        # صفة بعد اسم: العدد زوجي/فردي/موجب/سالب/صفر، القائمة فارغة
         if (nxt is not None and not t.is_string
                 and nxt.norm in {normalize(w) for w in
-                                 "زوجي فردي موجب سالب فارغ فارغة".split()}
+                                 "زوجي فردي موجب سالب صفر فارغ فارغة".split()}
                 and t.norm not in _STATEMENT_STARTERS
                 and t.norm not in {normalize(w) for w in
                                    "إذا و أو ليس ليست هل طالما قائمة بطاقة".split()}
@@ -1596,6 +1609,8 @@ def _grammar_2_12(tokens):
                 expr = [t, mk("أكبر"), mk("من"), num(0)]
             elif pred == normalize("سالب"):
                 expr = [t, mk("أصغر"), mk("من"), num(0)]
+            elif pred == normalize("صفر"):
+                expr = [t, mk("يساوي"), num(0)]
             else:
                 expr = [mk("طول"), t, mk("يساوي"), num(0)]
             out += [Token("(", "(", line)] + expr + [Token(")", ")", line)]

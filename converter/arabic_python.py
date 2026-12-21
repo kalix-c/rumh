@@ -22,7 +22,9 @@ import argparse
 import difflib
 import io
 import re
+import os
 import subprocess
+import tempfile
 import sys
 import tokenize
 from dataclasses import dataclass, field
@@ -598,7 +600,7 @@ def _parse_traceback(stderr: str) -> tuple[int | None, str, str] | None:
     message = m.group(2) or ""
     line_no = None
     for ln in lines:
-        fm = re.search(r'File "<string>", line (\d+)', ln)
+        fm = re.search(r'File "[^"]+", line (\d+)', ln)
         if fm:
             line_no = int(fm.group(1))
     return line_no, exc_type, message
@@ -633,13 +635,18 @@ def run_source(
 ) -> RunResult:
     """حوّل وشغّل الكود العربي، واشرح أي خطأ بالعربية."""
     result = convert(source)
+    _tmp_code = tempfile.NamedTemporaryFile(
+        "w", suffix=".py", encoding="utf-8", delete=False)
+    _tmp_code.write(result.python_code); _tmp_code.close()
     try:
         proc = subprocess.run(
-            [sys.executable, "-I", "-c", result.python_code],
+            [sys.executable, "-I", _tmp_code.name],
             capture_output=True,
             text=True, encoding="utf-8", errors="replace",
             input=stdin_text,
             timeout=timeout,
+            env=dict(os.environ, PYTHONUTF8="1",
+                     PYTHONIOENCODING="utf-8"),
         )
     except subprocess.TimeoutExpired as exc:
         return RunResult(
@@ -663,7 +670,16 @@ def run_source(
 # ------------------------------------------------------------------- CLI
 
 
+def _force_utf8():
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _force_utf8()
     parser = argparse.ArgumentParser(
         description="محوّل Python بالعربية (نموذج أولي)"
     )
@@ -714,12 +730,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.show_python or not (args.output or args.run or args.explain):
         print(result.python_code, end="" if result.python_code.endswith("\n") else "\n")
     if args.run:
+        _tmp_code = tempfile.NamedTemporaryFile(
+            "w", suffix=".py", encoding="utf-8", delete=False)
+        _tmp_code.write(result.python_code); _tmp_code.close()
         try:
             proc = subprocess.run(
-                [sys.executable, "-I", "-c", result.python_code],
+                [sys.executable, "-I", _tmp_code.name],
                 stderr=subprocess.PIPE,
                 text=True, encoding="utf-8", errors="replace",
                 timeout=args.timeout,
+                env=dict(os.environ, PYTHONUTF8="1",
+                         PYTHONIOENCODING="utf-8"),
             )
         except subprocess.TimeoutExpired:
             print(

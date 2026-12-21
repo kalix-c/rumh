@@ -33,7 +33,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
-__version__ = "2.12.4"
+__version__ = "2.12.5"
 
 # ---------------------------------------------------------------- التطبيع
 _DIACRITICS = re.compile(r"[ً-ٰٟـ]")
@@ -1587,10 +1587,21 @@ def _grammar_2_12(tokens):
             out += [Token("(", "(", line), t] + [mk(w) for w in cmp_words] \
                 + [tokens[i + 3], Token(")", ")", line)]
             i += 4; continue
+        # العدد يقبل القسمة على 3 (2.12.5)
+        if (nxt is not None and nxt.norm == normalize("يقبل")
+                and i + 4 < len(tokens)
+                and tokens[i + 2].norm == normalize("القسمة")
+                and tokens[i + 3].norm == normalize("على")
+                and not t.is_string and not t.is_number
+                and t.norm not in _STATEMENT_STARTERS):
+            out += [Token("(", "(", line), t, mk("باقي"), mk("قسمة"),
+                    tokens[i + 4], mk("يساوي"), num(0),
+                    Token(")", ")", line)]
+            i += 5; continue
         # صفة بعد اسم: العدد زوجي/فردي/موجب/سالب/صفر، القائمة فارغة
         if (nxt is not None and not t.is_string
                 and nxt.norm in {normalize(w) for w in
-                                 "زوجي فردي موجب سالب صفر فارغ فارغة".split()}
+                                 "زوجي فردي موجب سالب صفر فارغ فارغة ممتلئ ممتلئة".split()}
                 and t.norm not in _STATEMENT_STARTERS
                 and t.norm not in {normalize(w) for w in
                                    "إذا و أو ليس ليست هل طالما قائمة بطاقة".split()}
@@ -1611,6 +1622,8 @@ def _grammar_2_12(tokens):
                 expr = [t, mk("أصغر"), mk("من"), num(0)]
             elif pred == normalize("صفر"):
                 expr = [t, mk("يساوي"), num(0)]
+            elif pred in {normalize("ممتلئ"), normalize("ممتلئة")}:
+                expr = [mk("طول"), t, mk("أكبر"), mk("من"), num(0)]
             else:
                 expr = [mk("طول"), t, mk("يساوي"), num(0)]
             out += [Token("(", "(", line)] + expr + [Token(")", ")", line)]
@@ -3489,7 +3502,7 @@ def _image_check(image):
     pixels = pick("النقاط", "نقاط")
     if width is None or height is None or pixels is None:
         raise _RumhLibError(
-            "بطاقة الصورة ناقصاها معلومة: خاص العرض والارتفاع والنقاط.")
+            "بطاقة الصورة ينقصها معلومة: خاص العرض والارتفاع والنقاط.")
     width = _media_int(width, "عرض الصورة")
     height = _media_int(height, "ارتفاع الصورة")
     if not (1 <= width <= 10000 and 1 <= height <= 10000) \
@@ -3633,7 +3646,7 @@ def _image_read_png(data, path):
             break
         pos += 12 + clen
     if ihdr is None or not idat:
-        raise _RumhLibError(f"ملف PNG «{path}» ناقصاه الترويسة أو البيانات.")
+        raise _RumhLibError(f"ملف PNG «{path}» ينقصه الترويسة أو البيانات.")
     width, height, depth, color, _comp, _filt, interlace = ihdr
     if not (1 <= width <= 10000 and 1 <= height <= 10000) \
             or width * height > 40_000_000:
@@ -3648,7 +3661,7 @@ def _image_read_png(data, path):
     if not depth_ok:
         raise _RumhLibError("نوع لون أو عمق PNG هذا غير مدعوم.")
     if color == 3 and not palette:
-        raise _RumhLibError("PNG باللوحة ناقصاه اللوحة (PLTE).")
+        raise _RumhLibError("PNG باللوحة ينقصه اللوحة (PLTE).")
     row_bytes = (width * channels * depth + 7) // 8
     try:
         raw = zlib.decompress(bytes(idat))
@@ -4174,7 +4187,7 @@ class Interpreter:
                 ret.raw)
         except (_Break, _Continue):
             raise RumhRuntimeError(
-                1, "«اخرج» و«تابع» يخدمو غير داخل تكرار."
+                1, "«اخرج» و«تابع» يعملان فقط داخل تكرار."
             )
         return self.globals
 
@@ -4512,6 +4525,10 @@ class Interpreter:
                 candidates.append(cand)
                 if os.path.isfile(cand):
                     return cand
+                # أسماء عربية في locale غير UTF-8: جرّب بايتات UTF-8
+                cand_b = cand.encode("utf-8", "surrogateescape")
+                if os.path.isfile(cand_b):
+                    return os.fsdecode(cand_b)
         raise RumhRuntimeError(
             nd.line,
             f"الملف المستورد «{path}» غير موجود. تأكد من الاسم والمسار.",
@@ -5219,12 +5236,25 @@ class Interpreter:
                     self._jsonable(self.evaluate(a["value"], env)),
                     ensure_ascii=False)
             if kind == "read_file":
-                with open(self._path_value(a["path"], env),
-                          encoding="utf-8") as fh:
-                    return fh.read()
+                _path = self._path_value(a["path"], env)
+                try:
+                    with open(str(_path).encode(
+                            "utf-8", "surrogateescape"),
+                            encoding="utf-8") as fh:
+                        return fh.read()
+                except FileNotFoundError:
+                    raise RumhRuntimeError(
+                        nd.line,
+                        f"الملف غير موجود: «{_path}». تأكد من الاسم والمسار.",
+                        nd.raw) from None
+                except OSError as exc:
+                    raise RumhRuntimeError(
+                        nd.line,
+                        f"لم أستطع قراءة الملف «{_path}»: {exc.strerror or exc}.",
+                        nd.raw) from None
             if kind == "list_dir":
                 path = str(self.evaluate(a["path"], env)) or "."
-                return sorted(os.listdir(path))
+                return sorted(n.decode("utf-8", "replace") for n in os.listdir(str(path).encode("utf-8", "surrogateescape")))
             if kind == "run_command":
                 command = str(self.evaluate(a["command"], env))
                 proc = subprocess.run(
@@ -5322,7 +5352,7 @@ class Interpreter:
                     if a["method"] == "متغير":
                         return os.environ.get(str(args[0]))
                     if a["method"] == "سرد":
-                        return sorted(os.listdir(str(args[0]) or "."))
+                        return sorted(n.decode("utf-8", "replace") for n in os.listdir((str(args[0]) or ".").encode("utf-8", "surrogateescape")))
                     proc = subprocess.run(
                         str(args[0]), shell=True, stdout=subprocess.PIPE,
                         stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
@@ -6041,7 +6071,7 @@ class Interpreter:
                 return ret.value
             except (_Break, _Continue):
                 raise RumhRuntimeError(
-                    nd.line, "«اخرج» و«تابع» يخدمو غير داخل تكرار.", nd.raw)
+                    nd.line, "«اخرج» و«تابع» يعملان فقط داخل تكرار.", nd.raw)
             return None
         if callable(fn):  # دالة مكتبة مضيفة، مثل sqrt من الرياضيات
             try:
@@ -6113,7 +6143,16 @@ def make_pattern_loader(resolve_fn):
     return factory
 
 
+def _force_utf8():
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+
 def main(argv=None) -> int:
+    _force_utf8()
     parser = argparse.ArgumentParser(
         prog="rumh",
         description="مفسّر لغة رُمح RUMH — ينفّذ الكود العربي مباشرة.",

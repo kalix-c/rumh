@@ -20,7 +20,9 @@ from __future__ import annotations
 
 import argparse
 import re
+import os
 import subprocess
+import tempfile
 import sys
 from dataclasses import dataclass
 
@@ -867,13 +869,18 @@ def run_full(
     source: str, *, timeout: float = 10.0, stdin_text: str | None = None
 ) -> RunResult:
     result = convert_full(source)
+    _tmp_code = tempfile.NamedTemporaryFile(
+        "w", suffix=".py", encoding="utf-8", delete=False)
+    _tmp_code.write(result.python_code); _tmp_code.close()
     try:
         proc = subprocess.run(
-            [sys.executable, "-I", "-c", result.python_code],
+            [sys.executable, "-I", _tmp_code.name],
             capture_output=True,
             text=True, encoding="utf-8", errors="replace",
             input=stdin_text,
             timeout=timeout,
+            env=dict(os.environ, PYTHONUTF8="1",
+                     PYTHONIOENCODING="utf-8"),
         )
     except subprocess.TimeoutExpired as exc:
         return RunResult(
@@ -892,7 +899,16 @@ def run_full(
     return RunResult(proc.stdout, proc.stderr, proc.returncode, arabic_error)
 
 
+def _force_utf8():
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _force_utf8()
     parser = argparse.ArgumentParser(description="الصياغة العربية الكاملة (نموذج أولي)")
     parser.add_argument("input", help="ملف الكود العربي، أو - للإدخال")
     parser.add_argument("--show-python", action="store_true")

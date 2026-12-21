@@ -1253,7 +1253,16 @@ class Compiler:
         return "\n".join(out) + "\n"
 
 
+def _force_utf8():
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+
 def main(argv=None) -> int:
+    _force_utf8()
     ap = argparse.ArgumentParser(
         description="مترجم رُمح RUMH إلى ملف تنفيذي أصلي")
     ap.add_argument("input", help="ملف رُمح .rumh")

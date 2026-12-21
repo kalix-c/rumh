@@ -1587,7 +1587,7 @@ class TestNative(unittest.TestCase):
             self.assertEqual(run.stdout, expected, "evaluator")
 
     def test_release_tarball_install_and_run(self):
-        # make release ينتج rumh-2.12.4.tar.gz؛ استخراج وتثبيت في
+        # make release ينتج rumh-2.12.5.tar.gz؛ استخراج وتثبيت في
         # PREFIX مؤقت وبناء مثال بالمثبّت نفسه (مترجم ذاتي افتراضياً)
         with tempfile.TemporaryDirectory() as tmp:
             dist = os.path.join(tmp, "dist")
@@ -1596,7 +1596,7 @@ class TestNative(unittest.TestCase):
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
             self.assertEqual(make.returncode, 0,
                              make.stdout + make.stderr)
-            tarball = os.path.join(dist, "rumh-2.12.4.tar.gz")
+            tarball = os.path.join(dist, "rumh-2.12.5.tar.gz")
             self.assertTrue(os.path.isfile(tarball))
             extract = os.path.join(tmp, "extract")
             os.makedirs(extract)
@@ -1604,9 +1604,12 @@ class TestNative(unittest.TestCase):
                 ["tar", "--no-same-owner", "-xzf", tarball, "-C", extract],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
             self.assertEqual(untar.returncode, 0, untar.stderr)
+            self.assertTrue(os.access(
+                os.path.join(extract, "rumh-2.12.5", "install.sh"),
+                os.X_OK), "install.sh in tarball must be executable")
             prefix = os.path.join(tmp, "prefix")
             install = subprocess.run(
-                [os.path.join(extract, "rumh-2.12.4", "install.sh"),
+                [os.path.join(extract, "rumh-2.12.5", "install.sh"),
                  "--prefix", prefix],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
             self.assertEqual(install.returncode, 0,
@@ -1615,7 +1618,7 @@ class TestNative(unittest.TestCase):
             version = subprocess.run([rumh, "version"],
                                      capture_output=True, text=True, encoding="utf-8", errors="replace",
                                      timeout=60)
-            self.assertEqual(version.stdout.strip(), "رُمح RUMH 2.12.4")
+            self.assertEqual(version.stdout.strip(), "رُمح RUMH 2.12.5")
             src = os.path.join(tmp, "hello.rumh")
             with open(src, "w", encoding="utf-8") as fh:
                 fh.write("دالة مربع تأخذ العدد\n"
@@ -3615,6 +3618,39 @@ class TestNative(unittest.TestCase):
         expected = "20\n20.0\n100.0\nمعتدل\nقوية\nراشد\nفي السن\nصفر تماماً\n"
         with tempfile.TemporaryDirectory() as tmp:
             prog = os.path.join(tmp, "اقتصاد2124.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(
+                tmp, prog, expected,
+                env_extra={"RUMH_STDLIB": os.path.join(
+                    HERE, "stdlib")})
+
+    def test_garden_environment_grammar_2_12_5_all_layers(self):
+        # 2.12.5: زراعة + بيئة + ممتلئة + يقبل القسمة على
+        src = ("استورد ملف «زراعة».\nاستورد ملف «بيئة».\n"
+               "اطبع استدعِ حساب مساحة الحقل عند 10 و 5.\n"
+               "اطبع استدعِ حساب عدد البذور عند 50 و 4.\n"
+               "اطبع استدعِ حساب ماء الري عند 50 و 2.\n"
+               "اطبع استدعِ تصنيف رطوبة التربة عند 50.\n"
+               "اطبع استدعِ حساب توفير الماء عند 100 و 75.\n"
+               "اطبع استدعِ حساب نسبة التوفير عند 100 و 75.\n"
+               "اطبع استدعِ تصنيف جودة الهواء عند 40.\n"
+               "اطبع استدعِ حساب بصمة الرحلة عند 100 و 200.\n"
+               "النقط هي: 12-14-28-60.\n"
+               "إذا النقط ممتلئة فاطبع «فيها نقط».\n"
+               "أضف متغير باسم العدد.\nاجعل العدد 12.\n"
+               "إذا العدد يقبل القسمة على 3 فاطبع «يقبل».\n"
+               "استورد ملف «جدول».\n"
+               "اطبع استدعِ تحويل النص إلى عدد عند «1,25».\n"
+               "اطبع استدعِ تحويل النص إلى عدد عند «1,250.75».\n"
+               "حاول.\n"
+               "اطبع استدعِ تحويل النص إلى عدد عند «abc».\n"
+               "وإذا وقع خطأ.\n"
+               "اطبع «خطأ واضح».\n"
+               "نهاية المحاولة.\n")
+        expected = "50\n200\n100\nمناسبة\n25\n25.0\nجيدة\n20.0\nفيها نقط\nيقبل\n1.25\n1250.75\nخطأ واضح\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "حديقة2125.rumh")
             with open(prog, "w", encoding="utf-8") as fh:
                 fh.write(src)
             self._run_all_layers(

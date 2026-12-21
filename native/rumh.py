@@ -839,7 +839,16 @@ def repl() -> int:
             print(f"خطأ: {exc}", file=sys.stderr)
 
 
+def _force_utf8():
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+
 def main(argv=None) -> int:
+    _force_utf8()
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv or argv[0] in ("-h", "--help", "help"):
         print("رُمح RUMH — لغة برمجة عربية أصلية\n"

@@ -1592,7 +1592,7 @@ static void rumh_gen_close(Value v){
 }
 static int rumh_gen_next(int line,Value v,Value* out){
     if(v.type!=13)
-        rumh_error(line,"«التالي» و«لكل» على مولد خاصهم مولداً من دالة مولدة.");
+        rumh_error(line,"«التالي» و«لكل» على مولد يحتاجان إلى مولد من دالة مولدة.");
     Gen* g=v.gen;
     if(g->done) return 0;
     fflush(stdout);
@@ -2102,7 +2102,7 @@ static Value rumh_ws_connect_opts(int line,Value url_v,Value options){
         snprintf(host,sizeof host,"%s",authority);
     }
     if(!host[0]||port<1||port>65535){ free(url); free(path); free(authority);
-        rumh_error(line,"رابط المقبس الحي غير صحيح: خاص مضيف ومنفذ."); }
+        rumh_error(line,"رابط المقبس الحي غير صحيح: يلزم مضيف ومنفذ."); }
     Value fd_v=rumh_sock_connect(line,v_str(host),v_int(port));
     int fd=(int)fd_v.i;
     WsConn* conn=NULL;
@@ -3629,7 +3629,7 @@ static void gui_require(int line){
        ||!p_SDL_PollEvent||!p_SDL_Delay||!p_SDL_DestroyRenderer
        ||!p_SDL_DestroyWindow||!p_SDL_GetWindowID||!p_SDL_GetKeyName
        ||!p_SDL_GetError)
-        rumh_error(line,"مكتبة SDL2 في هذا الجهاز ناقصاها دوال الواجهة الرسومية.");
+        rumh_error(line,"مكتبة SDL2 في هذا الجهاز ينقصها دوال الواجهة الرسومية.");
     if(p_SDL_Init(0x20)!=0){ /* SDL_INIT_VIDEO */
         char buf[1024]; snprintf(buf,sizeof buf,
             "لم أستطع نبدا الواجهة الرسومية: %s",p_SDL_GetError());
@@ -3997,14 +3997,14 @@ static void ft_require(int line){
     p_FT_Load_Char=dlsym(ft_lib,"FT_Load_Char");
     if(!p_FT_Init_FreeType||!p_FT_New_Face||!p_FT_Set_Pixel_Sizes
        ||!p_FT_Load_Char)
-        rumh_error(line,"مكتبة FreeType في هذا الجهاز ناقصاها دوال رسم النص.");
+        rumh_error(line,"مكتبة FreeType في هذا الجهاز ينقصها دوال رسم النص.");
     const char* env_font=getenv("RUMH_FONT");
     if(env_font&&*env_font)
         snprintf(ft_font_path,sizeof ft_font_path,"%s",env_font);
     else{ ft_font_score=1<<30; ft_font_path[0]=0;
         ft_scan_fonts("/usr/share/fonts",0); }
     if(!ft_font_path[0])
-        rumh_error(line,"ما لقينا حتى خط في /usr/share/fonts (خاص NotoSansArabic أو NotoNaskhArabic أو DejaVuSans، أو عيّن RUMH_FONT).");
+        rumh_error(line,"لم نجد أي خط في /usr/share/fonts (يلزم NotoSansArabic أو NotoNaskhArabic أو DejaVuSans، أو عيّن RUMH_FONT).");
     void* lib=NULL;
     if(p_FT_Init_FreeType(&lib)!=0
        ||p_FT_New_Face(lib,ft_font_path,0,&ft_face)!=0
@@ -4083,7 +4083,7 @@ static Value img_unpack(int line,Value img,int* w,int* h){
     if(!map_get(img.map,"العرض",&wv)||!map_get(img.map,"الارتفاع",&hv)
        ||!map_get(img.map,"النقاط",&pv)||!is_num(wv)||!is_num(hv)
        ||pv.type!=5)
-        rumh_error(line,"بطاقة الصورة ناقصاها العرض أو الارتفاع أو النقاط.");
+        rumh_error(line,"بطاقة الصورة ينقصها العرض أو الارتفاع أو النقاط.");
     long long W=(long long)as_double(wv),H=(long long)as_double(hv);
     img_check_dims(line,W,H);
     if((long long)pv.list->len!=W*H)
@@ -4314,7 +4314,7 @@ static void png_require_zlib(int line){
     p_z_compressBound=dlsym(png_zlib,"compressBound");
     p_z_crc32=dlsym(png_zlib,"crc32");
     if(!p_z_uncompress||!p_z_compress2||!p_z_compressBound||!p_z_crc32)
-        rumh_error(line,"مكتبة zlib في هذا الجهاز ناقصاها دوال PNG.");
+        rumh_error(line,"مكتبة zlib في هذا الجهاز ينقصها دوال PNG.");
     png_zlib_state=1;
 }
 static unsigned long png_be32(const unsigned char* p){
@@ -4354,7 +4354,7 @@ static Value img_read_png(int line,unsigned char* buf,size_t len){
         else if(!memcmp(type,"IEND",4)) break;
         pos+=12+clen; }
     if(!have_ihdr||!idat_len){ free(idat);
-        rumh_error(line,"ملف PNG ناقصاه الترويسة أو البيانات."); }
+        rumh_error(line,"ملف PNG ينقصه الترويسة أو البيانات."); }
     img_check_dims(line,w,h);
     if(interlace){ free(idat);
         rumh_error(line,"PNG المتشابك (Adam7) غير مدعوم بعد: احفظه بلا تشابك."); }
@@ -4366,7 +4366,7 @@ static Value img_read_png(int line,unsigned char* buf,size_t len){
     if(!depth_ok){ free(idat);
         rumh_error(line,"نوع لون أو عمق PNG هادا غير مدعوم."); }
     if(ctype==3&&!palette_n){ free(idat);
-        rumh_error(line,"PNG باللوحة ناقصاه اللوحة (PLTE)."); }
+        rumh_error(line,"PNG باللوحة ينقصه اللوحة (PLTE)."); }
     size_t row_bytes=((size_t)w*channels*depth+7)/8;
     unsigned long raw_len=(unsigned long)((row_bytes+1)*(size_t)h);
     unsigned char* raw=malloc(raw_len);
@@ -4516,7 +4516,7 @@ static void jpeg_require_lib(int line){
     if(!p_jpeg_std_error||!p_jpeg_create||!p_jpeg_mem_src
        ||!p_jpeg_read_header||!p_jpeg_start||!p_jpeg_read_scanlines
        ||!p_jpeg_finish||!p_jpeg_destroy)
-        rumh_error(line,"مكتبة libjpeg في هذا الجهاز ناقصاها دوال فك JPEG.");
+        rumh_error(line,"مكتبة libjpeg في هذا الجهاز ينقصها دوال فك JPEG.");
     jpeg_lib_state=1;
 }
 static Value img_read_jpeg(int line,unsigned char* buf,size_t len){
@@ -4600,7 +4600,7 @@ static void aud_put_le32(FILE* f,unsigned long v){
 static Value rumh_audio_tone(int line,Value path_v,Value freq_v,
                              Value seconds_v){
     if(!is_num(freq_v)||!is_num(seconds_v))
-        rumh_error(line,"تردد النغمة ومدتها خاصهم يكونوا أعداداً.");
+        rumh_error(line,"تردد النغمة ومدتها يجب أن يكونا عددين.");
     double freq=as_double(freq_v),seconds=as_double(seconds_v);
     if(freq<=0||freq>20000)
         rumh_error(line,"تردد النغمة يجب أن يكون بين 1 و20000 هرتز.");
@@ -4654,7 +4654,7 @@ static Value rumh_audio_info(int line,Value path_v){
         pos+=8+chunk+(chunk&1); }
     free(buf);
     if(!have_fmt||!have_data||!channels||!rate||!bits)
-        rumh_error(line,"ملف WAV ناقصاه معلومات الصوت أو البيانات.");
+        rumh_error(line,"ملف WAV ينقصه معلومات الصوت أو البيانات.");
     unsigned long samples=data_size/(channels*(bits/8));
     return rumh_card(line,4,
         "التردد",v_int((long long)rate),
@@ -4692,7 +4692,7 @@ static void aud_require(int line){
     if(!p_SDL_InitSubSystem||!p_SDL_OpenAudioDevice||!p_SDL_QueueAudio
        ||!p_SDL_PauseAudioDevice||!p_SDL_GetQueuedAudioSize
        ||!p_SDL_CloseAudioDevice)
-        rumh_error(line,"مكتبة SDL2 في هذا الجهاز ناقصاها دوال الصوت.");
+        rumh_error(line,"مكتبة SDL2 في هذا الجهاز ينقصها دوال الصوت.");
     if(p_SDL_InitSubSystem(0x10)!=0){ /* SDL_INIT_AUDIO */
         char buf[1024]; snprintf(buf,sizeof buf,
             "لم أستطع نبدا الصوت: %s",
@@ -4778,7 +4778,7 @@ static Value rumh_audio_play(int line,Value path_v){
 }
 static Value rumh_audio_play_tone(int line,Value freq_v,Value seconds_v){
     if(!is_num(freq_v)||!is_num(seconds_v))
-        rumh_error(line,"تردد النغمة ومدتها خاصهم يكونوا أعداداً.");
+        rumh_error(line,"تردد النغمة ومدتها يجب أن يكونا عددين.");
     double freq=as_double(freq_v),seconds=as_double(seconds_v);
     if(freq<=0||freq>20000)
         rumh_error(line,"تردد النغمة يجب أن يكون بين 1 و20000 هرتز.");

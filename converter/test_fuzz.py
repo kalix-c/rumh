@@ -3,7 +3,12 @@
 
 import random
 import signal
+import sys
 import unittest
+try:
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+except Exception:
+    pass
 
 from rumh_interpreter import run_rumh
 

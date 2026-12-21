@@ -1587,7 +1587,7 @@ class TestNative(unittest.TestCase):
             self.assertEqual(run.stdout, expected, "evaluator")
 
     def test_release_tarball_install_and_run(self):
-        # make release ينتج rumh-2.12.5.tar.gz؛ استخراج وتثبيت في
+        # make release ينتج rumh-2.12.6.tar.gz؛ استخراج وتثبيت في
         # PREFIX مؤقت وبناء مثال بالمثبّت نفسه (مترجم ذاتي افتراضياً)
         with tempfile.TemporaryDirectory() as tmp:
             dist = os.path.join(tmp, "dist")
@@ -1596,7 +1596,7 @@ class TestNative(unittest.TestCase):
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
             self.assertEqual(make.returncode, 0,
                              make.stdout + make.stderr)
-            tarball = os.path.join(dist, "rumh-2.12.5.tar.gz")
+            tarball = os.path.join(dist, "rumh-2.12.6.tar.gz")
             self.assertTrue(os.path.isfile(tarball))
             extract = os.path.join(tmp, "extract")
             os.makedirs(extract)
@@ -1605,11 +1605,11 @@ class TestNative(unittest.TestCase):
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
             self.assertEqual(untar.returncode, 0, untar.stderr)
             self.assertTrue(os.access(
-                os.path.join(extract, "rumh-2.12.5", "install.sh"),
+                os.path.join(extract, "rumh-2.12.6", "install.sh"),
                 os.X_OK), "install.sh in tarball must be executable")
             prefix = os.path.join(tmp, "prefix")
             install = subprocess.run(
-                [os.path.join(extract, "rumh-2.12.5", "install.sh"),
+                [os.path.join(extract, "rumh-2.12.6", "install.sh"),
                  "--prefix", prefix],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
             self.assertEqual(install.returncode, 0,
@@ -1618,7 +1618,7 @@ class TestNative(unittest.TestCase):
             version = subprocess.run([rumh, "version"],
                                      capture_output=True, text=True, encoding="utf-8", errors="replace",
                                      timeout=60)
-            self.assertEqual(version.stdout.strip(), "رُمح RUMH 2.12.5")
+            self.assertEqual(version.stdout.strip(), "رُمح RUMH 2.12.6")
             src = os.path.join(tmp, "hello.rumh")
             with open(src, "w", encoding="utf-8") as fh:
                 fh.write("دالة مربع تأخذ العدد\n"
@@ -3657,6 +3657,64 @@ class TestNative(unittest.TestCase):
                 tmp, prog, expected,
                 env_extra={"RUMH_STDLIB": os.path.join(
                     HERE, "stdlib")})
+
+    def test_colors_chemistry_astronomy_2_12_6_all_layers(self):
+        # 2.12.6: طباعة ملونة + كيمياء + فلك + ثاني عنصر
+        src = ("استورد ملف «كيمياء».\nاستورد ملف «فلك».\n"
+               "اطبع استدعِ حساب عدد المولات عند 36 و 18.\n"
+               "اطبع استدعِ تصنيف حموضة المحلول عند 7.\n"
+               "اطبع استدعِ تصنيف شكل القمر عند 15.\n"
+               "النقط هي: 12-14-28-60.\n"
+               "اطبع ثاني عنصر من النقط.\n"
+               "اطبع ١٢٣.\n"
+               "اطبع «أحمر» بالأحمر.\n"
+               "اجعل لون النص أخضر.\n"
+               "اطبع «أخضر».\n"
+               "اجعل لون النص عادي.\n"
+               "اطبع «عادي».\n")
+        expected = ("2.0\nمتعادل\nبدر\n14\n123\n"
+                    "\033[31mأحمر\033[0m\n"
+                    "\033[32mأخضر\033[0m\nعادي\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "ألوان2126.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(
+                tmp, prog, expected,
+                env_extra={"RUMH_STDLIB": os.path.join(HERE, "stdlib"),
+                           "RUMH_COLOR": "1"})
+
+    def test_highlight_command_ansi_html_nocolor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "مثال.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write("إلى الكمبيوتر.\nالنقط هي: 12-14.\n"
+                         "ملاحظة: شرح\nاطبع «المجموع {النقط}» ثم 114.\n")
+            env = dict(os.environ, RUMH_COLOR="1")
+            r = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"),
+                 "highlight", prog, "--legend"],
+                capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=60, env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("\033[35m", r.stdout)  # كلمات مفتاحية
+            self.assertIn("\033[34m", r.stdout)  # أفعال
+            self.assertIn("\033[33m", r.stdout)  # أعداد
+            self.assertIn("كلمات مفتاحية", r.stdout)
+            r = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"),
+                 "highlight", prog, "--html"],
+                capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=60, env=env)
+            self.assertIn('class="rumh-keyword"', r.stdout)
+            self.assertIn('dir="rtl"', r.stdout)
+            r = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"),
+                 "highlight", prog],
+                capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=60,
+                env=dict(env, NO_COLOR="1"))
+            self.assertNotIn("\033[", r.stdout)
 
     def test_ascii_quotes_syntax_error_stops(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -33,7 +33,9 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
-__version__ = "2.12.5"
+__version__ = "2.12.6"
+COLORS = {"أسود":30,"أحمر":31,"أخضر":32,"أصفر":33,"أزرق":34,"بنفسجي":35,"سماوي":36,"أبيض":37,"رمادي":90,"وردي":95,"برتقالي":33,"بني":33}
+COLOR_FORMS = {"بالأسود":"أسود","بالأحمر":"أحمر","بالأخضر":"أخضر","بالأصفر":"أصفر","بالأزرق":"أزرق","بالبنفسجي":"بنفسجي","بالسماوي":"سماوي","بالأبيض":"أبيض","بالرمادي":"رمادي","بالوردي":"وردي","بالبرتقالي":"برتقالي","بالبني":"بني"}
 
 # ---------------------------------------------------------------- التطبيع
 _DIACRITICS = re.compile(r"[ً-ٰٟـ]")
@@ -525,9 +527,7 @@ def _tokenize_line(number: int, raw: str) -> list:
                 raw.strip())
         # النقطة تبقى رمزاً: قد تكون خاتمة جملة (وضع الجمل في Parser)
         if _HINDI.search(text) and not text.startswith(("«", '"')):
-            raise RumhSyntaxError(
-                number, "الأرقام في هذه اللغة هي 0123456789 فقط.", raw.strip()
-            )
+            text = text.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
         # ،؛؟ ملتصقة بكلمة (الكمبيوتر،) تُفصل عنها وتُهمل
         if not text.startswith(("«", '"')) and any(
                 ch in text for ch in "،؛؟"):
@@ -1536,14 +1536,17 @@ def _grammar_2_12(tokens):
             out += [t, mk("قيمة"), mk("في"), tokens[i + 3]]
             i += 4; continue
         # أول/آخر حرف من النص، وأول/آخر عنصر من القائمة (2.12.2)
-        if (t.norm in {normalize("أول"), normalize("آخر")}
+        if (t.norm in {normalize(w) for w in
+                       "أول ثاني ثالث رابع خامس سادس سابع ثامن تاسع عاشر آخر".split()}
                 and nxt is not None and nxt.norm in
                 {normalize("حرف"), normalize("عنصر")}
                 and i + 3 < len(tokens)
                 and tokens[i + 2].norm == normalize("من")):
             subj = tokens[i + 3]
-            if t.norm == normalize("أول"):
-                out += [mk("العنصر"), num(1), mk("من"), subj]
+            _ord = {normalize(w): k + 1 for k, w in enumerate(
+                "أول ثاني ثالث رابع خامس سادس سابع ثامن تاسع عاشر".split())}
+            if t.norm in _ord:
+                out += [mk("العنصر"), num(_ord[t.norm]), mk("من"), subj]
             else:
                 out += [mk("العنصر"), mk("طول"), subj, mk("من"), subj]
             i += 4; continue
@@ -2259,6 +2262,10 @@ class Parser:
         self.pos += 1
         p = self._expr(line)
         n = lambda kind, **a: node(kind, line, **a)  # noqa: E731
+        if p.accept("اجعل", "لون", "النص") or p.accept("لون", "النص"):
+            cname = p.expect_name("اسم اللون")
+            p.ensure_end()
+            return n("setcolor", color=COLORS.get(cname, 0))
         if p.accept("اجعل"):
             name = p.expect_name("الهدف بعد «اجعل»")
             chain = p._idafa_chain(name)
@@ -2326,8 +2333,15 @@ class Parser:
             values = [p.parse()]
             while p.accept("ثم") or p.accept("و"):
                 values.append(p.parse())
+            color = 0
+            if not p.at_end():
+                w = p.peek().text if p.peek() else ""
+                if w in COLOR_FORMS:
+                    p.pos += 1; color = COLORS[COLOR_FORMS[w]]
+                elif p.accept("بلون"):
+                    color = COLORS.get(p.expect_name("اسم اللون"), 0)
             p.ensure_end()
-            return n("print", values=values)
+            return n("print", values=values, color=color)
         if p.accept("اسأل"):
             numeric = p.accept("عن", "عدد")
             prompt = p.expect_string(
@@ -3502,7 +3516,7 @@ def _image_check(image):
     pixels = pick("النقاط", "نقاط")
     if width is None or height is None or pixels is None:
         raise _RumhLibError(
-            "بطاقة الصورة ينقصها معلومة: خاص العرض والارتفاع والنقاط.")
+            "بطاقة الصورة تحتاج إلى معلومة: العرض والارتفاع والنقاط.")
     width = _media_int(width, "عرض الصورة")
     height = _media_int(height, "ارتفاع الصورة")
     if not (1 <= width <= 10000 and 1 <= height <= 10000) \
@@ -4123,6 +4137,7 @@ class Interpreter:
         self.globals.define("آخر_قيمة", None)
         self.globals.define("آخر_اسم", None)
         self.input_fn = input_fn
+        self.default_color = 0
         self.output_fn = output_fn if output_fn is not None else (
             lambda text: print(text, end="")
         )
@@ -4266,11 +4281,17 @@ class Interpreter:
                 current = env.get(a["name"], nd)
                 delta = self.evaluate(a["value"], env)
                 env.set(a["name"], current + a["sign"] * delta)
+            elif kind == "setcolor":
+                self.default_color = a.get("color", 0)
             elif kind == "print":
                 values = [self.evaluate(v, env) for v in a["values"]]
-                self.output_fn(
-                    " ".join(format_value(v) for v in values) + "\n"
-                )
+                text = " ".join(format_value(v) for v in values)
+                code = a.get("color", 0) or self.default_color
+                if code and os.environ.get("NO_COLOR") is None and (
+                        os.environ.get("RUMH_COLOR") == "1"
+                        or sys.stdout.isatty()):
+                    text = f"\033[{code}m{text}\033[0m"
+                self.output_fn(text + "\n")
             elif kind == "ask":
                 answer = self._ask(nd, a["prompt"])
                 if a["numeric"]:

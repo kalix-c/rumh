@@ -56,7 +56,7 @@ class TestExamples(unittest.TestCase):
         out = run(example("example_v3.rumh"))
         self.assertEqual(
             out,
-            "يوسف 15\nالسري بين 1 و100\nما يمكنش تقسم على صفر\n"
+            "يوسف 15\nالسري بين 1 و100\nلا يمكن القسمة على صفر\n"
             "يوسف 50\n9.0 1024\n",
         )
 
@@ -201,8 +201,7 @@ class TestErrors(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("نهاية", result.error.message)
         self.assertEqual(result.error.line, 3)
-        with self.assertRaises(RumhSyntaxError):
-            parse_rumh("ضع ١٨ في العمر\n")
+        self.assertEqual(run("اطبع ١٢٣\n"), "123\n")
 
     def test_runtime_errors_arabic_line(self):
         result = run_rumh("ضع 10 في س\nاطبع س مقسوم على 0\n")

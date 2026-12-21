@@ -106,9 +106,8 @@ class TestFullArabic(unittest.TestCase):
             convert_full("إذا صحيح إذن\nاطبع «نعم»\n")
         self.assertIn("نهاية الشرط", ctx.exception.message)
 
-    def test_hindi_digits_rejected(self):
-        with self.assertRaises(ArabicSyntaxError):
-            convert_full("ضع ١٨ في العمر\n")
+    def test_hindi_digits_accepted_as_123(self):
+        self.assertEqual(run_full("اطبع ١٢٣\n").stdout, "123\n")
 
     def test_runtime_error_arabic_line(self):
         r = run_full("ضع 10 في س\nاطبع س مقسوم على 0\n")

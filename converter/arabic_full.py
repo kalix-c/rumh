@@ -91,11 +91,7 @@ def _tokenize_line(number: int, raw: str) -> list[Token]:
         if text.isspace():
             continue
         if _HINDI.search(text) and not text.startswith(("«", '"')):
-            raise ArabicSyntaxError(
-                number,
-                "الأرقام في هذه اللغة هي 0123456789 فقط.",
-                raw.strip(),
-            )
+            text = text.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩","0123456789"))
         tokens.append(Token(text, normalize(text), number))
     out = []
     for i, tok in enumerate(tokens):

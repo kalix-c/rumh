@@ -816,9 +816,17 @@ class Compiler:
             return [f"{pad}env_set(env,{cstr(a['name'])},rumh_binop({line},"
                     f"{cstr(op)},env_get(env,{cstr(a['name'])},{line}),"
                     f"{self.expr(a['value'])}));"]
+        if k == "setcolor":
+            return [f"{pad}rumh_set_color({a.get('color',0)});"]
         if k == "print":
-            call = self._seq(f"rumh_print({line},{len(a['values'])}",
-                             [self.expr(v) for v in a["values"]])
+            if a.get("color"):
+                call = self._seq(
+                    f"rumh_print_color({line},{a['color']},"
+                    f"{len(a['values'])}",
+                    [self.expr(v) for v in a["values"]])
+            else:
+                call = self._seq(f"rumh_print({line},{len(a['values'])}",
+                                 [self.expr(v) for v in a["values"]])
             return [f"{pad}(void){call};"]
         if k == "ask":
             self.counter += 1

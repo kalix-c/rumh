@@ -847,6 +847,131 @@ def _force_utf8():
             pass
 
 
+# --- تلوين الصياغة (2.12.6): كل نوع كلمة بلونه ---
+_HL_KEYWORDS = set("إذا إن لو لولا لكل كل طالما ما دام كرر دالة صنف نهاية إذن فإذن وإلا حاول وإذا وقع خطأ طابق عندما أرجع اخرج تابع صحيح خطأ لاشيء استورد استعمل مكتبة ملف إلى الكمبيوتر وشكراً ملاحظة أريد أن".split())
+_HL_VERBS = set("اطبع اجعل ضع أضف احذف استدعِ استدع ناد اسأل زد نقص رتب اعكس احفظ خزّن اقرأ اكتب أرسل اجلب حلّل حوّل قسّم اجمع استبدل أنشئ استخرج انتظر أنهِ أعط قم أخطئ عرّف".split())
+_HL_CONNECT = set("في من إلى على عن ثم و أو هي هو باسم بقيمة عند لأجل إلا بل لكن بين على الأقل الأكثر زائد ناقص مضروب مقسوم أكبر أصغر يساوي مختلف يحتوي لي من فضلك أولاً أخيراً بعد ذلك".split())
+_HL_ANSI = {"keyword": "35", "verb": "34", "name": "36", "number": "33",
+            "string": "32", "punct": "90", "comment": "90", "connect": "31",
+            "template": "93"}
+_HL_CSS = {"keyword": "#c792ea", "verb": "#82aaff", "name": "#7fdbca",
+           "number": "#ffcb6b", "string": "#c3e88d", "punct": "#546e7a",
+           "comment": "#546e7a", "connect": "#f07178", "template": "#ffeb95"}
+_HL_LEGEND = [("keyword", "كلمات مفتاحية"), ("verb", "أفعال وأوامر"),
+              ("name", "أسماء"), ("number", "أعداد"), ("string", "نصوص"),
+              ("connect", "روابط وحروف"), ("punct", "علامات وفواصل"),
+              ("comment", "تعليقات"), ("template", "قالب داخل نص")]
+_HL_TOKEN = re.compile(
+    r"(?P<comment>ملاحظة:.*$)"
+    r"|(?P<string>«[^»]*»)"
+    r"|(?P<number>\d+(?:\.\d+)?)"
+    r"|(?P<punct>[.،:؛؟!(){}\[\]«»\-+*/=<>])"
+    r"|(?P<word>[^\s.،:؛؟!(){}\[\]«»\-+*/=<>]+)"
+    r"|(?P<space>\s+)", re.M)
+
+
+def _hl_class(word):
+    w = word.strip("ًٌٍَُِّْ")
+    if w in _HL_KEYWORDS:
+        return "keyword"
+    if w in _HL_VERBS:
+        return "verb"
+    if w in _HL_CONNECT:
+        return "connect"
+    return "name"
+
+
+def _hl_tokens(source):
+    for m in _HL_TOKEN.finditer(source):
+        kind = m.lastgroup
+        text = m.group()
+        if kind == "word":
+            kind = _hl_class(text)
+        if kind == "string":
+            # قالب {الاسم} داخل النص بلون آخر
+            pos = 0
+            for tm in re.finditer(r"\{[^{}]*\}", text):
+                if tm.start() > pos:
+                    yield "string", text[pos:tm.start()]
+                yield "template", tm.group()
+                pos = tm.end()
+            if pos < len(text):
+                yield "string", text[pos:]
+            continue
+        yield kind, text
+
+
+def highlight_ansi(source):
+    out = []
+    for kind, text in _hl_tokens(source):
+        if kind == "space":
+            out.append(text)
+        else:
+            out.append(f"\033[{_HL_ANSI[kind]}m{text}\033[0m")
+    return "".join(out)
+
+
+def highlight_html(source, title="رُمح"):
+    import html as _html
+    body = []
+    for kind, text in _hl_tokens(source):
+        if kind == "space":
+            body.append(_html.escape(text))
+        else:
+            body.append(f'<span class="rumh-{kind}">'
+                        f'{_html.escape(text)}</span>')
+    css = "\n".join(f".rumh-{k}{{color:{v}}}" for k, v in _HL_CSS.items())
+    legend = " ".join(
+        f'<span class="rumh-{k}">■</span> {label}'
+        for k, label in _HL_LEGEND)
+    return ("<!DOCTYPE html>\n<html lang=\"ar\" dir=\"rtl\"><head>"
+            "<meta charset=\"utf-8\">"
+            f"<title>{_html.escape(title)}</title><style>"
+            "body{background:#0d1117;color:#e6edf3;font-family:monospace}"
+            "pre{font-size:16px;line-height:1.9;text-align:right}\n"
+            + css + "</style></head><body>"
+            f"<p>{legend}</p><pre>" + "".join(body) +
+            "</pre></body></html>\n")
+
+
+def _color_enabled(stream=None):
+    if os.environ.get("NO_COLOR") is not None:
+        return False
+    if os.environ.get("RUMH_COLOR") == "1":
+        return True
+    stream = stream or sys.stdout
+    return bool(getattr(stream, "isatty", lambda: False)())
+
+
+def highlight_command(rest):
+    if not rest:
+        print("اكتب: rumh highlight program.rumh [--html] [--legend]",
+              file=sys.stderr)
+        return 2
+    path = rest[0]
+    try:
+        with open(path, encoding="utf-8") as fh:
+            source = fh.read()
+    except OSError:
+        print(f"خطأ: لم أجد الملف «{path}».", file=sys.stderr)
+        return 1
+    if "--html" in rest[1:]:
+        sys.stdout.write(highlight_html(source, os.path.basename(path)))
+        return 0
+    if "--legend" in rest[1:] or "دليل" in rest[1:]:
+        for kind, label in _HL_LEGEND:
+            sample = f"\033[{_HL_ANSI[kind]}m■\033[0m" \
+                if _color_enabled() else "■"
+            print(f"{sample} {label}")
+    if _color_enabled() or "--color" in rest[1:]:
+        sys.stdout.write(highlight_ansi(source))
+    else:
+        sys.stdout.write(source)
+    if not source.endswith("\n"):
+        sys.stdout.write("\n")
+    return 0
+
+
 def main(argv=None) -> int:
     _force_utf8()
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -858,6 +983,7 @@ def main(argv=None) -> int:
               "  rumh run program.rumh\n"
               "  rumh format program.rumh [--stdout]\n"
               "  rumh check program.rumh\n"
+              "  rumh highlight program.rumh [--html] [--legend]\n"
               "  rumh test [مجلد|ملف اختبار]\n"
               "  rumh package install "
               "<مجلد|owner/repo|رابط GitHub|رابط git> | list | "
@@ -942,6 +1068,8 @@ def main(argv=None) -> int:
             return 2
         return _run_tool("mudaqqiq", "مدقق.rumh",
                          [os.path.abspath(rest[0])])
+    if cmd in ("highlight", "تلوين"):
+        return highlight_command(rest)
     if cmd == "test":
         return run_tests(rest[0] if rest else None)
     if cmd == "package":

@@ -213,9 +213,9 @@ class TestCorrection(unittest.TestCase):
         self.assertIn("round", result.python_code)
         self.assertEqual(len(result.warnings), 3)
 
-    def test_hindi_digits_rejected(self):
-        with self.assertRaises(ArabicSyntaxError):
-            convert("س = ١٢٣\n")
+    def test_hindi_digits_accepted_as_123(self):
+        # 2.12.6: «١٢٣» تُقبل وتُحوّل إلى 123 (رجوع Instinct)
+        self.assertEqual(run_arabic("اطبع(١٢٣)\n"), "123\n")
 
     def test_standalone_illa_rejected_with_hint(self):
         with self.assertRaises(ArabicSyntaxError) as ctx:

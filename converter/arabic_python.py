@@ -220,6 +220,29 @@ def convert(source: str, *, check_syntax: bool = True) -> ConversionResult:
     while i < len(tokens):
         tok = tokens[i]
         i += 1
+        if tok.type == tokenize.STRING and re.match(
+                r"(?i)[f][r]?['\"]", tok.string):
+            # Python قبل 3.12: f-string رمز STRING واحد؛
+            # نترجم التعبيرات داخل {} فقط ونبقي النص الحرفي
+            def _tr_expr(m):
+                inner = m.group(1)
+                inner = inner.replace("،", ",").replace("؛", ";")
+                def _w(wm):
+                    w = wm.group(0)
+                    n = normalize(w)
+                    if n in _KEYWORDS_N:
+                        return _KEYWORDS_N[n][1]
+                    if n in _BUILTINS_N:
+                        return _BUILTINS_N[n][1]
+                    return w.translate(str.maketrans(
+                        "٠١٢٣٤٥٦٧٨٩", "0123456789"))
+                inner = re.sub(r"[^\s(){}\[\],:;=+\-*/%<>!&|^~.]+",
+                               _w, inner)
+                return "{" + inner + "}"
+            new_text = re.sub(r"\{([^{}]*)\}", _tr_expr, tok.string)
+            if new_text != tok.string:
+                add_edit(tok, tok.end[1], new_text, tok.string)
+            continue
         if tok.type in (tokenize.STRING, tokenize.COMMENT) or (
             hasattr(tokenize, "FSTRING_MIDDLE")
             and tok.type == tokenize.FSTRING_MIDDLE
@@ -240,12 +263,11 @@ def convert(source: str, *, check_syntax: bool = True) -> ConversionResult:
         if tok.type != tokenize.NAME:
             continue
         if _HINDI_DIGITS.search(tok.string):
-            raise ArabicSyntaxError(
-                tok.start[0],
-                "الأرقام في هذه اللغة هي 0123456789 فقط. "
-                f"استبدل «{tok.string}» بها.",
-                lines[tok.start[0] - 1].rstrip("\n"),
-            )
+            add_edit(tok, tok.end[1],
+                     tok.string.translate(str.maketrans(
+                         "٠١٢٣٤٥٦٧٨٩", "0123456789")),
+                     tok.string)
+            continue
 
         # الفاصلة والفاصلة المنقوطة العربية تلتصق بالاسم السابق أحياناً
         word = tok.string

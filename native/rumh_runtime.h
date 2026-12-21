@@ -390,11 +390,29 @@ static char* value_to_string(Value v){
     if(is_str(v)) return xstrdup(str_cstr(v));
     char buf[8192]; format_value(v,buf,sizeof buf,0); return xstrdup(buf);
 }
-static void rumh_print(int line,int nargs,...){
+static int rumh_default_color=0;
+static int rumh_color_enabled(void){
+    if(getenv("NO_COLOR")) return 0;
+    const char* f=getenv("RUMH_COLOR");
+    if(f&&f[0]=='1') return 1;
+    return isatty(1);
+}
+static void rumh_set_color(int code){ rumh_default_color=code; }
+static void rumh_print_color(int line,int code,int nargs,...){
     (void)line; va_list ap; va_start(ap,nargs);
+    int on=rumh_color_enabled()&&code>0;
+    if(on) printf("\033[%dm",code);
     for(int i=0;i<nargs;i++){ Value v=va_arg(ap,Value);
         char* s=value_to_string(v); printf("%s%s",i?" ":"",s); free(s); }
-    va_end(ap); printf("\n"); fflush(stdout);
+    va_end(ap); if(on) printf("\033[0m"); printf("\n"); fflush(stdout);
+}
+static void rumh_print(int line,int nargs,...){
+    (void)line; va_list ap; va_start(ap,nargs);
+    int on=rumh_color_enabled()&&rumh_default_color>0;
+    if(on) printf("\033[%dm",rumh_default_color);
+    for(int i=0;i<nargs;i++){ Value v=va_arg(ap,Value);
+        char* s=value_to_string(v); printf("%s%s",i?" ":"",s); free(s); }
+    va_end(ap); if(on) printf("\033[0m"); printf("\n"); fflush(stdout);
 }
 static Value rumh_raise(int line,Value v){
     char* s=value_to_string(v); rumh_error(line,s); return v_nil(); }
@@ -582,7 +600,7 @@ static Value rumh_builtin(int line,const char* name,Value v){
             if(v.list->items[i].type==3)allint=0; s+=as_double(v.list->items[i]); }
         return allint?v_int((long long)s):v_double(s); }
     if(!strcmp(name,"max")||!strcmp(name,"min")){
-        if(v.type!=5||v.list->len==0)rumh_error(line,"يلزم قائمة غير فارغة.");
+        if(v.type!=5||v.list->len==0)rumh_error(line,"يجب أن تكون قائمة غير فارغة.");
         Value best=v.list->items[0];
         for(int i=1;i<v.list->len;i++){ int c=value_cmp(v.list->items[i],best,line);
             if((!strcmp(name,"max")&&c>0)||(!strcmp(name,"min")&&c<0))best=v.list->items[i]; }
@@ -2102,7 +2120,7 @@ static Value rumh_ws_connect_opts(int line,Value url_v,Value options){
         snprintf(host,sizeof host,"%s",authority);
     }
     if(!host[0]||port<1||port>65535){ free(url); free(path); free(authority);
-        rumh_error(line,"رابط المقبس الحي غير صحيح: يلزم مضيف ومنفذ."); }
+        rumh_error(line,"رابط المقبس الحي غير صحيح: يجب وجود مضيف ومنفذ."); }
     Value fd_v=rumh_sock_connect(line,v_str(host),v_int(port));
     int fd=(int)fd_v.i;
     WsConn* conn=NULL;
@@ -3629,7 +3647,7 @@ static void gui_require(int line){
        ||!p_SDL_PollEvent||!p_SDL_Delay||!p_SDL_DestroyRenderer
        ||!p_SDL_DestroyWindow||!p_SDL_GetWindowID||!p_SDL_GetKeyName
        ||!p_SDL_GetError)
-        rumh_error(line,"مكتبة SDL2 في هذا الجهاز ينقصها دوال الواجهة الرسومية.");
+        rumh_error(line,"مكتبة SDL2 في هذا الجهاز تحتاج إلى دوال الواجهة الرسومية.");
     if(p_SDL_Init(0x20)!=0){ /* SDL_INIT_VIDEO */
         char buf[1024]; snprintf(buf,sizeof buf,
             "لم أستطع نبدا الواجهة الرسومية: %s",p_SDL_GetError());
@@ -3997,14 +4015,14 @@ static void ft_require(int line){
     p_FT_Load_Char=dlsym(ft_lib,"FT_Load_Char");
     if(!p_FT_Init_FreeType||!p_FT_New_Face||!p_FT_Set_Pixel_Sizes
        ||!p_FT_Load_Char)
-        rumh_error(line,"مكتبة FreeType في هذا الجهاز ينقصها دوال رسم النص.");
+        rumh_error(line,"مكتبة FreeType في هذا الجهاز تحتاج إلى دوال رسم النص.");
     const char* env_font=getenv("RUMH_FONT");
     if(env_font&&*env_font)
         snprintf(ft_font_path,sizeof ft_font_path,"%s",env_font);
     else{ ft_font_score=1<<30; ft_font_path[0]=0;
         ft_scan_fonts("/usr/share/fonts",0); }
     if(!ft_font_path[0])
-        rumh_error(line,"لم نجد أي خط في /usr/share/fonts (يلزم NotoSansArabic أو NotoNaskhArabic أو DejaVuSans، أو عيّن RUMH_FONT).");
+        rumh_error(line,"لم نجد أي خط في /usr/share/fonts (يجب وجود NotoSansArabic أو NotoNaskhArabic أو DejaVuSans، أو عيّن RUMH_FONT).");
     void* lib=NULL;
     if(p_FT_Init_FreeType(&lib)!=0
        ||p_FT_New_Face(lib,ft_font_path,0,&ft_face)!=0
@@ -4083,7 +4101,7 @@ static Value img_unpack(int line,Value img,int* w,int* h){
     if(!map_get(img.map,"العرض",&wv)||!map_get(img.map,"الارتفاع",&hv)
        ||!map_get(img.map,"النقاط",&pv)||!is_num(wv)||!is_num(hv)
        ||pv.type!=5)
-        rumh_error(line,"بطاقة الصورة ينقصها العرض أو الارتفاع أو النقاط.");
+        rumh_error(line,"بطاقة الصورة تحتاج إلى العرض أو الارتفاع أو النقاط.");
     long long W=(long long)as_double(wv),H=(long long)as_double(hv);
     img_check_dims(line,W,H);
     if((long long)pv.list->len!=W*H)
@@ -4314,7 +4332,7 @@ static void png_require_zlib(int line){
     p_z_compressBound=dlsym(png_zlib,"compressBound");
     p_z_crc32=dlsym(png_zlib,"crc32");
     if(!p_z_uncompress||!p_z_compress2||!p_z_compressBound||!p_z_crc32)
-        rumh_error(line,"مكتبة zlib في هذا الجهاز ينقصها دوال PNG.");
+        rumh_error(line,"مكتبة zlib في هذا الجهاز تحتاج إلى دوال PNG.");
     png_zlib_state=1;
 }
 static unsigned long png_be32(const unsigned char* p){
@@ -4516,7 +4534,7 @@ static void jpeg_require_lib(int line){
     if(!p_jpeg_std_error||!p_jpeg_create||!p_jpeg_mem_src
        ||!p_jpeg_read_header||!p_jpeg_start||!p_jpeg_read_scanlines
        ||!p_jpeg_finish||!p_jpeg_destroy)
-        rumh_error(line,"مكتبة libjpeg في هذا الجهاز ينقصها دوال فك JPEG.");
+        rumh_error(line,"مكتبة libjpeg في هذا الجهاز تحتاج إلى دوال فك JPEG.");
     jpeg_lib_state=1;
 }
 static Value img_read_jpeg(int line,unsigned char* buf,size_t len){
@@ -4692,7 +4710,7 @@ static void aud_require(int line){
     if(!p_SDL_InitSubSystem||!p_SDL_OpenAudioDevice||!p_SDL_QueueAudio
        ||!p_SDL_PauseAudioDevice||!p_SDL_GetQueuedAudioSize
        ||!p_SDL_CloseAudioDevice)
-        rumh_error(line,"مكتبة SDL2 في هذا الجهاز ينقصها دوال الصوت.");
+        rumh_error(line,"مكتبة SDL2 في هذا الجهاز تحتاج إلى دوال الصوت.");
     if(p_SDL_InitSubSystem(0x10)!=0){ /* SDL_INIT_AUDIO */
         char buf[1024]; snprintf(buf,sizeof buf,
             "لم أستطع نبدا الصوت: %s",

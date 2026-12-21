@@ -274,7 +274,7 @@ def _normalize_package_source(source: str):
     if "::" in src:
         raise ValueError(
             f"مصدر الحزمة مرفوض: «{src}» فيه «::» (نقل git خطير "
-            "بحال ext::).")
+            "مثل ext::).")
     if any(ord(c) <= 32 or ord(c) == 127 for c in src):
         # مسار محلي بمسافات يبقى مقبولاً إن وُجد فعلاً على القرص
         if os.path.isdir(src):
@@ -298,7 +298,7 @@ def _normalize_package_source(source: str):
         parts = urlsplit(src)
         if parts.scheme not in _URL_SCHEMES:
             raise ValueError(
-                f"مصدر الحزمة مرفوض: مخطط «{parts.scheme}» ما مدعومش؛ "
+                f"مصدر الحزمة مرفوض: مخطط «{parts.scheme}» غير مدعوم؛ "
                 "المقبول https/http/git/ssh/file.")
         if parts.username or parts.password:
             raise ValueError(
@@ -306,7 +306,7 @@ def _normalize_package_source(source: str):
         if parts.scheme == "file":
             if parts.hostname not in (None, "", "localhost"):
                 raise ValueError(
-                    "مصدر الحزمة مرفوض: file:// يحتاج إلى يكون محلياً.")
+                    "مصدر الحزمة مرفوض: file:// يجب أن يكون محلياً.")
             if not parts.path or parts.path == "/":
                 raise ValueError("رابط file:// بلا مسار مستودع.")
             if parts.query or parts.fragment:
@@ -482,10 +482,10 @@ def package_command(rest) -> int:
             return 1
         dest = os.path.join(project, PKG_DIR, args[0])
         if not os.path.isdir(dest):
-            print(f"الحزمة «{args[0]}» ما مثبّتاش.", file=sys.stderr)
+            print(f"الحزمة «{args[0]}» غير مثبّتة.", file=sys.stderr)
             return 1
         shutil.rmtree(dest)
-        print(f"تحذفت الحزمة «{args[0]}».")
+        print(f"حُذفت الحزمة «{args[0]}».")
         return 0
     print(f"أمر حزم مجهول: {sub}", file=sys.stderr)
     return 2
@@ -871,7 +871,7 @@ def main(argv=None) -> int:
         if found:
             print(f"مترجم C ‏({cc}): موجود في {found}")
         else:
-            print(f"مترجم C ‏({cc}): ما موجودش — ثبّت gcc "
+            print(f"مترجم C ‏({cc}): غير موجود — ثبّت gcc "
                   "(sudo apt install gcc) لبناء ملفات أصلية")
         stdlib = os.path.join(HERE, "stdlib")
         print("المكتبة القياسية: "

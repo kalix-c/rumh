@@ -1,5 +1,5 @@
 #!/bin/sh
-# مثبّت رُمح RUMH 1.2.0 — يثبّت أمر rumh ومكتبته القياسية
+# مثبّت رُمح RUMH — يثبّت أمر rumh ومكتبته القياسية
 # والاستضافة الذاتية تحت PREFIX (افتراضياً /usr/local).
 # الاستعمال: ./install.sh [--prefix /مسار/التثبيت]
 set -eu
@@ -27,7 +27,7 @@ elif [ -f "$SRC/rumh.py" ]; then
           "$SRC/اختبارات" "$PREFIX/lib/rumh/"
     cp "$SRC/../converter/rumh_interpreter.py" "$PREFIX/lib/rumh/"
 else
-    echo "ما لقيتش ملفات رُمح جنب install.sh" >&2
+    echo "لم أجد ملفات رُمح بجانب install.sh" >&2
     exit 1
 fi
 find "$PREFIX/lib/rumh" -name __pycache__ -type d -prune \

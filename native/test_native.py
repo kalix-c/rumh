@@ -1587,7 +1587,7 @@ class TestNative(unittest.TestCase):
             self.assertEqual(run.stdout, expected, "evaluator")
 
     def test_release_tarball_install_and_run(self):
-        # make release ينتج rumh-2.12.0.tar.gz؛ استخراج وتثبيت في
+        # make release ينتج rumh-2.12.1.tar.gz؛ استخراج وتثبيت في
         # PREFIX مؤقت وبناء مثال بالمثبّت نفسه (مترجم ذاتي افتراضياً)
         with tempfile.TemporaryDirectory() as tmp:
             dist = os.path.join(tmp, "dist")
@@ -1596,7 +1596,7 @@ class TestNative(unittest.TestCase):
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
             self.assertEqual(make.returncode, 0,
                              make.stdout + make.stderr)
-            tarball = os.path.join(dist, "rumh-2.12.0.tar.gz")
+            tarball = os.path.join(dist, "rumh-2.12.1.tar.gz")
             self.assertTrue(os.path.isfile(tarball))
             extract = os.path.join(tmp, "extract")
             os.makedirs(extract)
@@ -1606,7 +1606,7 @@ class TestNative(unittest.TestCase):
             self.assertEqual(untar.returncode, 0, untar.stderr)
             prefix = os.path.join(tmp, "prefix")
             install = subprocess.run(
-                [os.path.join(extract, "rumh-2.12.0", "install.sh"),
+                [os.path.join(extract, "rumh-2.12.1", "install.sh"),
                  "--prefix", prefix],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
             self.assertEqual(install.returncode, 0,
@@ -1615,7 +1615,7 @@ class TestNative(unittest.TestCase):
             version = subprocess.run([rumh, "version"],
                                      capture_output=True, text=True, encoding="utf-8", errors="replace",
                                      timeout=60)
-            self.assertEqual(version.stdout.strip(), "رُمح RUMH 2.12.0")
+            self.assertEqual(version.stdout.strip(), "رُمح RUMH 2.12.1")
             src = os.path.join(tmp, "hello.rumh")
             with open(src, "w", encoding="utf-8") as fh:
                 fh.write("دالة مربع تأخذ العدد\n"
@@ -3521,6 +3521,33 @@ class TestNative(unittest.TestCase):
                     "شمال شرقي\n")
         with tempfile.TemporaryDirectory() as tmp:
             prog = os.path.join(tmp, "قواعد212.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(
+                tmp, prog, expected,
+                env_extra={"RUMH_STDLIB": os.path.join(
+                    HERE, "stdlib")})
+
+    def test_template_idafa_geometry_2_12_1_all_layers(self):
+        # 2.12.1: قالب {عمر التلميذ} + كسور خمس/عشر + هندسة
+        src = ("استورد ملف «هندسة».\nاستورد ملف «تقويم».\n"
+               "استورد ملف «نقود».\nاستورد ملف «جدول».\n"
+               "أنشئ بطاقة باسم التلميذ.\n"
+               "الاسم بقيمة «يوسف».\nالعمر بقيمة 15.\n"
+               "نهاية البطاقة.\n"
+               "اطبع «{اسم التلميذ} عمره {عمر التلميذ} سنة».\n"
+               "اطبع خمس 20.\nاطبع عشر 50.\n"
+               "اطبع استدعِ حساب مساحة المستطيل عند 5 و 3.\n"
+               "اطبع استدعِ حساب محيط المستطيل عند 5 و 3.\n"
+               "اطبع استدعِ حساب حجم المكعب عند 3.\n"
+               "اطبع استدعِ إضافة أشهر إلى التاريخ عند «2026-01-31» و 1.\n"
+               "اطبع استدعِ تقريب المبلغ إلى منزلتين عند 2.675.\n"
+               "اطبع استدعِ تقسيم المبلغ إلى حصص عند 10 و 3.\n"
+               "اطبع استدعِ تحويل النص إلى عدد عند «1,250.75».\n")
+        expected = ("يوسف عمره 15 سنة\n4.0\n5.0\n15\n16\n27\n"
+                    "2026-02-28\n2.68\n[3.34, 3.33, 3.33]\n1250.75\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "قالب2121.rumh")
             with open(prog, "w", encoding="utf-8") as fh:
                 fh.write(src)
             self._run_all_layers(

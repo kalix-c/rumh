@@ -1072,7 +1072,7 @@ class Compiler:
         if k == "use_library":
             if a["name"] in LIBS:
                 return [f"{pad}/* مكتبة {a['name']} */"]
-            raise RumhError(line, f"المكتبة «{a['name']}» ما معروفةش.", nd.raw)
+            raise RumhError(line, f"المكتبة «{a['name']}» غير معروفة.", nd.raw)
         raise RumhError(line, f"التعليمة «{k}» غير مدعومة بعد في المترجم الأصلي.",
                         nd.raw)
 

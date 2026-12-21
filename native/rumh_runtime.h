@@ -582,7 +582,7 @@ static Value rumh_builtin(int line,const char* name,Value v){
             if(v.list->items[i].type==3)allint=0; s+=as_double(v.list->items[i]); }
         return allint?v_int((long long)s):v_double(s); }
     if(!strcmp(name,"max")||!strcmp(name,"min")){
-        if(v.type!=5||v.list->len==0)rumh_error(line,"خاص قائمة ما فارغاش.");
+        if(v.type!=5||v.list->len==0)rumh_error(line,"يلزم قائمة غير فارغة.");
         Value best=v.list->items[0];
         for(int i=1;i<v.list->len;i++){ int c=value_cmp(v.list->items[i],best,line);
             if((!strcmp(name,"max")&&c>0)||(!strcmp(name,"min")&&c<0))best=v.list->items[i]; }
@@ -609,7 +609,7 @@ static Value rumh_card(int line,int n,...){ (void)line;
     va_end(ap); return v;
 }
 static Value rumh_index(int line,Value container,Value index){
-    if(!is_num(index))rumh_error(line,"رقم العنصر يحتاج إلى يكون عدداً.");
+    if(!is_num(index))rumh_error(line,"رقم العنصر يجب أن يكون عدداً.");
     long long idx=(long long)as_double(index);
     if(idx<1)rumh_error(line,"ترقيم العناصر يبدأ من 1.");
     if(container.type==5){ if(idx>container.list->len)rumh_error(line,"العنصر خارج القائمة.");
@@ -916,7 +916,7 @@ static Value rumh_choice(int line,Value v){
     rumh_error(line,"اختر تحتاج إلى قائمة أو نص."); return v_nil();
 }
 static Value rumh_sqrt(int line,Value v){
-    if(!is_num(v)||as_double(v)<0)rumh_error(line,"الجذر التربيعي يحتاج إلى عدداً ما سالبش.");
+    if(!is_num(v)||as_double(v)<0)rumh_error(line,"الجذر التربيعي يحتاج إلى عدد غير سالب.");
     return v_double(sqrt(as_double(v)));
 }
 static Value rumh_today(void){ char buf[32]; time_t t=time(NULL);
@@ -974,7 +974,7 @@ static Value rumh_ask_value(int line,const char* prompt,int numeric){
     if(!fgets(buf,sizeof buf,stdin)) return numeric?v_int(0):v_str("");
     size_t n=strlen(buf); while(n&&(buf[n-1]=='\n'||buf[n-1]=='\r'))buf[--n]=0;
     if(numeric){ char* end; double d=strtod(buf,&end);
-        if(end==buf)rumh_error(line,"الجواب يحتاج إلى يكون عدداً.");
+        if(end==buf)rumh_error(line,"الجواب يجب أن يكون عدداً.");
         return (d==floor(d))?v_int((long long)d):v_double(d); }
     return v_str(buf); }
 static void rumh_ask(Env* e,int line,const char* prompt,int numeric,const char* name){
@@ -1073,7 +1073,7 @@ static RumhClass* register_class(int line,const char* name,const char* parent,
     RumhClass* c=calloc(1,sizeof(RumhClass)); c->name=xstrdup(name);
     if(parent){ c->parent=find_class(parent);
         if(!c->parent){ char buf[512];
-            snprintf(buf,sizeof buf,"الصنف الأب «%s» ما معرفش.",parent);
+            snprintf(buf,sizeof buf,"الصنف الأب «%s» غير معرّف.",parent);
             rumh_error(line,buf); } }
     c->nfields=nfields; c->fields=malloc(sizeof(char*)*(nfields?nfields:1));
     for(int i=0;i<nfields;i++)c->fields[i]=xstrdup(fields[i]);
@@ -1257,7 +1257,7 @@ static Value rumh_method_value(Env* e,int line,Value self,
         char buf[512]; snprintf(buf,sizeof buf,"غير موجودة دالة «%s» هنا.",method);
         rumh_error(line,buf);
     }
-    if(self.type!=7)rumh_error(line,"النداء يحتاج إلى يكون على شيء من صنف.");
+    if(self.type!=7)rumh_error(line,"النداء يجب أن يكون على شيء من صنف.");
     for(RumhClass* c=self.klass;c;c=c->parent)
         for(int i=0;i<c->nmethods;i++) if(!strcmp(c->mnames[i],method)){
             if(c->mparams[i]!=nargs){
@@ -1291,7 +1291,7 @@ static Value rumh_method(Env* e,int line,const char* obj,const char* method,int 
         char buf[512]; snprintf(buf,sizeof buf,"غير موجودة دالة «%s» هنا.",method);
         rumh_error(line,buf);
     }
-    if(self.type!=7)rumh_error(line,"النداء يحتاج إلى يكون على شيء من صنف.");
+    if(self.type!=7)rumh_error(line,"النداء يجب أن يكون على شيء من صنف.");
     for(RumhClass* c=self.klass;c;c=c->parent)
         for(int i=0;i<c->nmethods;i++) if(!strcmp(c->mnames[i],method)){
             if(c->mparams[i]!=nargs){
@@ -1631,7 +1631,7 @@ static Value rumh_gen_next_value(int line,Value v){
 static Value rumh_date_part(int line,const char* part,Value v){
     char* s=value_to_string(v); int y,m,d;
     if(sscanf(s,"%d-%d-%d",&y,&m,&d)!=3){
-        free(s); rumh_error(line,"التاريخ يحتاج إلى يكون بحال 2026-12-19."); }
+        free(s); rumh_error(line,"التاريخ يجب أن يكون مثل 2026-12-19."); }
     free(s);
     if(!strcmp(part,"year"))return v_int(y);
     if(!strcmp(part,"month"))return v_int(m);
@@ -1645,7 +1645,7 @@ static int rumh_parse_date(int line,Value v,struct tm* out,int* has_time){
     int n=sscanf(s,"%d-%d-%d %d:%d:%d%c",&y,&mo,&d,&h,&mi,&se,&tail);
     if(n<3||(n>3&&n<6)||n>6||y<1||mo<1||mo>12||d<1||d>31||
        h<0||h>23||mi<0||mi>59||se<0||se>60){
-        free(s); rumh_error(line,"التاريخ يحتاج إلى يكون بحال 2026-12-19 أو 2026-12-19 13:05:09."); }
+        free(s); rumh_error(line,"التاريخ يجب أن يكون مثل 2026-12-19 أو 2026-12-19 13:05:09."); }
     free(s);
     out->tm_year=y-1900; out->tm_mon=mo-1; out->tm_mday=d;
     out->tm_hour=h; out->tm_min=mi; out->tm_sec=se; out->tm_isdst=-1;
@@ -2080,7 +2080,7 @@ static Value rumh_ws_connect_opts(int line,Value url_v,Value options){
     if(options.type==6){ Value v;
         if(rumh_map_get_field(options.map,"التحقق",&v))verify=truthy(v); }
     if(!tls&&strncmp(url,"ws://",5)){ free(url);
-        rumh_error(line,"رابط المقبس الحي يحتاج إلى يبدأ بـws:// أو wss:// بحال "
+        rumh_error(line,"رابط المقبس الحي يجب أن يبدأ بـws:// أو wss:// مثل "
                         "ws://127.0.0.1:9000/مسار."); }
     char* rest=url+(tls?6:5);
     char* slash=strchr(rest,'/');
@@ -2115,7 +2115,7 @@ static Value rumh_ws_connect_opts(int line,Value url_v,Value options){
         if(!ssl_load()){ close(fd); conn->fd=0;
             free(url); free(path); free(authority);
             rumh_error(line,"المقابس الحية المشفرة wss:// تحتاج إلى "
-                            "مكتبة OpenSSL (libssl) وما تلقاتش."); }
+                            "مكتبة OpenSSL (libssl) ولم توجد."); }
         void* ctx=p_SSL_CTX_new(p_TLS_client_method());
         if(!ctx){ close(fd); conn->fd=0;
             free(url); free(path); free(authority);
@@ -2938,7 +2938,7 @@ static char** http_headers_list(int line,Value headers,int* out_n){
         for(int i=0;i<headers.list->len;i++){
             char* h=value_to_string(headers.list->items[i]);
             if(header_bad(h)||!strchr(h,':')){ free(h);
-                rumh_error(line,"كل رأس يحتاج إلى يكون بحال «الاسم: القيمة» بلا سطر جديد."); }
+                rumh_error(line,"كل رأس يجب أن يكون مثل «الاسم: القيمة» بلا سطر جديد."); }
             PUSH_HEADER(h);
         }
     } else if(headers.type==6||headers.type==7){
@@ -3093,7 +3093,7 @@ static Value http_via_socket(int line,const char* url,const char* post_data,
         memcpy(b.buf+b.len,chunk,n); b.len+=n; b.buf[b.len]=0;
     }
     close(sock);
-    if(!b.buf) rumh_error(line,"الخادم ما جاوبش.");
+    if(!b.buf) rumh_error(line,"الخادم لم يردّ.");
     int status=0; sscanf(b.buf,"HTTP/%*s %d",&status);
     char* split=strstr(b.buf,"\r\n\r\n");
     char* headers_end=split?split:b.buf;
@@ -3344,14 +3344,14 @@ static void rumh_serve_impl(int line,Env* env,int port,void* ssl_ctx,
                             int nroutes,RumhRouteFn fallback){
     signal(SIGPIPE,SIG_IGN);
     int srv=socket(AF_INET,SOCK_STREAM,0);
-    if(srv<0)rumh_error(line,"ما قدرش الخادم يفتح مقبساً.");
+    if(srv<0)rumh_error(line,"لم يستطع الخادم فتح مقبساً.");
     int one=1; setsockopt(srv,SOL_SOCKET,SO_REUSEADDR,&one,sizeof one);
     struct sockaddr_in addr={0};
     addr.sin_family=AF_INET; addr.sin_addr.s_addr=INADDR_ANY;
     addr.sin_port=htons((unsigned short)port);
     if(bind(srv,(struct sockaddr*)&addr,sizeof addr)<0||listen(srv,128)<0){
         char buf[256];
-        snprintf(buf,sizeof buf,"ما قدرش الخادم يفتح المنفذ %d. ربما المنفذ مستعمل.",port);
+        snprintf(buf,sizeof buf,"لم يستطع الخادم فتح المنفذ %d. ربما المنفذ مستعمل.",port);
         rumh_error(line,buf);
     }
     printf(ssl_ctx?"الخادم الآمن يعمل على المنفذ %d\n"
@@ -3421,7 +3421,7 @@ static void rumh_serve_tls(int line,Env* env,Value port_v,
        ||!p_SSL_CTX_check_private_key){
         free(cert); free(key);
         rumh_error(line,"الخادم الآمن يحتاج إلى مكتبة OpenSSL (libssl) "
-                        "وما تلقاتش في هذا الجهاز. ثبّتها أو استعمل "
+                        "ولم توجد في هذا الجهاز. ثبّتها أو استعمل "
                         "الخادم العادي بلا «آمن».");
     }
     void* ctx=p_SSL_CTX_new(p_TLS_server_method());
@@ -3432,11 +3432,11 @@ static void rumh_serve_tls(int line,Env* env,Value port_v,
     /* TLS 1.2 على الأقل: SSL_CTRL_SET_MIN_PROTO_VERSION=123، TLS1_2=0x0303 */
     if(p_SSL_CTX_ctrl)p_SSL_CTX_ctrl(ctx,123,0x0303,NULL);
     /* المفتاح قبل الشهادة: تحميله بعدها يفشل أيضاً عند عدم
-       التطابق فيُقال «ما صالحش» خطأً؛ بهذا الترتيب يفصل
+       التطابق فيُقال «غير صالح» خطأً؛ بهذا الترتيب يفصل
        check_private_key بين المفتاح الفاسد وغير المطابق */
     if(p_SSL_CTX_use_PrivateKey_file(ctx,key,1)!=1){ /* 1=PEM */
         snprintf(buf,sizeof buf,
-            "مفتاح الخادم الآمن «%s» ما صالحش. تأكد أنه ملف "
+            "مفتاح الخادم الآمن «%s» غير صالح. تأكد أنه ملف "
             "مفتاح PEM صحيح بلا كلمة سر.",key);
         if(p_SSL_CTX_free)p_SSL_CTX_free(ctx);
         free(cert); free(key); rumh_error(line,buf);
@@ -3572,11 +3572,11 @@ static void rumh_parse_color(int line,Value v,int* r,int* g,int* b){
             if(!ok)break; }
         if(ok){ *r=val[0];*g=val[1];*b=val[2];free(s);return; } }
     free(s);
-    rumh_error(line,"لون ما معروفش: اكتب اسماً عربياً (أسود، أبيض، أحمر، أخضر، أزرق، أصفر، رمادي، برتقالي، بنفسجي، وردي، بني، سماوي) أو «#rrggbb».");
+    rumh_error(line,"لون غير معروف: اكتب اسماً عربياً (أسود، أبيض، أحمر، أخضر، أزرق، أصفر، رمادي، برتقالي، بنفسجي، وردي، بني، سماوي) أو «#rrggbb».");
 }
 static int rumh_arg_int(int line,Value v,const char* what){
     if(!is_num(v)){ char buf[256];
-        snprintf(buf,sizeof buf,"%s يحتاج إلى يكون عدداً.",what);
+        snprintf(buf,sizeof buf,"%s يجب أن يكون عدداً.",what);
         rumh_error(line,buf); }
     return (int)as_double(v);
 }
@@ -3610,7 +3610,7 @@ static void gui_require(int line){
         rumh_error(line,"الواجهة الرسومية لا تعمل في ملف تنفيذي ثابت: تحتاج إلى dlopen ومكتبة SDL2.");
     gui_lib=dlopen("libSDL2-2.0.so.0",RTLD_NOW);
     if(!gui_lib)
-        rumh_error(line,"ما لقيناش مكتبة SDL2 (libSDL2-2.0.so.0) في هذا الجهاز: ثبّتها باش تخدم الواجهة الرسومية.");
+        rumh_error(line,"لم نجد مكتبة SDL2 (libSDL2-2.0.so.0) في هذا الجهاز: ثبّتها لكي تعمل الواجهة الرسومية.");
 #define GUI_SYM(name) p_##name=dlsym(gui_lib,#name)
     GUI_SYM(SDL_Init); GUI_SYM(SDL_CreateWindow);
     GUI_SYM(SDL_CreateRenderer); GUI_SYM(SDL_SetRenderDrawColor);
@@ -4120,7 +4120,7 @@ static Value img_read_ppm(int line,unsigned char* buf,size_t len){
             while(pos<len&&buf[pos]!='\n') pos++;
             continue; }
         if(pos>=len||!isdigit(buf[pos]))
-            rumh_error(line,"ترويسة PPM ما مفهوماش.");
+            rumh_error(line,"ترويسة PPM غير مفهومة.");
         long v=0;
         while(pos<len&&isdigit(buf[pos])) v=v*10+(buf[pos++]-'0');
         vals[got++]=v; }
@@ -4225,7 +4225,7 @@ static Value rumh_img_write(int line,Value img,Value path_v){
     int ppm=img_has_ext(path,".ppm"),bmp=img_has_ext(path,".bmp"),
         png=img_has_ext(path,".png");
     if(!ppm&&!bmp&&!png){ free(path);
-        rumh_error(line,"امتداد ملف الصورة يحتاج إلى يكون .ppm أو .bmp أو .png."); }
+        rumh_error(line,"امتداد ملف الصورة يجب أن يكون .ppm أو .bmp أو .png."); }
     FILE* f=fopen(path,"wb"); free(path);
     if(!f) rumh_error(line,"لم أستطع نكتب ملف الصورة. تأكد من المسار.");
     if(png){
@@ -4308,7 +4308,7 @@ static void png_require_zlib(int line){
     png_zlib=dlopen("libz.so.1",RTLD_NOW);
     if(!png_zlib) png_zlib=dlopen("libz.so",RTLD_NOW);
     if(!png_zlib)
-        rumh_error(line,"ما لقيناش مكتبة zlib (libz.so.1) اللازمة لـPNG في هذا الجهاز.");
+        rumh_error(line,"لم نجد مكتبة zlib (libz.so.1) اللازمة لـPNG في هذا الجهاز.");
     p_z_uncompress=dlsym(png_zlib,"uncompress");
     p_z_compress2=dlsym(png_zlib,"compress2");
     p_z_compressBound=dlsym(png_zlib,"compressBound");
@@ -4357,14 +4357,14 @@ static Value img_read_png(int line,unsigned char* buf,size_t len){
         rumh_error(line,"ملف PNG ناقصاه الترويسة أو البيانات."); }
     img_check_dims(line,w,h);
     if(interlace){ free(idat);
-        rumh_error(line,"PNG المتشابك (Adam7) ما مدعومش بعد: احفظه بلا تشابك."); }
+        rumh_error(line,"PNG المتشابك (Adam7) غير مدعوم بعد: احفظه بلا تشابك."); }
     int channels=ctype==0?1:ctype==2?3:ctype==3?1:ctype==4?2
                 :ctype==6?4:-1;
     int depth_ok=channels>0&&((ctype==0||ctype==3)
         ?(depth==1||depth==2||depth==4||depth==8||depth==16)
         :(depth==8||depth==16));
     if(!depth_ok){ free(idat);
-        rumh_error(line,"نوع لون أو عمق PNG هادا ما مدعومش."); }
+        rumh_error(line,"نوع لون أو عمق PNG هادا غير مدعوم."); }
     if(ctype==3&&!palette_n){ free(idat);
         rumh_error(line,"PNG باللوحة ناقصاه اللوحة (PLTE)."); }
     size_t row_bytes=((size_t)w*channels*depth+7)/8;
@@ -4374,7 +4374,7 @@ static Value img_read_png(int line,unsigned char* buf,size_t len){
     int zr=p_z_uncompress(raw,&got,idat,idat_len);
     free(idat);
     if(zr!=0||got!=raw_len){ free(raw);
-        rumh_error(line,"بيانات PNG المضغوطة ما تفكّاتش: الملف فاسد؟"); }
+        rumh_error(line,"بيانات PNG المضغوطة لم تُفكّ: الملف فاسد؟"); }
     /* فك فلاتر الصفوف في المكان نفسه */
     size_t bpp=(size_t)((channels*depth+7)/8); /* بايتات لكل نقطة */
     for(long y=0;y<h;y++){
@@ -4382,7 +4382,7 @@ static Value img_read_png(int line,unsigned char* buf,size_t len){
         int filter=row[0]; unsigned char* cur=row+1;
         unsigned char* prev=y?raw+(size_t)(y-1)*(row_bytes+1)+1:NULL;
         if(filter>4){ free(raw);
-            rumh_error(line,"فلتر صف PNG ما معروفش."); }
+            rumh_error(line,"فلتر صف PNG غير معروف."); }
         for(size_t i=0;i<row_bytes;i++){
             int a=i>=bpp?cur[i-bpp]:0;
             int b=prev?prev[i]:0;
@@ -4504,7 +4504,7 @@ static void jpeg_require_lib(int line){
     for(int i=0;names[i]&&!jpeg_lib;i++)
         jpeg_lib=dlopen(names[i],RTLD_NOW);
     if(!jpeg_lib)
-        rumh_error(line,"ما لقيناش مكتبة libjpeg اللازمة لقراءة JPEG في هذا الجهاز.");
+        rumh_error(line,"لم نجد مكتبة libjpeg اللازمة لقراءة JPEG في هذا الجهاز.");
     p_jpeg_std_error=dlsym(jpeg_lib,"jpeg_std_error");
     p_jpeg_create=dlsym(jpeg_lib,"jpeg_CreateDecompress");
     p_jpeg_mem_src=dlsym(jpeg_lib,"jpeg_mem_src");
@@ -4541,7 +4541,7 @@ static Value img_read_jpeg(int line,unsigned char* buf,size_t len){
         }
     if(!created){
         free(cinfo); free(err);
-        rumh_error(line,"مكتبة libjpeg في هذا الجهاز بإصدار ما كنعرفوش.");
+        rumh_error(line,"مكتبة libjpeg في هذا الجهاز بإصدار لا نعرفه.");
         return v_nil();
     }
     /* إعادة تسليح setjmp للفك: سياق الاكتشاف الداخلي انتهى */
@@ -4559,7 +4559,7 @@ static Value img_read_jpeg(int line,unsigned char* buf,size_t len){
     memcpy(&comps,cinfo+56,4);
     if(comps!=1&&comps!=3){
         p_jpeg_destroy(cinfo); free(cinfo); free(err);
-        rumh_error(line,"JPEG بـCMYK (4 مكونات) ما مدعومش بعد: حوّلو RGB أولاً.");
+        rumh_error(line,"JPEG بـCMYK (4 مكونات) غير مدعوم بعد: حوّله إلى RGB أولاً.");
         return v_nil();
     }
     if(w<1||h<1||w>IMG_MAX_DIM||h>IMG_MAX_DIM){
@@ -4603,7 +4603,7 @@ static Value rumh_audio_tone(int line,Value path_v,Value freq_v,
         rumh_error(line,"تردد النغمة ومدتها خاصهم يكونوا أعداداً.");
     double freq=as_double(freq_v),seconds=as_double(seconds_v);
     if(freq<=0||freq>20000)
-        rumh_error(line,"تردد النغمة يحتاج إلى يكون بين 1 و20000 هرتز.");
+        rumh_error(line,"تردد النغمة يجب أن يكون بين 1 و20000 هرتز.");
     if(seconds<=0||seconds>3600)
         rumh_error(line,"مدة النغمة يجب أن تكون بين 0 و3600 ثانية.");
     long long n=(long long)llround(seconds*44100.0);
@@ -4681,7 +4681,7 @@ static void aud_require(int line){
         rumh_error(line,"تشغيل الصوت لا يعمل في ملف تنفيذي ثابت: يحتاج إلى dlopen ومكتبة SDL2.");
     if(!gui_lib) gui_lib=dlopen("libSDL2-2.0.so.0",RTLD_NOW);
     if(!gui_lib)
-        rumh_error(line,"ما لقيناش مكتبة SDL2 (libSDL2-2.0.so.0) اللازمة لتشغيل الصوت في هذا الجهاز.");
+        rumh_error(line,"لم نجد مكتبة SDL2 (libSDL2-2.0.so.0) اللازمة لتشغيل الصوت في هذا الجهاز.");
 #define AUD_SYM(name) p_##name=dlsym(gui_lib,#name)
     AUD_SYM(SDL_InitSubSystem); AUD_SYM(SDL_OpenAudioDevice);
     AUD_SYM(SDL_QueueAudio); AUD_SYM(SDL_PauseAudioDevice);
@@ -4781,7 +4781,7 @@ static Value rumh_audio_play_tone(int line,Value freq_v,Value seconds_v){
         rumh_error(line,"تردد النغمة ومدتها خاصهم يكونوا أعداداً.");
     double freq=as_double(freq_v),seconds=as_double(seconds_v);
     if(freq<=0||freq>20000)
-        rumh_error(line,"تردد النغمة يحتاج إلى يكون بين 1 و20000 هرتز.");
+        rumh_error(line,"تردد النغمة يجب أن يكون بين 1 و20000 هرتز.");
     if(seconds<=0||seconds>3600)
         rumh_error(line,"مدة النغمة يجب أن تكون بين 0 و3600 ثانية.");
     long long n=(long long)llround(seconds*44100.0);

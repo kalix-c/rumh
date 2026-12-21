@@ -33,7 +33,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
-__version__ = "2.12.0"
+__version__ = "2.12.1"
 
 # ---------------------------------------------------------------- التطبيع
 _DIACRITICS = re.compile(r"[ً-ٰٟـ]")
@@ -280,6 +280,15 @@ STDLIB_PATTERNS = [
     ("تحديد الاتجاه التقريبي بين نقطتين", 4),
     ("تحويل الدرجات إلى راديان", 1),
     ("تحويل الراديان إلى درجات", 1),
+    ("حساب مساحة المستطيل", 2),
+    ("حساب محيط المستطيل", 2),
+    ("حساب مساحة المثلث", 2),
+    ("حساب مساحة الدائرة", 1),
+    ("حساب محيط الدائرة", 1),
+    ("حساب حجم المكعب", 1),
+    ("إضافة أشهر إلى التاريخ", 2),
+    ("تقريب المبلغ إلى منزلتين", 1),
+    ("تقسيم المبلغ إلى حصص", 2),
 ]
 
 
@@ -427,14 +436,24 @@ def _unescape(text):
     return "".join(out)
 
 
-_TEMPLATE_RE = re.compile(r"(?<!\{)\{([^\s{}0-9][^\s{}]*)\}(?!\})")
+_TEMPLATE_RE = re.compile(r"(?<!\{)\{([^\s{}0-9][^{}]*?)\}(?!\})")
 
 
 def _template_parts(value):
     """قالب {الاسم} داخل نص: أجزاء نصية وأسماء متغيرات، أو None
     إن لم يوجد قالب صالح. {{ و}} قوسان حرفيان عند وجود قالب؛
     {} و{1} يبقيان حرفيين (نصوص «نسّق»)."""
-    if not _TEMPLATE_RE.search(value):
+    def _valid(name):
+        words = name.strip().split()
+        if not words or any(not w or w[0].isdigit() for w in words):
+            return False
+        if len(words) == 1:
+            return True
+        # إضافة: عمر التلميذ، اسم أخ التلميذة — أولها نكرة وآخرها معرّف
+        return (not words[0].startswith("ال")
+                and (words[-1].startswith("ال") or words[-1] == "نفسه")
+                and all(not w.startswith("ال") for w in words[:-1]))
+    if not any(_valid(m.group(1)) for m in _TEMPLATE_RE.finditer(value)):
         return None
     parts, buf, i = [], [], 0
     while i < len(value):
@@ -443,10 +462,10 @@ def _template_parts(value):
         if value.startswith("}}", i):
             buf.append("}"); i += 2; continue
         m = _TEMPLATE_RE.match(value, i)
-        if m:
+        if m and _valid(m.group(1)):
             if buf:
                 parts.append("".join(buf)); buf = []
-            parts.append(("var", m.group(1))); i = m.end(); continue
+            parts.append(("var", m.group(1).strip())); i = m.end(); continue
         buf.append(value[i]); i += 1
     if buf:
         parts.append("".join(buf))
@@ -947,9 +966,17 @@ class ExprParser:
             # قالب {الاسم}: يتفكك إلى وصل «زائد» فتعمل كل الطبقات
             expr = None
             for part in parts:
-                piece = (self.n("name", name=part[1])
-                         if isinstance(part, tuple)
-                         else self.n("literal", value=part))
+                if isinstance(part, tuple):
+                    words = part[1].split()
+                    if len(words) == 1:
+                        piece = self.n("name", name=words[0])
+                    else:
+                        piece = words[-1]
+                        for field_name in reversed(words[:-1]):
+                            piece = self.n("field", field=field_name,
+                                           obj=piece)
+                else:
+                    piece = self.n("literal", value=part)
                 expr = piece if expr is None else self.n(
                     "binop", op="+", left=expr, right=piece)
             if isinstance(parts[0], tuple):
@@ -1505,15 +1532,24 @@ def _grammar_2_12(tokens):
                 out += [mk("العنصر"), mk("طول"), subj, mk("من"), subj]
             i += 4; continue
         # ثلث العدد / مربع العدد / مكعب العدد
-        if (t.norm in {normalize(w) for w in "ثلث مربع مكعب".split()}
+        if (t.norm in {normalize(w) for w in
+                       "ثلث مربع مكعب خمس سدس سبع ثمن تسع عشر".split()}
                 and nxt is not None and not nxt.is_string
+                and (nxt.is_number or nxt.text.startswith("ال")
+                     or t.norm in {normalize(w) for w in
+                                   "ثلث مربع مكعب".split()})
                 and nxt.norm not in _STATEMENT_STARTERS
                 and nxt.norm != normalize("عند")
                 and (i == 0 or tokens[i - 1].norm not in
-                     {normalize(w) for w in "استدعِ دالة".split()})):
-            if t.norm == normalize("ثلث"):
+                     {normalize(w) for w in
+                      "استدعِ دالة حساب تصنيف".split()})):
+            _frac = {"ثلث": 3, "خمس": 5, "سدس": 6, "سبع": 7,
+                     "ثمن": 8, "تسع": 9, "عشر": 10}
+            if t.norm in {normalize(w) for w in _frac}:
+                den = next(v for k, v in _frac.items()
+                           if normalize(k) == t.norm)
                 out += [Token("(", "(", line), nxt, mk("مقسوم"),
-                        mk("على"), num(3), Token(")", ")", line)]
+                        mk("على"), num(den), Token(")", ")", line)]
             elif t.norm == normalize("مربع"):
                 out += [Token("(", "(", line), nxt, mk("مضروب"),
                         mk("في"), nxt, Token(")", ")", line)]
@@ -1616,7 +1652,7 @@ def _grammar_2_10(tokens):
                              "أجمل أروع أحسن أفضل".split()}):
         rest = [t for t in tokens[2:] if t.text != "!"]
         return [mk("اطبع")] + rest
-    # كان/أصبح/صار/ظل + الاسم القيمة (جملة اسمية بحال)
+    # كان/أصبح/صار/ظل + الاسم القيمة (جملة اسمية)
     if (len(tokens) >= 3 and norms[0] in {normalize(w) for w in
             "كان كانت أصبح أصبحت صار صارت ظل ظلت بات أمسى".split()}
             and norms[1] not in _STATEMENT_STARTERS):
@@ -2997,7 +3033,7 @@ def _media_color(value):
             except ValueError:
                 pass
     raise _RumhLibError(
-        f"اللون «{value}» ما معروفش. الألوان: أسود، أبيض، أحمر، أخضر، "
+        f"اللون «{value}» غير معروف. الألوان: أسود، أبيض، أحمر، أخضر، "
         "أزرق، أصفر، رمادي، برتقالي، بنفسجي، وردي، بني، سماوي، "
         "أو صيغة #rrggbb مثل #ff8800.")
 
@@ -3471,7 +3507,7 @@ def _image_read_ppm(data, path):
         width, height, maxval = (int(tokens[1]), int(tokens[2]),
                                  int(tokens[3]))
     except ValueError:
-        raise _RumhLibError(f"ترويسة الصورة «{path}» ما صحيحاش.")
+        raise _RumhLibError(f"ترويسة الصورة «{path}» غير صحيحة.")
     if not (1 <= width <= 10000 and 1 <= height <= 10000) \
             or width * height > 40_000_000 or not (1 <= maxval <= 65535):
         raise _RumhLibError(f"أبعاد الصورة «{path}» أو أقصى قيمتها غير صالحة.")
@@ -3587,7 +3623,7 @@ def _image_read_png(data, path):
         raw = zlib.decompress(bytes(idat))
     except zlib.error:
         raise _RumhLibError(
-            f"بيانات PNG «{path}» المضغوطة ما تفكّاتش: الملف فاسد؟")
+            f"بيانات PNG «{path}» المضغوطة لم تُفكّ: الملف فاسد؟")
     if len(raw) < (row_bytes + 1) * height:
         raise _RumhLibError(f"بيانات الصورة «{path}» ناقصة.")
     bpp = max(1, (channels * depth + 7) // 8)
@@ -3598,7 +3634,7 @@ def _image_read_png(data, path):
         filt = raw[start]
         cur = bytearray(raw[start + 1:start + 1 + row_bytes])
         if filt > 4:
-            raise _RumhLibError("فلتر صف PNG ما معروفش.")
+            raise _RumhLibError("فلتر صف PNG غير معروف.")
         for i in range(row_bytes):
             a = cur[i - bpp] if i >= bpp else 0
             b = prev[i]
@@ -3689,7 +3725,7 @@ def _image_read_jpeg(data, path):
             if img.mode == "CMYK":
                 raise _RumhLibError(
                     "JPEG بـCMYK (4 مكونات) غير مدعوم بعد: "
-                    "حوّلو RGB أولاً.")
+                    "حوّله إلى RGB أولاً.")
             rgb = img.convert("RGB")
             width, height = rgb.size
             pixels = [list(px) for px in rgb.getdata()]
@@ -4372,7 +4408,7 @@ class Interpreter:
                 if a["name"] not in libs:
                     raise RumhRuntimeError(
                         nd.line,
-                        f"المكتبة «{a['name']}» ما معروفةش. المكتبات: "
+                        f"المكتبة «{a['name']}» غير معروفة. المكتبات: "
                         + "، ".join(libs) + ".",
                         nd.raw,
                     )
@@ -4547,7 +4583,7 @@ class Interpreter:
         except OSError as exc:
             raise RumhRuntimeError(
                 nd.line,
-                f"ما قدرش الخادم يفتح المنفذ {port}: {exc}. "
+                f"لم يستطع الخادم فتح المنفذ {port}: {exc}. "
                 "ربما المنفذ مستعمل.",
                 nd.raw)
         if ssl_context is not None:
@@ -4914,7 +4950,7 @@ class Interpreter:
                 return obj.env.vars[key]
             raise RumhRuntimeError(
                 nd.line,
-                f"الوحدة «{obj.name}» ما عندهاش «{field_name}».", nd.raw)
+                f"الوحدة «{obj.name}» ليس عندها «{field_name}».", nd.raw)
         if isinstance(obj, dict):
             key = self._field_key(obj, field_name)
             if key is None:

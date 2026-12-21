@@ -248,7 +248,7 @@ class ExprParser:
             self.pos += 1
             inner = self.parse()
             if not self.accept(")"):
-                raise self.error("القوس ما تسدّش.")
+                raise self.error("القوس لم يُغلق.")
             return f"({inner})"
         if self.accept("صحيح"):
             return "True"

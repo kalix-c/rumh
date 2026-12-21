@@ -102,10 +102,10 @@ def _run_tool(name: str, source_rel: str, args, extra_env=None) -> int:
     try:
         exe = _rumh_tool(name, source_rel)
     except Exception as exc:
-        print(f"ما قدرتش نبني أداة رُمح: {exc}", file=sys.stderr)
+        print(f"لم أستطع بناء أداة رُمح: {exc}", file=sys.stderr)
         return 1
     if not exe:
-        print("ما قدرتش نبني أداة رُمح.", file=sys.stderr)
+        print("لم أستطع بناء أداة رُمح.", file=sys.stderr)
         return 1
     env = dict(os.environ)
     env.setdefault("RUMH_STDLIB", os.path.join(HERE, "stdlib"))
@@ -149,18 +149,18 @@ def build(source_path: str, output: str, static: bool = False,
                 if not emit_c:
                     os.unlink(c_path)
                 return 0
-            print("مترجم رُمح الذاتي ولّد C ما تبناش؛ "
-                  "كنرجع لـrumhc.", file=sys.stderr)
+            print("مترجم رُمح الذاتي ولّد C لم يُبنَ؛ "
+                  "أرجع إلى rumhc.", file=sys.stderr)
         else:
             print("مترجم رُمح الذاتي لم يستطع ترجمة هذا البرنامج؛ "
-                  "كنرجع لـrumhc.", file=sys.stderr)
+                  "أرجع إلى rumhc.", file=sys.stderr)
         if compiler == "selfhost-only":
             return 1
     try:
         with open(source_path, encoding="utf-8") as fh:
             source = fh.read()
     except OSError as exc:
-        print(f"ما قدرتش نقرا الملف: {exc}", file=sys.stderr)
+        print(f"لم أستطع قراءة الملف: {exc}", file=sys.stderr)
         return 1
     try:
         c_code = Compiler().compile(
@@ -224,7 +224,7 @@ def _install_package(source: str, project: str, seen: set) -> int:
             ["git", "clone", "--depth", "1", source, tmp_clone],
             capture_output=True, text=True)
         if proc.returncode != 0:
-            print(f"ما قدرتش نجيب الحزمة من git: {proc.stderr.strip()}",
+            print(f"لم أستطع جلب الحزمة من git: {proc.stderr.strip()}",
                   file=sys.stderr)
             shutil.rmtree(tmp_clone, ignore_errors=True)
             return 1
@@ -234,7 +234,7 @@ def _install_package(source: str, project: str, seen: set) -> int:
     try:
         manifest = _parse_manifest(source_dir)
         if not manifest or not manifest["name"]:
-            print(f"ما لقيتش بيان حزمة.rumh صالح في {source}",
+            print(f"لم أجد بيان حزمة.rumh صالح في {source}",
                   file=sys.stderr)
             return 1
         name = manifest["name"]
@@ -281,7 +281,7 @@ def package_command(rest) -> int:
         base = os.path.join(project, PKG_DIR)
         names = sorted(os.listdir(base)) if os.path.isdir(base) else []
         if not names:
-            print("ما كاينة حتى حزمة مثبّتة.")
+            print("لا توجد حزمة مثبّتة.")
             return 0
         for name in names:
             m = _parse_manifest(os.path.join(base, name)) or {}
@@ -293,10 +293,10 @@ def package_command(rest) -> int:
             return 2
         dest = os.path.join(project, PKG_DIR, args[0])
         if not os.path.isdir(dest):
-            print(f"الحزمة «{args[0]}» ما مثبّتاش.", file=sys.stderr)
+            print(f"الحزمة «{args[0]}» غير مثبّتة.", file=sys.stderr)
             return 1
         shutil.rmtree(dest)
-        print(f"تحذفت الحزمة «{args[0]}».")
+        print(f"حُذفت الحزمة «{args[0]}».")
         return 0
     print(f"أمر حزم مجهول: {sub}", file=sys.stderr)
     return 2

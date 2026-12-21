@@ -230,6 +230,11 @@ def convert(source: str, *, check_syntax: bool = True) -> ConversionResult:
                 "يوجد محرف اتجاه خفي في الكود. احذفه واكتب السطر من جديد.",
                 lines[tok.start[0] - 1].rstrip("\n"),
             )
+        if tok.string in _ARABIC_PUNCT:
+            # Python 3.10: الفاصلة العربية المنفردة ERRORTOKEN
+            add_edit(tok, tok.end[1], _ARABIC_PUNCT[tok.string],
+                     tok.string)
+            continue
         if tok.type != tokenize.NAME:
             continue
         if _HINDI_DIGITS.search(tok.string):
@@ -555,7 +560,7 @@ def explain_runtime_error(exc_type: str, message: str) -> str:
         name = m.group(1) if m else msg
         return f"المكتبة «{name}» غير موجودة. راجع اسمها في سطر «استورد»."
     if exc_type == "ImportError":
-        return f"ما قدرناش نستوردو هذا الاسم من المكتبة: {msg}"
+        return f"لم نستطع استيراد هذا الاسم من المكتبة: {msg}"
     if exc_type == "FileNotFoundError":
         return "الملف الذي طلبته غير موجود في هذا المكان. راجع الاسم والمسار."
     if exc_type == "EOFError":

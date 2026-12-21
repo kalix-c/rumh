@@ -33,7 +33,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
-__version__ = "2.12.6"
+__version__ = "2.12.7"
 COLORS = {"أسود":30,"أحمر":31,"أخضر":32,"أصفر":33,"أزرق":34,"بنفسجي":35,"سماوي":36,"أبيض":37,"رمادي":90,"وردي":95,"برتقالي":33,"بني":33}
 COLOR_FORMS = {"بالأسود":"أسود","بالأحمر":"أحمر","بالأخضر":"أخضر","بالأصفر":"أصفر","بالأزرق":"أزرق","بالبنفسجي":"بنفسجي","بالسماوي":"سماوي","بالأبيض":"أبيض","بالرمادي":"رمادي","بالوردي":"وردي","بالبرتقالي":"برتقالي","بالبني":"بني"}
 
@@ -1456,6 +1456,33 @@ def _grammar_2_11(tokens):
     while i < len(tokens):
         t = tokens[i]
         nxt = tokens[i + 1] if i + 1 < len(tokens) else None
+        # مجموع عناصر القائمة = مجموع القائمة (2.12.7)
+        if (t.norm == normalize("مجموع") and nxt is not None
+                and nxt.norm == normalize("عناصر")
+                and i + 2 < len(tokens)):
+            out.append(mk("مجموع"))
+            i += 2
+            continue
+        # متوسط عناصر القائمة / متوسط القائمة (2.12.7)
+        if (t.norm == normalize("متوسط") and nxt is not None
+                and nxt.norm not in {normalize(w) for w in
+                                     "عند تأخذ".split()}
+                and (i == 0 or tokens[i - 1].norm not in
+                     {normalize(w) for w in
+                      "استدعِ استدعاء دالة".split()})):
+            j = i + 1
+            if tokens[j].norm == normalize("عناصر"):
+                j += 1
+            # لا تكسر عبارة دالة: حساب متوسط الأعداد الأعداد
+            if (j < len(tokens) and (j > i + 1 or j + 1 >= len(tokens)
+                    or tokens[j + 1].norm in
+                    {normalize(w) for w in "ثم . )".split()})):
+                val = tokens[j]
+                out += [Token("(", "(", line), mk("مجموع"), val,
+                        mk("مقسوم"), mk("على"), mk("طول"), val,
+                        Token(")", ")", line)]
+                i = j + 1
+                continue
         # عدد عناصر القائمة = طول القائمة
         if (t.norm == normalize("عدد") and nxt is not None
                 and nxt.norm == normalize("عناصر")

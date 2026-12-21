@@ -1587,7 +1587,7 @@ class TestNative(unittest.TestCase):
             self.assertEqual(run.stdout, expected, "evaluator")
 
     def test_release_tarball_install_and_run(self):
-        # make release ينتج rumh-2.12.6.tar.gz؛ استخراج وتثبيت في
+        # make release ينتج rumh-2.12.7.tar.gz؛ استخراج وتثبيت في
         # PREFIX مؤقت وبناء مثال بالمثبّت نفسه (مترجم ذاتي افتراضياً)
         with tempfile.TemporaryDirectory() as tmp:
             dist = os.path.join(tmp, "dist")
@@ -1596,7 +1596,7 @@ class TestNative(unittest.TestCase):
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
             self.assertEqual(make.returncode, 0,
                              make.stdout + make.stderr)
-            tarball = os.path.join(dist, "rumh-2.12.6.tar.gz")
+            tarball = os.path.join(dist, "rumh-2.12.7.tar.gz")
             self.assertTrue(os.path.isfile(tarball))
             extract = os.path.join(tmp, "extract")
             os.makedirs(extract)
@@ -1605,11 +1605,11 @@ class TestNative(unittest.TestCase):
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
             self.assertEqual(untar.returncode, 0, untar.stderr)
             self.assertTrue(os.access(
-                os.path.join(extract, "rumh-2.12.6", "install.sh"),
+                os.path.join(extract, "rumh-2.12.7", "install.sh"),
                 os.X_OK), "install.sh in tarball must be executable")
             prefix = os.path.join(tmp, "prefix")
             install = subprocess.run(
-                [os.path.join(extract, "rumh-2.12.6", "install.sh"),
+                [os.path.join(extract, "rumh-2.12.7", "install.sh"),
                  "--prefix", prefix],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
             self.assertEqual(install.returncode, 0,
@@ -1618,7 +1618,7 @@ class TestNative(unittest.TestCase):
             version = subprocess.run([rumh, "version"],
                                      capture_output=True, text=True, encoding="utf-8", errors="replace",
                                      timeout=60)
-            self.assertEqual(version.stdout.strip(), "رُمح RUMH 2.12.6")
+            self.assertEqual(version.stdout.strip(), "رُمح RUMH 2.12.7")
             src = os.path.join(tmp, "hello.rumh")
             with open(src, "w", encoding="utf-8") as fh:
                 fh.write("دالة مربع تأخذ العدد\n"
@@ -3683,6 +3683,24 @@ class TestNative(unittest.TestCase):
                 tmp, prog, expected,
                 env_extra={"RUMH_STDLIB": os.path.join(HERE, "stdlib"),
                            "RUMH_COLOR": "1"})
+
+    def test_music_geography_2_12_7_all_layers(self):
+        src = ("استورد ملف «موسيقى».\nاستورد ملف «جغرافيا».\n"
+               "اطبع استدعِ حساب زمن النغمة عند 120.\n"
+               "اطبع استدعِ تصنيف سرعة الإيقاع عند 90.\n"
+               "اطبع استدعِ تصنيف جهة الرياح عند 90.\n"
+               "النقط هي: 10-20-30.\n"
+               "اطبع مجموع عناصر النقط.\n"
+               "اطبع متوسط عناصر النقط.\n"
+               "اطبع متوسط النقط.\n")
+        expected = "0.5\nمتوسط\nشرق\n60\n20.0\n20.0\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "موسيقى2127.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(
+                tmp, prog, expected,
+                env_extra={"RUMH_STDLIB": os.path.join(HERE, "stdlib")})
 
     def test_highlight_command_ansi_html_nocolor(self):
         with tempfile.TemporaryDirectory() as tmp:

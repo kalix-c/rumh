@@ -41,6 +41,7 @@ def main():
         for rel, expect in [
             ("معدل_الفصل/معدل.rumh", "المعدل هو 12.5"),
             ("قائمة_تسوق/تسوق.rumh", "المجموع هو 51 درهم"),
+            ("رحلة/رحلة.rumh", "كلفة الرحلة هي 900 درهم"),
         ]:
             r = run(RUMH + ["run", str(ROOT / "examples" / rel)], td)
             assert r.returncode == 0, r.stderr

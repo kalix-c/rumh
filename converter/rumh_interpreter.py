@@ -33,7 +33,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
-__version__ = "2.12.2"
+__version__ = "2.12.3"
 
 # ---------------------------------------------------------------- التطبيع
 _DIACRITICS = re.compile(r"[ً-ٰٟـ]")
@@ -289,6 +289,14 @@ STDLIB_PATTERNS = [
     ("إضافة أشهر إلى التاريخ", 2),
     ("تقريب المبلغ إلى منزلتين", 1),
     ("تقسيم المبلغ إلى حصص", 2),
+    ("حساب كلفة الرحلة", 2),
+    ("حساب كلفة الوقود", 3),
+    ("حساب وقت الوصول", 2),
+    ("تحويل الكيلومترات إلى أميال", 1),
+    ("حساب نقاط الفوز", 2),
+    ("حساب فارق الأهداف", 2),
+    ("حساب سرعة الجري", 2),
+    ("تصنيف نتيجة المباراة", 2),
 ]
 
 
@@ -1520,6 +1528,13 @@ def _grammar_2_12(tokens):
                 and nxt.norm == normalize("حروف")
                 and i + 2 < len(tokens)):
             out.append(mk("طول")); i += 2; continue
+        # أكبر/أصغر عنصر من القائمة = أكبر/أصغر قيمة في القائمة (2.12.3)
+        if (t.norm in {normalize("أكبر"), normalize("أصغر")}
+                and nxt is not None and nxt.norm == normalize("عنصر")
+                and i + 3 < len(tokens)
+                and tokens[i + 2].norm == normalize("من")):
+            out += [t, mk("قيمة"), mk("في"), tokens[i + 3]]
+            i += 4; continue
         # أول/آخر حرف من النص، وأول/آخر عنصر من القائمة (2.12.2)
         if (t.norm in {normalize("أول"), normalize("آخر")}
                 and nxt is not None and nxt.norm in

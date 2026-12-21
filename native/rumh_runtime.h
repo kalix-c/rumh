@@ -316,7 +316,7 @@ static Value env_get(Env* e,const char* name,int line){
     key=intern_cached(alt,0);
     if(key) for(Env* c=e;c;c=c->parent){ Value v;
         if(env_lookup_key(c,key,&v)) return v; }
-    char buf[512]; snprintf(buf,sizeof buf,"ما عرفتش الاسم «%s». عرّفو بـ«ضع» قبل ما تستعملو.",name);
+    char buf[512]; snprintf(buf,sizeof buf,"لا أعرف الاسم «%s». عرّفه بـ«ضع» قبل ما تستعمله.",name);
     rumh_error(line,buf); return v_nil();
 }
 static Value* env_slot_ptr(Env* e,const char* key){
@@ -396,6 +396,8 @@ static void rumh_print(int line,int nargs,...){
         char* s=value_to_string(v); printf("%s%s",i?" ":"",s); free(s); }
     va_end(ap); printf("\n"); fflush(stdout);
 }
+static Value rumh_raise(int line,Value v){
+    char* s=value_to_string(v); rumh_error(line,s); return v_nil(); }
 
 /* حفظ/استرجاع اسم في البيئة الحالية حول قائمة مولدة: متغيرها
    يُعرَّف محلياً ولا يلوّث ما حولها ولا يمس اسماً خارجياً بنفس الاسم */
@@ -435,9 +437,9 @@ static Value rumh_format(int line,Value fmt,int nargs,...){
                 while(f[j]>='0'&&f[j]<='9'){ n=n*10+(f[j]-'0'); j++; digits++; }
                 if(digits&&f[j]=='}') idx=n-1; }
             if(idx<0||f[j]!='}'){ free(f); free(out);
-                rumh_error(line,"قوس في نص التنسيق ما تسدّش: اكتب {} أو {1}، و{{ لقوس حرفي."); }
+                rumh_error(line,"قوس في نص التنسيق لم يُغلق: اكتب {} أو {1}، و{{ لقوس حرفي."); }
             if(idx>=nargs){ free(f); free(out);
-                rumh_error(line,"وسائط «نسّق» ما كافياش لمواضع {} في النص."); }
+                rumh_error(line,"وسائط «نسّق» لا تكفي لمواضع {} في النص."); }
             format_value(args[idx],piece,sizeof piece,0); add=piece; i=j;
         }
         else if(f[i]=='}'){ free(f); free(out);
@@ -467,7 +469,7 @@ static int values_equal(Value a,Value b){
 static int value_cmp(Value a,Value b,int line){
     if(is_num(a)&&is_num(b)){ double x=as_double(a),y=as_double(b); return x<y?-1:x>y?1:0; }
     if(is_str(a)&&is_str(b)) return strcmp(str_cstr(a),str_cstr(b));
-    rumh_error(line,"ما يمكنش تقارن هاد الأنواع. قارن عدداً بعدد أو نصاً بنص."); return 0;
+    rumh_error(line,"لا يمكن تقارن هاد الأنواع. قارن عدداً بعدد أو نصاً بنص."); return 0;
 }
 /* هروب HTML لأجزاء «صفحة»: قيمة من مستخدم لا تُحقن وسماً (XSS) */
 static Value rumh_html_escape(Value v){
@@ -489,9 +491,9 @@ static Value rumh_binop(int line,const char* op,Value a,Value b){
         case '+': return v_int(a.i+b.i);
         case '-': return v_int(a.i-b.i);
         case '*': return v_int(a.i*b.i);
-        case '/': if(b.i==0)rumh_error(line,"ما يمكنش تقسم على صفر.");
+        case '/': if(b.i==0)rumh_error(line,"لا يمكن القسمة على صفر.");
                   return v_double((double)a.i/(double)b.i);
-        case '%': if(b.i==0)rumh_error(line,"ما يمكنش تقسم على صفر.");
+        case '%': if(b.i==0)rumh_error(line,"لا يمكن القسمة على صفر.");
                   return v_int(((a.i%b.i)+b.i)%b.i);
         }
     }
@@ -510,14 +512,14 @@ static Value rumh_binop(int line,const char* op,Value a,Value b){
         for(int i=0;i<b.list->len;i++){ if(r.list->len>=r.list->cap){r.list->cap=r.list->cap?r.list->cap*2:8;r.list->items=realloc(r.list->items,r.list->cap*sizeof(Value));} r.list->items[r.list->len++]=b.list->items[i]; }
         return r;
     }
-    if(!is_num(a)||!is_num(b)) rumh_error(line,"العملية خاصها أعداد. إلا بغيتي توصل نصاً استعمل «زائد» مع نص في أحد الطرفين.");
+    if(!is_num(a)||!is_num(b)) rumh_error(line,"العملية تحتاج إلى أعداد. إذا أردت أن تصل نصاً استعمل «زائد» مع نص في أحد الطرفين.");
     double x=as_double(a),y=as_double(b);
     int both_int=(a.type!=3&&b.type!=3);
     if(!strcmp(op,"+")) return both_int?v_int(a.i+b.i):v_double(x+y);
     if(!strcmp(op,"-")) return both_int?v_int(a.i-b.i):v_double(x-y);
     if(!strcmp(op,"*")) return both_int?v_int(a.i*b.i):v_double(x*y);
-    if(!strcmp(op,"/")){ if(y==0)rumh_error(line,"ما يمكنش تقسم على صفر."); return v_double(x/y); }
-    if(!strcmp(op,"%")){ if(y==0)rumh_error(line,"ما يمكنش تقسم على صفر.");
+    if(!strcmp(op,"/")){ if(y==0)rumh_error(line,"لا يمكن القسمة على صفر."); return v_double(x/y); }
+    if(!strcmp(op,"%")){ if(y==0)rumh_error(line,"لا يمكن القسمة على صفر.");
         return both_int?v_int(((a.i%b.i)+b.i)%b.i):v_double(fmod(x,y)); }
     if(!strcmp(op,"**")){ double r=pow(x,y);
         return (both_int&&y>=0&&r==floor(r)&&fabs(r)<9e15)?v_int((long long)r):v_double(r); }
@@ -554,7 +556,7 @@ static Value rumh_compare(int line,const char* op,Value a,Value b){
     return v_bool(0);
 }
 static Value rumh_neg(int line,Value a){
-    if(!is_num(a))rumh_error(line,"الناقص خاصو عدد.");
+    if(!is_num(a))rumh_error(line,"الناقص يحتاج إلى عدد.");
     return a.type==3?v_double(-a.d):v_int(-a.i);
 }
 static int utf8_len(const char* s){ int n=0; for(const unsigned char* p=(const unsigned char*)s;*p;p++) if((*p&0xC0)!=0x80)n++; return n; }
@@ -574,9 +576,9 @@ static int rumh_len_int(Value v,int line){
 }
 static Value rumh_builtin(int line,const char* name,Value v){
     if(!strcmp(name,"len")) return v_int(rumh_len_int(v,line));
-    if(!strcmp(name,"sum")){ if(v.type!=5)rumh_error(line,"مجموع خاصو قائمة.");
+    if(!strcmp(name,"sum")){ if(v.type!=5)rumh_error(line,"مجموع يحتاج إلى قائمة.");
         double s=0; int allint=1;
-        for(int i=0;i<v.list->len;i++){ if(!is_num(v.list->items[i]))rumh_error(line,"مجموع خاصو أعداد.");
+        for(int i=0;i<v.list->len;i++){ if(!is_num(v.list->items[i]))rumh_error(line,"مجموع يحتاج إلى أعداد.");
             if(v.list->items[i].type==3)allint=0; s+=as_double(v.list->items[i]); }
         return allint?v_int((long long)s):v_double(s); }
     if(!strcmp(name,"max")||!strcmp(name,"min")){
@@ -585,9 +587,9 @@ static Value rumh_builtin(int line,const char* name,Value v){
         for(int i=1;i<v.list->len;i++){ int c=value_cmp(v.list->items[i],best,line);
             if((!strcmp(name,"max")&&c>0)||(!strcmp(name,"min")&&c<0))best=v.list->items[i]; }
         return best; }
-    if(!strcmp(name,"round")){ if(!is_num(v))rumh_error(line,"تقريب خاصو عدد.");
+    if(!strcmp(name,"round")){ if(!is_num(v))rumh_error(line,"تقريب يحتاج إلى عدد.");
         return v_int((long long)llround(as_double(v))); }
-    if(!strcmp(name,"abs")){ if(!is_num(v))rumh_error(line,"مطلق خاصو عدد.");
+    if(!strcmp(name,"abs")){ if(!is_num(v))rumh_error(line,"مطلق يحتاج إلى عدد.");
         return v.type==3?v_double(fabs(v.d)):v_int(v.i<0?-v.i:v.i); }
     rumh_error(line,"دالة مدمجة مجهولة."); return v_nil();
 }
@@ -607,9 +609,9 @@ static Value rumh_card(int line,int n,...){ (void)line;
     va_end(ap); return v;
 }
 static Value rumh_index(int line,Value container,Value index){
-    if(!is_num(index))rumh_error(line,"رقم العنصر خاصو يكون عدداً.");
+    if(!is_num(index))rumh_error(line,"رقم العنصر يحتاج إلى يكون عدداً.");
     long long idx=(long long)as_double(index);
-    if(idx<1)rumh_error(line,"ترقيم العناصر كيبدا من 1.");
+    if(idx<1)rumh_error(line,"ترقيم العناصر يبدأ من 1.");
     if(container.type==5){ if(idx>container.list->len)rumh_error(line,"العنصر خارج القائمة.");
         return container.list->items[idx-1]; }
     if(is_str(container)){ char* c=utf8_at(str_cstr(container),(int)idx-1);
@@ -620,7 +622,7 @@ static Value rumh_iter_item(Value it,int i,int line){
     if(it.type==5)return it.list->items[i];
     if(is_str(it)){ char* c=utf8_at(str_cstr(it),i); return v_str_own(c?c:xstrdup("")); }
     if(it.type==6||it.type==7)return v_str(it.map->keys[i]);
-    rumh_error(line,"ما يمكنش تدور على هاد القيمة."); return v_nil();
+    rumh_error(line,"لا يمكن تدور على هاد القيمة."); return v_nil();
 }
 /* دوران متسلسل على نص بمؤشر متحرك: utf8_at من البداية في كل خطوة
    يجعل «لكل حرف في نص طويل» تربيعياً (88% من وقت ترجمة المترجم
@@ -645,7 +647,7 @@ static void list_push(Value* lst,Value item){
     lst->list->items[lst->list->len++]=item;
 }
 static void rumh_list_append(Env* e,int line,const char* name,Value item){
-    Value v=env_get(e,name,line); if(v.type!=5)rumh_error(line,"أضف خاصها قائمة.");
+    Value v=env_get(e,name,line); if(v.type!=5)rumh_error(line,"أضف تحتاج إلى قائمة.");
     list_push(&v,item);
 }
 static int rumh_map_delete_field(Map* m,const char* field);
@@ -653,18 +655,18 @@ static void rumh_delete_dynamic(int line,Value v,Value item){
     char* k=value_to_string(item);
     if(!rumh_map_delete_field(v.map,k)){
         char buf[512]; snprintf(buf,sizeof buf,
-            "المعلومة «%s» ما كايناش في البطاقة. تأكد منها قبل الحذف.",k);
+            "المعلومة «%s» غير موجودة في البطاقة. تأكد منها قبل الحذف.",k);
         free(k); rumh_error(line,buf); }
     free(k);
 }
 static void rumh_list_remove(Env* e,int line,const char* name,Value item){
     Value v=env_get(e,name,line);
     if(v.type==6||v.type==7){ rumh_delete_dynamic(line,v,item); return; }
-    if(v.type!=5)rumh_error(line,"احذف خاصها قائمة.");
+    if(v.type!=5)rumh_error(line,"احذف تحتاج إلى قائمة.");
     for(int i=0;i<v.list->len;i++) if(values_equal(v.list->items[i],item)){
         memmove(&v.list->items[i],&v.list->items[i+1],(v.list->len-i-1)*sizeof(Value));
         v.list->len--; return; }
-    rumh_error(line,"القيمة ما كايناش في القائمة. تأكد منها قبل الحذف.");
+    rumh_error(line,"القيمة غير موجودة في القائمة. تأكد منها قبل الحذف.");
 }
 static int cmp_values_qsort(const void* a,const void* b){
     Value x=*(const Value*)a,y=*(const Value*)b;
@@ -673,39 +675,39 @@ static int cmp_values_qsort(const void* a,const void* b){
     return 0;
 }
 static void rumh_list_append_value(int line,Value v,Value item){
-    if(v.type!=5)rumh_error(line,"أضف خاصها قائمة."); list_push(&v,item); }
+    if(v.type!=5)rumh_error(line,"أضف تحتاج إلى قائمة."); list_push(&v,item); }
 /* ضعه فيها: أضف آخر_قيمة إلى القائمة التي اسمها في آخر_اسم */
 static void rumh_append_last(Env* e,int line){
     Value name_v=env_get(e,"آخر_اسم",line);
     if(!is_str(name_v)||!str_cstr(name_v)[0])
-        rumh_error(line,"«ضعه فيها» خاصها قائمة عيّنتها قبل بـ«ضع».");
+        rumh_error(line,"«ضعه فيها» تحتاج إلى قائمة عيّنتها قبل بـ«ضع».");
     char* name=value_to_string(name_v);
     Value target=env_get(e,name,line); free(name);
     if(target.type!=5)
-        rumh_error(line,"آخر قائمة عيّنتها ما بقاتش قائمة باش نضيف فيها.");
+        rumh_error(line,"آخر قائمة عيّنتها لم تعد قائمة لأضيف فيها.");
     list_push(&target,env_get(e,"آخر_قيمة",line));
 }
 static void rumh_list_remove_value(int line,Value v,Value item){
     if(v.type==6||v.type==7){ rumh_delete_dynamic(line,v,item); return; }
-    if(v.type!=5)rumh_error(line,"احذف خاصها قائمة.");
+    if(v.type!=5)rumh_error(line,"احذف تحتاج إلى قائمة.");
     for(int i=0;i<v.list->len;i++) if(values_equal(v.list->items[i],item)){
         memmove(&v.list->items[i],&v.list->items[i+1],(v.list->len-i-1)*sizeof(Value));
         v.list->len--; return; }
-    rumh_error(line,"القيمة ما كايناش في القائمة. تأكد منها قبل الحذف."); }
+    rumh_error(line,"القيمة غير موجودة في القائمة. تأكد منها قبل الحذف."); }
 static void rumh_list_sort(Env* e,int line,const char* name){
-    Value v=env_get(e,name,line); if(v.type!=5)rumh_error(line,"رتب خاصها قائمة.");
+    Value v=env_get(e,name,line); if(v.type!=5)rumh_error(line,"رتب تحتاج إلى قائمة.");
     qsort(v.list->items,v.list->len,sizeof(Value),cmp_values_qsort);
 }
 static void rumh_list_reverse(Env* e,int line,const char* name){
-    Value v=env_get(e,name,line); if(v.type!=5)rumh_error(line,"اعكس خاصها قائمة.");
+    Value v=env_get(e,name,line); if(v.type!=5)rumh_error(line,"اعكس تحتاج إلى قائمة.");
     for(int i=0,j=v.list->len-1;i<j;i++,j--){ Value t=v.list->items[i];
         v.list->items[i]=v.list->items[j]; v.list->items[j]=t; }
 }
 static void rumh_list_sort_value(int line,Value v){
-    if(v.type!=5)rumh_error(line,"رتب خاصها قائمة.");
+    if(v.type!=5)rumh_error(line,"رتب تحتاج إلى قائمة.");
     qsort(v.list->items,v.list->len,sizeof(Value),cmp_values_qsort); }
 static void rumh_list_reverse_value(int line,Value v){
-    if(v.type!=5)rumh_error(line,"اعكس خاصها قائمة.");
+    if(v.type!=5)rumh_error(line,"اعكس تحتاج إلى قائمة.");
     for(int i=0,j=v.list->len-1;i<j;i++,j--){ Value t=v.list->items[i];
         v.list->items[i]=v.list->items[j]; v.list->items[j]=t; } }
 /* تحويل حالة يونيكود: فك UTF-8، خريطة حالة، إعادة ترميز.
@@ -774,8 +776,13 @@ static Value rumh_upper_value(Value v){ char* s=value_to_string(v);
 static Value rumh_lower_value(Value v){ char* s=value_to_string(v);
     char* r=str_case(s,0); free(s); return v_str_own(r); }
 static Value rumh_split(int line,Value v,Value sep){
+    /* قسّم 1000 على 3 قسمة عددية لا تقسيم نصي صامت،
+       وقسّم النص على «-» تقسيم؛ الخلط خطأ عربي واضح */
+    if(is_num(v)&&is_num(sep)) return rumh_binop(line,"/",v,sep);
+    if(!is_str(v)||!is_str(sep))
+        rumh_error(line,"«قسّم ... على ...» تحتاج عددين للقسمة أو نصين للتقسيم.");
     char* s=value_to_string(v); char* sp=value_to_string(sep);
-    if(!sp[0])rumh_error(line,"الفاصل ما يمكنش يكون فارغاً.");
+    if(!sp[0])rumh_error(line,"الفاصل لا يمكن أن يكون فارغاً.");
     Value r={0}; r.type=5; r.list=calloc(1,sizeof(List));
     char* cur=s; size_t sl=strlen(sp);
     while(1){ char* hit=strstr(cur,sp);
@@ -785,7 +792,7 @@ static Value rumh_split(int line,Value v,Value sep){
     free(s);free(sp); return r;
 }
 static Value rumh_join(int line,Value v,Value sep){
-    if(v.type!=5)rumh_error(line,"اجمع خاصها قائمة.");
+    if(v.type!=5)rumh_error(line,"اجمع تحتاج إلى قائمة.");
     char* sp=value_to_string(sep); size_t cap=256,len=0; char* r=malloc(cap); r[0]=0;
     for(int i=0;i<v.list->len;i++){ char* part=value_to_string(v.list->items[i]);
         size_t need=len+strlen(part)+(i?strlen(sp):0)+1;
@@ -818,7 +825,7 @@ static void regex_compile(int line,regex_t* re,const char* pat){
     int rc=regcomp(re,pat,REG_EXTENDED);
     if(rc){ char detail[256]; regerror(rc,re,detail,sizeof detail);
         char buf[1024]; snprintf(buf,sizeof buf,
-            "النمط «%s» ما صحيحش: %s",pat,detail);
+            "النمط «%s» غير صحيح: %s",pat,detail);
         rumh_error(line,buf); } }
 static int regex_search_from(regex_t* re,const char* s,long from,
                              regmatch_t* pm,int nmatch){
@@ -896,7 +903,7 @@ static Value rumh_regex_split(int line,Value text,Value pat){
     list_push(&r,v_str(s+last));
     regfree(&re); free(s); free(p); return r; }
 static Value rumh_randint(int line,Value lo,Value hi){
-    if(!is_num(lo)||!is_num(hi))rumh_error(line,"العشوائي خاصو أعداد.");
+    if(!is_num(lo)||!is_num(hi))rumh_error(line,"العشوائي يحتاج إلى أعداد.");
     long long a=(long long)as_double(lo),b=(long long)as_double(hi);
     if(b<a){long long t=a;a=b;b=t;}
     return v_int(a + (long long)(rand()%(b-a+1)));
@@ -906,10 +913,10 @@ static Value rumh_choice(int line,Value v){
         return v.list->items[rand()%v.list->len]; }
     if(is_str(v)){ long n=str_cp(v); if(!n)rumh_error(line,"النص فارغ.");
         return v_str_own(utf8_at(str_cstr(v),rand()%(int)n)); }
-    rumh_error(line,"اختر خاصها قائمة أو نص."); return v_nil();
+    rumh_error(line,"اختر تحتاج إلى قائمة أو نص."); return v_nil();
 }
 static Value rumh_sqrt(int line,Value v){
-    if(!is_num(v)||as_double(v)<0)rumh_error(line,"الجذر التربيعي خاصو عدداً ما سالبش.");
+    if(!is_num(v)||as_double(v)<0)rumh_error(line,"الجذر التربيعي يحتاج إلى عدداً ما سالبش.");
     return v_double(sqrt(as_double(v)));
 }
 static Value rumh_today(void){ char buf[32]; time_t t=time(NULL);
@@ -919,11 +926,11 @@ static Value rumh_now(void){ char buf[32]; time_t t=time(NULL);
 static void rumh_sleep(Value v){ if(is_num(v)&&as_double(v)>0) usleep((useconds_t)(as_double(v)*1000000)); }
 static void rumh_save_file(int line,Value v,const char* path,int append){
     FILE* f=fopen(path,append?"a":"w");
-    if(!f)rumh_error(line,"ما قدرتش نفتح الملف.");
+    if(!f)rumh_error(line,"لم أستطع نفتح الملف.");
     char* s=value_to_string(v); fputs(s,f); free(s); fclose(f);
 }
 static Value rumh_read_file(int line,const char* path){
-    FILE* f=fopen(path,"r"); if(!f)rumh_error(line,"الملف ما كاينش أو ما تقراش.");
+    FILE* f=fopen(path,"r"); if(!f)rumh_error(line,"الملف غير موجود أو لا يُقرأ.");
     size_t cap=4096,len=0; char* buf=malloc(cap); size_t r;
     while((r=fread(buf+len,1,cap-len-1,f))>0){ len+=r;
         if(cap-len<1024){cap*=2;buf=realloc(buf,cap);} }
@@ -967,7 +974,7 @@ static Value rumh_ask_value(int line,const char* prompt,int numeric){
     if(!fgets(buf,sizeof buf,stdin)) return numeric?v_int(0):v_str("");
     size_t n=strlen(buf); while(n&&(buf[n-1]=='\n'||buf[n-1]=='\r'))buf[--n]=0;
     if(numeric){ char* end; double d=strtod(buf,&end);
-        if(end==buf)rumh_error(line,"الجواب خاصو يكون عدداً.");
+        if(end==buf)rumh_error(line,"الجواب يحتاج إلى يكون عدداً.");
         return (d==floor(d))?v_int((long long)d):v_double(d); }
     return v_str(buf); }
 static void rumh_ask(Env* e,int line,const char* prompt,int numeric,const char* name){
@@ -1030,7 +1037,7 @@ static Value rumh_call_args(Env* e,int line,const char* name,
         return fn_registry[i].fn(fn_registry[i].closure?fn_registry[i].closure:e,
                                  args,nargs,line);
     }
-    char buf[512]; snprintf(buf,sizeof buf,"ما عرفتش الدالة «%s».",name);
+    char buf[512]; snprintf(buf,sizeof buf,"لا أعرف الدالة «%s».",name);
     rumh_error(line,buf); return v_nil();
 }
 static Value rumh_call(Env* e,int line,const char* name,int nargs,...){
@@ -1047,7 +1054,7 @@ static void rumh_apply_decorator(Env* e,int line,const char* dec_name,
     Value wrapped=rumh_call(e,line,dec_name,1,fn);
     if(wrapped.type!=9){
         char buf[512]; snprintf(buf,sizeof buf,
-            "المزخرفة «%s» خاصها ترجع دالة مغلفة.",dec_name);
+            "المزخرفة «%s» يجب أن ترجع دالة مغلفة.",dec_name);
         rumh_error(line,buf); }
     env_define(e,fn_name,wrapped);
     const char* ikey=intern_cached(fn_name,0);
@@ -1105,13 +1112,13 @@ static void rumh_class_apply_decorator(Env* e,int line,RumhClass* c,
         Value wrapped=rumh_call(e,line,dec_name,1,fn);
         if(wrapped.type!=9||wrapped.nparams<1){
             char buf[512]; snprintf(buf,sizeof buf,
-                "المزخرفة «%s» خاصها ترجع دالة مغلفة.",dec_name);
+                "المزخرفة «%s» يجب أن ترجع دالة مغلفة.",dec_name);
             rumh_error(line,buf); }
         c->mfns[i]=wrapped.fn; c->mparams[i]=wrapped.nparams-1;
         c->mgens[i]=wrapped.is_gen; c->mclosures[i]=wrapped.closure;
         return;
     }
-    rumh_error(line,"ما لقيتش الأسلوب باش نزخرفو.");
+    rumh_error(line,"لم أجد الأسلوب باش نزخرفو.");
 }
 static void collect_fields(RumhClass* c,Map* m){
     if(c->parent)collect_fields(c->parent,m);
@@ -1124,7 +1131,7 @@ static Value rumh_new(Env* e,int line,const char* class_name,int n,...){
     for(Env* cur=e;cur;cur=cur->parent)
         if(env_lookup(cur,class_name,&cv)){ if(cv.type==8)c=cv.klass; break; }
     if(!c)c=find_class(class_name);
-    if(!c){ char buf[512]; snprintf(buf,sizeof buf,"ما عرفتش الصنف «%s».",class_name);
+    if(!c){ char buf[512]; snprintf(buf,sizeof buf,"لا أعرف الصنف «%s».",class_name);
         rumh_error(line,buf); }
     Value v={0}; v.type=7; v.klass=c; v.map=calloc(1,sizeof(Map));
     collect_fields(c,v.map);
@@ -1195,7 +1202,7 @@ static int rumh_map_delete_field(Map* m,const char* field){
     free(alt); return done;
 }
 static Value rumh_card_keys(int line,Value v){
-    if(v.type!=6&&v.type!=7)rumh_error(line,"«مفاتيح» خاصها بطاقة.");
+    if(v.type!=6&&v.type!=7)rumh_error(line,"«مفاتيح» تحتاج إلى بطاقة.");
     Value r=rumh_list(line,0);
     for(int i=0;i<v.map->len;i++)list_push(&r,v_str(v.map->keys[i]));
     return r;
@@ -1204,14 +1211,14 @@ static Value rumh_field(Env* e,int line,const char* obj,const char* field){
     Value v=env_get(e,obj,line);
     if(v.type==6||v.type==7){ Value t;
         if(rumh_map_get_field(v.map,field,&t))return t;
-        char buf[512]; snprintf(buf,sizeof buf,"ما كايناش معلومة «%s» هنا.",field);
+        char buf[512]; snprintf(buf,sizeof buf,"غير موجودة معلومة «%s» هنا.",field);
         rumh_error(line,buf); }
     rumh_error(line,"هاد القيمة ما عندهاش معلومات."); return v_nil();
 }
 static Value rumh_field_value(int line,Value v,const char* field){
     if(v.type==6||v.type==7){ Value t;
         if(rumh_map_get_field(v.map,field,&t))return t;
-        char buf[512]; snprintf(buf,sizeof buf,"ما كايناش معلومة «%s» هنا.",field);
+        char buf[512]; snprintf(buf,sizeof buf,"غير موجودة معلومة «%s» هنا.",field);
         rumh_error(line,buf); }
     rumh_error(line,"هاد القيمة ما عندهاش معلومات."); return v_nil(); }
 static Value rumh_field_dynamic_value(int line,Value v,Value key){
@@ -1242,15 +1249,15 @@ static Value rumh_method_value(Env* e,int line,Value self,
     va_end(ap);
     if(self.type==6){ Value fv;
         if(map_get(self.map,method,&fv)&&fv.type==9){
-            if(fv.nparams!=nargs)rumh_error(line,"عدد الوسائط ما صحيحش.");
+            if(fv.nparams!=nargs)rumh_error(line,"عدد الوسائط غير صحيح.");
             if(fv.is_gen) return rumh_gen_start_fn(
                 line,fv.fn,fv.closure?fv.closure:e,args,nargs);
             return fv.fn(fv.closure?fv.closure:e,args,nargs,line);
         }
-        char buf[512]; snprintf(buf,sizeof buf,"ما كايناش دالة «%s» هنا.",method);
+        char buf[512]; snprintf(buf,sizeof buf,"غير موجودة دالة «%s» هنا.",method);
         rumh_error(line,buf);
     }
-    if(self.type!=7)rumh_error(line,"النداء خاصو يكون على شيء من صنف.");
+    if(self.type!=7)rumh_error(line,"النداء يحتاج إلى يكون على شيء من صنف.");
     for(RumhClass* c=self.klass;c;c=c->parent)
         for(int i=0;i<c->nmethods;i++) if(!strcmp(c->mnames[i],method)){
             if(c->mparams[i]!=nargs){
@@ -1266,7 +1273,7 @@ static Value rumh_method_value(Env* e,int line,Value self,
             return c->mfns[i](c->mclosures[i]?c->mclosures[i]:e,
                               full,nargs+1,line);
         }
-    char buf[512]; snprintf(buf,sizeof buf,"الصنف ما عندوش دالة «%s».",method);
+    char buf[512]; snprintf(buf,sizeof buf,"الصنف ليست له دالة «%s».",method);
     rumh_error(line,buf); return v_nil(); }
 static Value rumh_method(Env* e,int line,const char* obj,const char* method,int nargs,...){
     Value self=env_get(e,obj,line);
@@ -1276,15 +1283,15 @@ static Value rumh_method(Env* e,int line,const char* obj,const char* method,int 
     /* تفويض بلا إعادة تمرير varargs: نفس منطق القيمة عبر مصفوفة */
     if(self.type==6){ Value fv;
         if(map_get(self.map,method,&fv)&&fv.type==9){
-            if(fv.nparams!=nargs)rumh_error(line,"عدد الوسائط ما صحيحش.");
+            if(fv.nparams!=nargs)rumh_error(line,"عدد الوسائط غير صحيح.");
             if(fv.is_gen) return rumh_gen_start_fn(
                 line,fv.fn,fv.closure?fv.closure:e,args,nargs);
             return fv.fn(fv.closure?fv.closure:e,args,nargs,line);
         }
-        char buf[512]; snprintf(buf,sizeof buf,"ما كايناش دالة «%s» هنا.",method);
+        char buf[512]; snprintf(buf,sizeof buf,"غير موجودة دالة «%s» هنا.",method);
         rumh_error(line,buf);
     }
-    if(self.type!=7)rumh_error(line,"النداء خاصو يكون على شيء من صنف.");
+    if(self.type!=7)rumh_error(line,"النداء يحتاج إلى يكون على شيء من صنف.");
     for(RumhClass* c=self.klass;c;c=c->parent)
         for(int i=0;i<c->nmethods;i++) if(!strcmp(c->mnames[i],method)){
             if(c->mparams[i]!=nargs){
@@ -1300,7 +1307,7 @@ static Value rumh_method(Env* e,int line,const char* obj,const char* method,int 
             return c->mfns[i](c->mclosures[i]?c->mclosures[i]:e,
                               full,nargs+1,line);
         }
-    char buf[512]; snprintf(buf,sizeof buf,"الصنف ما عندوش دالة «%s».",method);
+    char buf[512]; snprintf(buf,sizeof buf,"الصنف ليست له دالة «%s».",method);
     rumh_error(line,buf); return v_nil(); }
 /* ===== الشبكة والتخزين والمكتبات — أصلي بلا Python ===== */
 /* libcurl وlibsqlite3 تُفتحان وقت التشغيل بـdlopen إن وُجدتا،
@@ -1359,7 +1366,7 @@ typedef struct { const char* p; int line; } JsonParser;
 static Value json_value(JsonParser* j);
 static void json_ws(JsonParser* j){ while(*j->p==' '||*j->p=='\n'||*j->p=='\t'||*j->p=='\r') j->p++; }
 static char* json_string(JsonParser* j){
-    if(*j->p!='"') rumh_error(j->line,"JSON ما صحيحش: كنت أنتظر نصاً.");
+    if(*j->p!='"') rumh_error(j->line,"JSON غير صحيح: كنت أنتظر نصاً.");
     j->p++;
     size_t cap=64,len=0; char* out=malloc(cap);
     while(*j->p && *j->p!='"'){
@@ -1381,7 +1388,7 @@ static char* json_string(JsonParser* j){
         if(len+tn+1>cap){cap*=2;out=realloc(out,cap);}
         memcpy(out+len,tmp,tn); len+=tn;
     }
-    if(*j->p!='"') rumh_error(j->line,"JSON ما صحيحش: نص ما تسدّش.");
+    if(*j->p!='"') rumh_error(j->line,"JSON غير صحيح: نص لم يُغلق.");
     j->p++; out[len]=0; return out;
 }
 static Value json_value(JsonParser* j){
@@ -1390,12 +1397,12 @@ static Value json_value(JsonParser* j){
         json_ws(j);
         if(*j->p=='}'){j->p++;return v;}
         while(1){ json_ws(j); char* k=json_string(j); json_ws(j);
-            if(*j->p!=':') rumh_error(j->line,"JSON ما صحيحش: كنت أنتظر «:».");
+            if(*j->p!=':') rumh_error(j->line,"JSON غير صحيح: كنت أنتظر «:».");
             j->p++; Value val=json_value(j); map_set(v.map,k,val); free(k);
             json_ws(j);
             if(*j->p==','){j->p++;continue;}
             if(*j->p=='}'){j->p++;break;}
-            rumh_error(j->line,"JSON ما صحيحش."); }
+            rumh_error(j->line,"JSON غير صحيح."); }
         return v; }
     if(*j->p=='['){ j->p++; Value v={0}; v.type=5; v.list=calloc(1,sizeof(List));
         json_ws(j);
@@ -1403,14 +1410,14 @@ static Value json_value(JsonParser* j){
         while(1){ list_push(&v,json_value(j)); json_ws(j);
             if(*j->p==','){j->p++;continue;}
             if(*j->p==']'){j->p++;break;}
-            rumh_error(j->line,"JSON ما صحيحش."); }
+            rumh_error(j->line,"JSON غير صحيح."); }
         return v; }
     if(*j->p=='"') return v_str_own(json_string(j));
     if(!strncmp(j->p,"true",4)){j->p+=4;return v_bool(1);}
     if(!strncmp(j->p,"false",5)){j->p+=5;return v_bool(0);}
     if(!strncmp(j->p,"null",4)){j->p+=4;return v_nil();}
     char* end; double d=strtod(j->p,&end);
-    if(end==j->p) rumh_error(j->line,"JSON ما صحيحش.");
+    if(end==j->p) rumh_error(j->line,"JSON غير صحيح.");
     j->p=end;
     return d==floor(d)&&fabs(d)<9e15?v_int((long long)d):v_double(d);
 }
@@ -1419,7 +1426,7 @@ static Value rumh_json_parse(int line,Value v){
     JsonParser j={s,line};
     Value r=json_value(&j);
     json_ws(&j);
-    if(*j.p) rumh_error(line,"JSON ما صحيحش: زوائد بعد القيمة.");
+    if(*j.p) rumh_error(line,"JSON غير صحيح: زوائد بعد القيمة.");
     free(s); return r;
 }
 
@@ -1445,11 +1452,11 @@ static Value rumh_task_start(Env* e,int line,const char* name,
     for(int i=0;i<nargs&&i<64;i++)args[i]=va_arg(ap,Value);
     va_end(ap);
     int fds[2];
-    if(pipe(fds)!=0) rumh_error(line,"ما قدرتش نبدأ المهمة.");
+    if(pipe(fds)!=0) rumh_error(line,"لم أستطع بدء المهمة.");
     fflush(stdout); fflush(stderr);
     pid_t pid=fork();
     if(pid<0){ close(fds[0]); close(fds[1]);
-        rumh_error(line,"ما قدرتش نبدأ المهمة."); }
+        rumh_error(line,"لم أستطع بدء المهمة."); }
     if(pid==0){ /* الابن: ينفذ ويرسل النتيجة ثم يخرج */
         close(fds[0]);
         try_depth=0; /* لا ترث محاولات الأب */
@@ -1458,7 +1465,7 @@ static Value rumh_task_start(Env* e,int line,const char* name,
             Value r=rumh_call_args(e,line,name,args,nargs);
             try_pop();
             if(!task_serializable(r)){
-                const char* m="Eنتيجة المهمة خاصها تكون عدداً أو نصاً أو قائمة أو بطاقة، ماشي شيء من صنف أو دالة.";
+                const char* m="Eنتيجة المهمة يجب أن تكون عدداً أو نصاً أو قائمة أو بطاقة، لا شيء من صنف أو دالة.";
                 (void)!write(fds[1],m,strlen(m));
             } else {
                 char* j=value_to_string(rumh_to_json(r));
@@ -1481,7 +1488,7 @@ static Value rumh_task_start(Env* e,int line,const char* name,
     Value v={0}; v.type=12; v.task=t; return v;
 }
 static Value rumh_task_result(int line,Value v){
-    if(v.type!=12) rumh_error(line,"نتيجة مهمة خاصها مهمة بدات بـ«ابدأ مهمة».");
+    if(v.type!=12) rumh_error(line,"نتيجة مهمة تحتاج إلى مهمة بدات بـ«ابدأ مهمة».");
     Task* t=v.task;
     if(t->has_result) return t->result;
     if(t->err) rumh_error(line,t->err);
@@ -1534,7 +1541,7 @@ static void rumh_yield(int line,Value v){
     if(gen_wfd<0)
         rumh_error(line,"«أعط» تخدم غير داخل دالة مولدة.");
     if(!task_serializable(v))
-        rumh_error(line,"قيمة «أعط» خاصها تكون عدداً أو نصاً أو قائمة أو بطاقة، ماشي شيء من صنف أو دالة أو مولد.");
+        rumh_error(line,"قيمة «أعط» يجب أن تكون عدداً أو نصاً أو قائمة أو بطاقة، لا شيء من صنف أو دالة أو مولد.");
     char* j=value_to_string(rumh_to_json(v));
     fflush(stdout); fflush(stderr);
     gen_send(gen_wfd,'O',j); free(j);
@@ -1545,11 +1552,11 @@ static Value rumh_gen_start_fn(int line,RumhFn fn,Env* closure,
                                Value* args,int nargs){
     int down[2],up[2];
     if(pipe(down)!=0||pipe(up)!=0)
-        rumh_error(line,"ما قدرتش نبدأ المولد.");
+        rumh_error(line,"لم أستطع بدء المولد.");
     fflush(stdout); fflush(stderr);
     pid_t pid=fork();
     if(pid<0){ close(down[0]);close(down[1]);close(up[0]);close(up[1]);
-        rumh_error(line,"ما قدرتش نبدأ المولد."); }
+        rumh_error(line,"لم أستطع بدء المولد."); }
     if(pid==0){ /* الابن: ينتظر أول طلب قبل تنفيذ الجسم */
         close(down[1]); close(up[0]);
         gen_rfd=down[0]; gen_wfd=up[1];
@@ -1624,7 +1631,7 @@ static Value rumh_gen_next_value(int line,Value v){
 static Value rumh_date_part(int line,const char* part,Value v){
     char* s=value_to_string(v); int y,m,d;
     if(sscanf(s,"%d-%d-%d",&y,&m,&d)!=3){
-        free(s); rumh_error(line,"التاريخ خاصو يكون بحال 2026-12-19."); }
+        free(s); rumh_error(line,"التاريخ يحتاج إلى يكون بحال 2026-12-19."); }
     free(s);
     if(!strcmp(part,"year"))return v_int(y);
     if(!strcmp(part,"month"))return v_int(m);
@@ -1638,7 +1645,7 @@ static int rumh_parse_date(int line,Value v,struct tm* out,int* has_time){
     int n=sscanf(s,"%d-%d-%d %d:%d:%d%c",&y,&mo,&d,&h,&mi,&se,&tail);
     if(n<3||(n>3&&n<6)||n>6||y<1||mo<1||mo>12||d<1||d>31||
        h<0||h>23||mi<0||mi>59||se<0||se>60){
-        free(s); rumh_error(line,"التاريخ خاصو يكون بحال 2026-12-19 أو 2026-12-19 13:05:09."); }
+        free(s); rumh_error(line,"التاريخ يحتاج إلى يكون بحال 2026-12-19 أو 2026-12-19 13:05:09."); }
     free(s);
     out->tm_year=y-1900; out->tm_mon=mo-1; out->tm_mday=d;
     out->tm_hour=h; out->tm_min=mi; out->tm_sec=se; out->tm_isdst=-1;
@@ -1647,7 +1654,7 @@ static int rumh_parse_date(int line,Value v,struct tm* out,int* has_time){
     struct tm chk=*out; if(mktime(&chk)==(time_t)-1||
        chk.tm_year!=out->tm_year||chk.tm_mon!=out->tm_mon||
        chk.tm_mday!=out->tm_mday)
-        rumh_error(line,"هاد التاريخ ما كاينش في التقويم.");
+        rumh_error(line,"هاد التاريخ غير موجود في التقويم.");
     *out=chk; return 1;
 }
 static Value rumh_date_now(void){ char buf[32]; time_t t=time(NULL);
@@ -1688,7 +1695,7 @@ static Value rumh_date_format(int line,Value v,Value fmt){
     struct tm tmv; rumh_parse_date(line,v,&tmv,NULL);
     char* f=value_to_string(fmt); char buf[512];
     size_t r=strftime(buf,sizeof buf,f,&tmv); free(f);
-    if(!r)rumh_error(line,"نمط تنسيق التاريخ ما صحيحش أو طويل بزاف.");
+    if(!r)rumh_error(line,"نمط تنسيق التاريخ غير صحيح أو طويل جداً.");
     return v_str(buf);
 }
 static Value rumh_date_weekday(int line,Value v){
@@ -1760,16 +1767,16 @@ static void rumh_csv_field(char** buf,size_t* len,size_t* cap,const char* f){
     }
 }
 static Value rumh_csv_write(int line,Value v){
-    if(v.type!=5)rumh_error(line,"نص_جدول خاصو قائمة بطاقات.");
+    if(v.type!=5)rumh_error(line,"نص_جدول يحتاج إلى قائمة بطاقات.");
     size_t cap=256,len=0; char* buf=malloc(cap); buf[0]=0;
     if(v.list->len==0){ free(buf); return v_str(""); }
     Value first=v.list->items[0];
-    if(first.type!=6)rumh_error(line,"نص_جدول خاصو قائمة بطاقات.");
+    if(first.type!=6)rumh_error(line,"نص_جدول يحتاج إلى قائمة بطاقات.");
     /* الترويسات: مفاتيح أول بطاقة بترتيبها، ثم مفاتيح جديدة لاحقة */
     Value headers=rumh_list(line,0);
     for(int i=0;i<v.list->len;i++){
         Value card=v.list->items[i];
-        if(card.type!=6)rumh_error(line,"نص_جدول خاصو قائمة بطاقات.");
+        if(card.type!=6)rumh_error(line,"نص_جدول يحتاج إلى قائمة بطاقات.");
         for(int j=0;j<card.map->len;j++){
             int seen=0;
             for(int k=0;k<headers.list->len;k++)
@@ -1811,7 +1818,7 @@ static Value rumh_sock_connect(int line,Value host_v,Value port_v){
     hints.ai_socktype=SOCK_STREAM; hints.ai_family=AF_UNSPEC;
     if(getaddrinfo(host,port,&hints,&res)!=0){
         char msg[512]; snprintf(msg,sizeof msg,
-            "ما قدرتش نلقى المضيف «%s».",host); free(host);
+            "لم أستطع نلقى المضيف «%s».",host); free(host);
         rumh_error(line,msg); }
     int fd=-1;
     for(ai=res;ai;ai=ai->ai_next){
@@ -1822,20 +1829,20 @@ static Value rumh_sock_connect(int line,Value host_v,Value port_v){
         close(fd); fd=-1;
     }
     freeaddrinfo(res); free(host);
-    if(fd<0)rumh_error(line,"ما قدرتش نفتح الاتصال. واش الخادم خدام والمنفذ صحيح؟");
+    if(fd<0)rumh_error(line,"لم أستطع نفتح الاتصال. واش الخادم خدام والمنفذ صحيح؟");
     return v_int(fd);
 }
 static Value rumh_sock_listen(int line,Value port_v){
     int port=(int)as_double(port_v);
     int fd=socket(AF_INET,SOCK_STREAM,0);
-    if(fd<0)rumh_error(line,"ما قدرتش نصاوب مقبس الخادم.");
+    if(fd<0)rumh_error(line,"لم أستطع نصاوب مقبس الخادم.");
     int yes=1; setsockopt(fd,SOL_SOCKET,SO_REUSEADDR,&yes,sizeof yes);
     struct sockaddr_in addr={0};
     addr.sin_family=AF_INET; addr.sin_addr.s_addr=htonl(INADDR_ANY);
     addr.sin_port=htons((unsigned short)port);
     if(bind(fd,(struct sockaddr*)&addr,sizeof addr)!=0||listen(fd,16)!=0){
         close(fd);
-        rumh_error(line,"ما قدرتش نسمع على هاد المنفذ. ربما مستعمل."); }
+        rumh_error(line,"لم أستطع نسمع على هاد المنفذ. ربما مستعمل."); }
     return v_int(fd);
 }
 static Value rumh_sock_accept(int line,Value srv){
@@ -2073,7 +2080,7 @@ static Value rumh_ws_connect_opts(int line,Value url_v,Value options){
     if(options.type==6){ Value v;
         if(rumh_map_get_field(options.map,"التحقق",&v))verify=truthy(v); }
     if(!tls&&strncmp(url,"ws://",5)){ free(url);
-        rumh_error(line,"رابط المقبس الحي خاصو يبدأ بـws:// أو wss:// بحال "
+        rumh_error(line,"رابط المقبس الحي يحتاج إلى يبدأ بـws:// أو wss:// بحال "
                         "ws://127.0.0.1:9000/مسار."); }
     char* rest=url+(tls?6:5);
     char* slash=strchr(rest,'/');
@@ -2085,7 +2092,7 @@ static Value rumh_ws_connect_opts(int line,Value url_v,Value options){
         char* closeb=strchr(authority,']');
         if(!closeb||(size_t)(closeb-authority-1)>=sizeof host){
             free(url); free(path); free(authority);
-            rumh_error(line,"رابط المقبس الحي ما صحيحش."); }
+            rumh_error(line,"رابط المقبس الحي غير صحيح."); }
         memcpy(host,authority+1,(size_t)(closeb-authority-1));
         host[closeb-authority-1]=0;
         if(closeb[1]==':')port=atoi(closeb+2);
@@ -2095,19 +2102,19 @@ static Value rumh_ws_connect_opts(int line,Value url_v,Value options){
         snprintf(host,sizeof host,"%s",authority);
     }
     if(!host[0]||port<1||port>65535){ free(url); free(path); free(authority);
-        rumh_error(line,"رابط المقبس الحي ما صحيحش: خاص مضيف ومنفذ."); }
+        rumh_error(line,"رابط المقبس الحي غير صحيح: خاص مضيف ومنفذ."); }
     Value fd_v=rumh_sock_connect(line,v_str(host),v_int(port));
     int fd=(int)fd_v.i;
     WsConn* conn=NULL;
     for(int i=0;i<WS_MAX;i++)if(!ws_conns[i].fd){ conn=&ws_conns[i]; break; }
     if(!conn){ close(fd); free(url); free(path); free(authority);
-        rumh_error(line,"فتحتي مقابس حية كثيرة بزاف (الحد 64)."); }
+        rumh_error(line,"فتحت مقابس حية كثيرة جداً (الحد 64)."); }
     conn->fd=fd; conn->buf=NULL; conn->len=conn->cap=conn->pos=0;
     conn->ssl=NULL; conn->ssl_ctx=NULL;
     if(tls){
         if(!ssl_load()){ close(fd); conn->fd=0;
             free(url); free(path); free(authority);
-            rumh_error(line,"المقابس الحية المشفرة wss:// خاصها "
+            rumh_error(line,"المقابس الحية المشفرة wss:// تحتاج إلى "
                             "مكتبة OpenSSL (libssl) وما تلقاتش."); }
         void* ctx=p_SSL_CTX_new(p_TLS_client_method());
         if(!ctx){ close(fd); conn->fd=0;
@@ -2131,9 +2138,9 @@ static Value rumh_ws_connect_opts(int line,Value url_v,Value options){
             if(p_SSL_CTX_free)p_SSL_CTX_free(ctx);
             close(fd); conn->fd=0; free(url); free(path); free(authority);
             rumh_error(line,verify
-                ?"فشلات مصافحة TLS أو تحقق الشهادة: تأكد من "
+                ?"فشلت مصافحة TLS أو تحقق الشهادة: تأكد من "
                  "الخادم، أو عطّل «التحقق» لشهادة ذاتية محلية."
-                :"فشلات مصافحة TLS مع خادم المقبس الحي."); }
+                :"فشلت مصافحة TLS مع خادم المقبس الحي."); }
         conn->ssl=ssl; conn->ssl_ctx=ctx;
     }
     unsigned char nonce[16]; rumh_random_bytes(nonce,16);
@@ -2145,7 +2152,7 @@ static Value rumh_ws_connect_opts(int line,Value url_v,Value options){
         "Sec-WebSocket-Version: 13\r\n\r\n",path,host,port,key);
     free(url); free(path); free(authority);
     if(rn<0||rn>=(int)sizeof req){ close(fd); free(key);
-        rumh_error(line,"رابط المقبس الحي طويل بزاف."); }
+        rumh_error(line,"رابط المقبس الحي طويل جداً."); }
     ws_send_all_conn(line,conn,req,(size_t)rn);
     /* قراءة ترويسات الرد حتى سطر فارغ، والباقي يبقى في المخزن */
     size_t hcap=8192,hlen=0; char* head=malloc(hcap);
@@ -2174,7 +2181,7 @@ static Value rumh_ws_connect_opts(int line,Value url_v,Value options){
         conn->ssl_ctx=NULL;
         close(fd); free(conn->buf); conn->fd=0; conn->buf=NULL;
         conn->len=conn->cap=conn->pos=0;
-        rumh_error(line,"المصافحة مع خادم المقبس الحي فشلات: "
+        rumh_error(line,"المصافحة مع خادم المقبس الحي فشلت: "
                         "تأكد أنه خادم WebSocket."); }
     return v_int(fd);
 }
@@ -2204,7 +2211,7 @@ static Value rumh_ws_recv(int line,Value sock){
             if(!ws_read_exact(c,e,8)){ free(msg); return v_str(""); }
             plen=0; for(int i=0;i<8;i++)plen=(plen<<8)|e[i]; }
         if(plen>16*1024*1024){ free(msg);
-            rumh_error(line,"رسالة المقبس الحي كبيرة بزاف (الحد 16MB)."); }
+            rumh_error(line,"رسالة المقبس الحي كبيرة جداً (الحد 16MB)."); }
         unsigned char mask[4]={0,0,0,0};
         if(masked&&!ws_read_exact(c,mask,4)){ free(msg); return v_str(""); }
         unsigned char* payload=malloc(plen?plen:1);
@@ -2316,7 +2323,7 @@ static int xml_name_char(unsigned char ch){
 static char* xml_read_name(XmlP* x){
     const char* start=x->p;
     while(xml_name_char((unsigned char)*x->p))x->p++;
-    if(x->p==start)rumh_error(x->line,"XML ما صحيحش: كنتسنى اسم وسم.");
+    if(x->p==start)rumh_error(x->line,"XML غير صحيح: كنتسنى اسم وسم.");
     size_t n=(size_t)(x->p-start);
     char* name=malloc(n+1); memcpy(name,start,n); name[n]=0;
     return name;
@@ -2326,12 +2333,12 @@ static void xml_skip_misc(XmlP* x){
         xml_skip_ws(x);
         if(!strncmp(x->p,"<?",2)){
             const char* end=strstr(x->p,"?>");
-            if(!end)rumh_error(x->line,"XML ما صحيحش: إعلان ما تسدّش.");
+            if(!end)rumh_error(x->line,"XML غير صحيح: إعلان لم يُغلق.");
             x->p=end+2; continue;
         }
         if(!strncmp(x->p,"<!--",4)){
             const char* end=strstr(x->p,"-->");
-            if(!end)rumh_error(x->line,"XML ما صحيحش: تعليق ما تسدّش.");
+            if(!end)rumh_error(x->line,"XML غير صحيح: تعليق لم يُغلق.");
             x->p=end+3; continue;
         }
         if(!strncmp(x->p,"<!DOCTYPE",9)||!strncmp(x->p,"<!doctype",9)){
@@ -2348,8 +2355,8 @@ static void xml_skip_misc(XmlP* x){
     }
 }
 static Value xml_parse_element(XmlP* x,int depth){
-    if(depth>256)rumh_error(x->line,"XML متداخل بزاف (الحد 256).");
-    if(*x->p!='<')rumh_error(x->line,"XML ما صحيحش: كنتسنى «<».");
+    if(depth>256)rumh_error(x->line,"XML متداخل كثيراً (الحد 256).");
+    if(*x->p!='<')rumh_error(x->line,"XML غير صحيح: كنتسنى «<».");
     x->p++;
     char* tag=xml_read_name(x);
     Value card={0}; card.type=6; card.map=calloc(1,sizeof(Map));
@@ -2361,20 +2368,20 @@ static Value xml_parse_element(XmlP* x,int depth){
         if(!strncmp(x->p,"/>",2)){ x->p+=2; goto done; }
         if(*x->p=='>'){ x->p++; break; }
         if(!*x->p){ free(tag);
-            rumh_error(x->line,"XML ما صحيحش: وسم ما تسدّش."); }
+            rumh_error(x->line,"XML غير صحيح: وسم لم يُغلق."); }
         char* aname=xml_read_name(x);
         xml_skip_ws(x);
         if(*x->p!='='){ free(tag); free(aname);
-            rumh_error(x->line,"XML ما صحيحش: خاصية بلا «=»."); }
+            rumh_error(x->line,"XML غير صحيح: خاصية بلا «=»."); }
         x->p++; xml_skip_ws(x);
         char quote=*x->p;
         if(quote!='"'&&quote!='\''){ free(tag); free(aname);
-            rumh_error(x->line,"XML ما صحيحش: قيمة خاصية بلا اقتباس."); }
+            rumh_error(x->line,"XML غير صحيح: قيمة خاصية بلا اقتباس."); }
         x->p++;
         const char* vstart=x->p;
         while(*x->p&&*x->p!=quote)x->p++;
         if(!*x->p){ free(tag); free(aname);
-            rumh_error(x->line,"XML ما صحيحش: اقتباس ما تسدّش."); }
+            rumh_error(x->line,"XML غير صحيح: اقتباس لم يُغلق."); }
         char* aval=xml_decode(x,vstart,(size_t)(x->p-vstart));
         x->p++;
         map_set(attrs.map,aname,v_str_own(aval));
@@ -2382,7 +2389,7 @@ static Value xml_parse_element(XmlP* x,int depth){
     }
     for(;;){
         if(!*x->p){ free(tag);
-            rumh_error(x->line,"XML ما صحيحش: عنصر ما تسدّش."); }
+            rumh_error(x->line,"XML غير صحيح: عنصر لم يُغلق."); }
         if(!strncmp(x->p,"</",2)){
             x->p+=2;
             char* close_name=xml_read_name(x);
@@ -2390,7 +2397,7 @@ static Value xml_parse_element(XmlP* x,int depth){
             if(*x->p!='>'||strcmp(close_name,tag)){
                 char msg[512];
                 snprintf(msg,sizeof msg,
-                    "XML ما صحيحش: إغلاق «%s» ما كيطابقش «%s».",
+                    "XML غير صحيح: إغلاق «%s» لا يطابق «%s».",
                     close_name,tag);
                 free(close_name); free(tag);
                 rumh_error(x->line,msg);
@@ -2404,7 +2411,7 @@ static Value xml_parse_element(XmlP* x,int depth){
             x->p+=9;
             const char* end=strstr(x->p,"]]>");
             if(!end){ free(tag);
-                rumh_error(x->line,"XML ما صحيحش: CDATA ما تسدّش."); }
+                rumh_error(x->line,"XML غير صحيح: CDATA لم يُغلق."); }
             xml_buf_put(&text,&tlen,&tcap,x->p,(size_t)(end-x->p));
             x->p=end+3; continue;
         }
@@ -2439,11 +2446,11 @@ static Value rumh_xml_parse(int line,Value v){
     if(!strncmp(x.p,"\xEF\xBB\xBF",3))x.p+=3;
     xml_skip_misc(&x);
     if(*x.p!='<'){ free(s);
-        rumh_error(line,"XML ما صحيحش: ما كاين حتى عنصر جذر."); }
+        rumh_error(line,"XML غير صحيح: لا يوجد أي عنصر جذر."); }
     Value root=xml_parse_element(&x,0);
     xml_skip_misc(&x);
     if(*x.p){ free(s);
-        rumh_error(line,"XML ما صحيحش: معطيات زائدة بعد الجذر."); }
+        rumh_error(line,"XML غير صحيح: معطيات زائدة بعد الجذر."); }
     free(s);
     return root;
 }
@@ -2461,12 +2468,12 @@ static void xml_escape_into(char** buf,size_t* len,size_t* cap,
 }
 static void xml_write_into(int line,Value v,char** buf,
                            size_t* len,size_t* cap,int depth){
-    if(depth>256)rumh_error(line,"بطاقة XML متداخلة بزاف (الحد 256).");
+    if(depth>256)rumh_error(line,"بطاقة XML متداخلة كثيراً (الحد 256).");
     if(v.type!=6&&v.type!=7)
-        rumh_error(line,"نص_XML خاصو بطاقة فيها الوسم.");
+        rumh_error(line,"نص_XML يحتاج إلى بطاقة فيها الوسم.");
     Value tag_v;
     if(!map_get(v.map,"الوسم",&tag_v))
-        rumh_error(line,"نص_XML خاصو بطاقة فيها الوسم.");
+        rumh_error(line,"نص_XML يحتاج إلى بطاقة فيها الوسم.");
     char* tag=value_to_string(tag_v);
     if(!tag[0]){ free(tag);
         rumh_error(line,"وسم XML خاوي."); }
@@ -2530,18 +2537,18 @@ static int rumh_has_field(Value v,const char* field){
 static void* ffi_handles[FFI_MAX];
 static Value rumh_ffi_open(int line,Value path_v){
     if(is_static_executable())
-        rumh_error(line,"الربط ما خدامش في ملف تنفيذي ثابت: خاصو dlopen.");
+        rumh_error(line,"الربط ما خدامش في ملف تنفيذي ثابت: يحتاج إلى dlopen.");
     char* path=value_to_string(path_v);
     dlerror();
     void* h=dlopen(path,RTLD_NOW|RTLD_GLOBAL);
     if(!h){ const char* e=dlerror();
         char msg[1024]; snprintf(msg,sizeof msg,
-            "ما قدرتش نفتح المكتبة «%s»: %s",path,e?e:"سبب مجهول");
+            "لم أستطع نفتح المكتبة «%s»: %s",path,e?e:"سبب مجهول");
         free(path); rumh_error(line,msg); }
     free(path);
     for(int i=0;i<FFI_MAX;i++) if(!ffi_handles[i]){
         ffi_handles[i]=h; return v_int(i+1); }
-    rumh_error(line,"فتحتي مكتبات كثيرة بزاف (الحد 64).");
+    rumh_error(line,"فتحت مكتبات كثيرة جداً (الحد 64).");
     return v_nil();
 }
 static void* ffi_lookup(int line,Value handle_v,Value name_v){
@@ -2553,7 +2560,7 @@ static void* ffi_lookup(int line,Value handle_v,Value name_v){
     void* fn=dlsym(ffi_handles[id-1],name);
     if(!fn){ const char* e=dlerror();
         char msg[1024]; snprintf(msg,sizeof msg,
-            "ما لقيتش الدالة «%s» في المكتبة: %s",name,e?e:"سبب مجهول");
+            "لم أجد الدالة «%s» في المكتبة: %s",name,e?e:"سبب مجهول");
         free(name); rumh_error(line,msg); }
     free(name);
     return fn;
@@ -2698,11 +2705,11 @@ static void kv_store(int line,const char* key,const char* val){
         free(ln); fclose(f); }
     map_set(&m,key,v_str(val));
     FILE* out=fopen("rumh.kv.tmp","w");
-    if(!out) rumh_error(line,"ما قدرتش نكتب في ملف التخزين.");
+    if(!out) rumh_error(line,"لم أستطع نكتب في ملف التخزين.");
     for(int i=0;i<m.len;i++){ kv_escape(out,m.keys[i]); fputc('\t',out);
         kv_escape(out,m.vals[i].s); fputc('\n',out); }
     fclose(out);
-    if(rename("rumh.kv.tmp",path)!=0) rumh_error(line,"ما قدرتش نحفظ التخزين.");
+    if(rename("rumh.kv.tmp",path)!=0) rumh_error(line,"لم أستطع نحفظ التخزين.");
 }
 static Value kv_stored(const char* key){
     FILE* f=fopen("rumh.kv","r"); if(!f) return v_nil();
@@ -2720,7 +2727,7 @@ static void rumh_store(int line,const char* key,Value v){
     if(sqlite_load()){
         sqlite3* db=NULL;
         if(p_sqlite3_open(rumh_db_path(),&db)!=0||!db)
-            rumh_error(line,"ما قدرتش نفتح قاعدة التخزين.");
+            rumh_error(line,"لم أستطع نفتح قاعدة التخزين.");
         sqlite3_stmt* st=NULL;
         p_sqlite3_prepare(db,"CREATE TABLE IF NOT EXISTS rumh (k TEXT PRIMARY KEY, v TEXT)",-1,&st,NULL);
         p_sqlite3_step(st); p_sqlite3_finalize(st);
@@ -2729,7 +2736,7 @@ static void rumh_store(int line,const char* key,Value v){
         p_sqlite3_bind_text(st,2,val,-1,(void(*)(void*))-1);
         int rc=p_sqlite3_step(st); p_sqlite3_finalize(st); p_sqlite3_close(db);
         free(val);
-        if(rc!=101&&rc!=100) rumh_error(line,"ما قدرتش نخزّن القيمة.");
+        if(rc!=101&&rc!=100) rumh_error(line,"لم أستطع نخزّن القيمة.");
         return;
     }
     kv_store(line,key,val); free(val);
@@ -2764,7 +2771,7 @@ static Value rumh_stored(int line,const char* key){
 static sqlite3* db_handles[DB_MAX];
 static void db_require(int line){
     if(!sqlite_load())
-        rumh_error(line,"مكتبة القاعدة خاصها libsqlite3 وما لقيناهاش في هاد الجهاز.");
+        rumh_error(line,"مكتبة القاعدة تحتاج إلى libsqlite3 ولم نجدها في هذا الجهاز.");
 }
 static sqlite3* db_lookup(int line,Value h){
     long long id=is_num(h)?(long long)as_double(h):0;
@@ -2783,11 +2790,11 @@ static Value rumh_db_open(int line,Value path_v){
     sqlite3* db=NULL;
     int rc=p_sqlite3_open(path,&db); free(path);
     if(rc!=0||!db){ if(db)p_sqlite3_close(db);
-        rumh_error(line,"ما قدرتش نفتح قاعدة البيانات. تأكد من المسار."); }
+        rumh_error(line,"لم أستطع نفتح قاعدة البيانات. تأكد من المسار."); }
     for(int i=0;i<DB_MAX;i++) if(!db_handles[i]){
         db_handles[i]=db; return v_int(i+1); }
     p_sqlite3_close(db);
-    rumh_error(line,"فتحتي قواعد بزاف في نفس الوقت."); return v_nil();
+    rumh_error(line,"فتحت قواعد كثيرة في نفس الوقت."); return v_nil();
 }
 static Value rumh_db_close(Value h){
     long long id=is_num(h)?(long long)as_double(h):0;
@@ -2803,7 +2810,7 @@ static void db_bind(int line,sqlite3_stmt* st,Value* params,int n){
         else { char* t=value_to_string(v);
             rc=p_sqlite3_bind_text(st,i+1,t,-1,(void(*)(void*))-1);
             free(t); }
-        if(rc!=0) rumh_error(line,"ما قدرتش نربط وسيطاً في الاستعلام."); }
+        if(rc!=0) rumh_error(line,"لم أستطع نربط وسيطاً في الاستعلام."); }
 }
 static Value db_run(int line,Value h,Value sql_v,int query,
                     Value* params,int nparams){
@@ -2931,7 +2938,7 @@ static char** http_headers_list(int line,Value headers,int* out_n){
         for(int i=0;i<headers.list->len;i++){
             char* h=value_to_string(headers.list->items[i]);
             if(header_bad(h)||!strchr(h,':')){ free(h);
-                rumh_error(line,"كل رأس خاصو يكون بحال «الاسم: القيمة» بلا سطر جديد."); }
+                rumh_error(line,"كل رأس يحتاج إلى يكون بحال «الاسم: القيمة» بلا سطر جديد."); }
             PUSH_HEADER(h);
         }
     } else if(headers.type==6||headers.type==7){
@@ -2945,7 +2952,7 @@ static char** http_headers_list(int line,Value headers,int* out_n){
             PUSH_HEADER(h);
         }
     } else {
-        rumh_error(line,"الرؤوس خاصها قائمة نصوص أو بطاقة.");
+        rumh_error(line,"الرؤوس تحتاج إلى قائمة نصوص أو بطاقة.");
     }
     #undef PUSH_HEADER
     *out_n=n; return list;
@@ -2980,7 +2987,7 @@ static Value http_result(int line,long status,char* body,Value headers,
 static Value http_via_curl(int line,const char* url,const char* post_data,
                            char** req_headers,int n_headers,int full){
     void* c=p_curl_easy_init();
-    if(!c) rumh_error(line,"ما قدرتش نبدا الاتصال بالشبكة.");
+    if(!c) rumh_error(line,"لم أستطع نبدا الاتصال بالشبكة.");
     StrBuf b={0};
     HeaderSink sink; sink.headers=rumh_list(line,0);
     p_curl_easy_setopt(c,RUMH_CURLOPT_URL,url);
@@ -3006,7 +3013,7 @@ static Value http_via_curl(int line,const char* url,const char* post_data,
     if(slist) p_curl_slist_free_all(slist);
     p_curl_easy_cleanup(c);
     if(rc!=0){ free(b.buf);
-        rumh_error(line,"ما قدرتش نتصل بالرابط. تأكد من الرابط والاتصال."); }
+        rumh_error(line,"لم أستطع نتصل بالرابط. تأكد من الرابط والاتصال."); }
     return http_result(line,status,b.buf,sink.headers,full);
 }
 static char* dechunk(const char* body){
@@ -3024,14 +3031,14 @@ static Value http_via_socket(int line,const char* url,const char* post_data,
                              char** req_headers,int n_headers,int full,
                              int depth){
     if(!strncmp(url,"https://",8))
-        rumh_error(line,"HTTPS خاصو مكتبة libcurl وما لقيناهاش في هاد الجهاز. HTTP خدام.");
+        rumh_error(line,"HTTPS يحتاج إلى مكتبة libcurl ولم نجدها في هذا الجهاز. HTTP يعمل.");
     if(strncmp(url,"http://",7))
-        rumh_error(line,"الرابط خاصو يبدا بـhttp:// أو https://.");
+        rumh_error(line,"الرابط يحتاج إلى يبدا بـhttp:// أو https://.");
     const char* rest=url+7;
     const char* slash=strchr(rest,'/');
     char hostport[512]; const char* path=slash?slash:"/";
     size_t hn=slash?(size_t)(slash-rest):strlen(rest);
-    if(hn>=sizeof hostport) rumh_error(line,"الرابط طويل بزاف.");
+    if(hn>=sizeof hostport) rumh_error(line,"الرابط طويل جداً.");
     memcpy(hostport,rest,hn); hostport[hn]=0;
     char host[512]; char portbuf[16]="80"; const char* port=portbuf;
     snprintf(host,sizeof host,"%s",hostport);
@@ -3040,7 +3047,7 @@ static Value http_via_socket(int line,const char* url,const char* post_data,
     struct addrinfo hints={0},*res=NULL;
     hints.ai_family=AF_UNSPEC; hints.ai_socktype=SOCK_STREAM;
     if(getaddrinfo(host,port,&hints,&res)!=0||!res)
-        rumh_error(line,"ما قدرتش نلقى الخادم. تأكد من الرابط.");
+        rumh_error(line,"لم أستطع نلقى الخادم. تأكد من الرابط.");
     int sock=-1;
     for(struct addrinfo* ai=res;ai;ai=ai->ai_next){
         sock=socket(ai->ai_family,ai->ai_socktype,ai->ai_protocol);
@@ -3052,7 +3059,7 @@ static Value http_via_socket(int line,const char* url,const char* post_data,
         close(sock); sock=-1;
     }
     freeaddrinfo(res);
-    if(sock<0) rumh_error(line,"ما قدرتش نتصل بالخادم.");
+    if(sock<0) rumh_error(line,"لم أستطع نتصل بالخادم.");
     StrBuf req={0};
     char head[4096];
     if(post_data)
@@ -3075,7 +3082,7 @@ static Value http_via_socket(int line,const char* url,const char* post_data,
     while(sent<req.len){
         ssize_t w=send(sock,req.buf+sent,req.len-sent,0);
         if(w<=0){ close(sock); free(req.buf);
-            rumh_error(line,"ما قدرتش نصيفط الطلب."); }
+            rumh_error(line,"لم أستطع نصيفط الطلب."); }
         sent+=(size_t)w;
     }
     free(req.buf);
@@ -3399,13 +3406,13 @@ static void rumh_serve_tls(int line,Env* env,Value port_v,
     if(!cert[0]||access(cert,R_OK)!=0){
         snprintf(buf,sizeof buf,
             "ملف شهادة الخادم الآمن «%s» ما تلقاش. تأكد من المسار، "
-            "أو صاوب شهادة ومفتاحاً أولاً.",cert);
+            "أو اصنع شهادة ومفتاحاً أولاً.",cert);
         free(cert); free(key); rumh_error(line,buf);
     }
     if(!key[0]||access(key,R_OK)!=0){
         snprintf(buf,sizeof buf,
             "ملف مفتاح الخادم الآمن «%s» ما تلقاش. تأكد من المسار، "
-            "أو صاوب شهادة ومفتاحاً أولاً.",key);
+            "أو اصنع شهادة ومفتاحاً أولاً.",key);
         free(cert); free(key); rumh_error(line,buf);
     }
     if(!ssl_load()||!p_TLS_server_method||!p_SSL_accept
@@ -3413,8 +3420,8 @@ static void rumh_serve_tls(int line,Env* env,Value port_v,
        ||!p_SSL_CTX_use_PrivateKey_file
        ||!p_SSL_CTX_check_private_key){
         free(cert); free(key);
-        rumh_error(line,"الخادم الآمن خاصو مكتبة OpenSSL (libssl) "
-                        "وما تلقاتش في هاد الجهاز. ثبّتها أو استعمل "
+        rumh_error(line,"الخادم الآمن يحتاج إلى مكتبة OpenSSL (libssl) "
+                        "وما تلقاتش في هذا الجهاز. ثبّتها أو استعمل "
                         "الخادم العادي بلا «آمن».");
     }
     void* ctx=p_SSL_CTX_new(p_TLS_server_method());
@@ -3436,7 +3443,7 @@ static void rumh_serve_tls(int line,Env* env,Value port_v,
     }
     if(p_SSL_CTX_use_certificate_chain_file(ctx,cert)!=1){
         snprintf(buf,sizeof buf,
-            "شهادة الخادم الآمن «%s» ما صالحاش. تأكد أنها ملف "
+            "شهادة الخادم الآمن «%s» غير صالحة. تأكد أنها ملف "
             "شهادة PEM صحيح.",cert);
         if(p_SSL_CTX_free)p_SSL_CTX_free(ctx);
         free(cert); free(key); rumh_error(line,buf);
@@ -3444,7 +3451,7 @@ static void rumh_serve_tls(int line,Env* env,Value port_v,
     if(p_SSL_CTX_check_private_key(ctx)!=1){
         if(p_SSL_CTX_free)p_SSL_CTX_free(ctx);
         free(cert); free(key);
-        rumh_error(line,"مفتاح الخادم الآمن ما كيطابقش الشهادة. "
+        rumh_error(line,"مفتاح الخادم الآمن لا يطابق الشهادة. "
                         "تأكد أنهما زوج واحد.");
     }
     free(cert); free(key);
@@ -3460,7 +3467,7 @@ static Value rumh_list_dir(int line,Value path_v){
     char* path=value_to_string(path_v);
     DIR* dir=opendir(path[0]?path:".");
     if(!dir){ char buf[512];
-        snprintf(buf,sizeof buf,"ما قدرتش نفتح المجلد «%s». تأكد من المسار.",path);
+        snprintf(buf,sizeof buf,"لم أستطع نفتح المجلد «%s». تأكد من المسار.",path);
         free(path); rumh_error(line,buf); }
     char** names=NULL; int len=0,cap=0;
     struct dirent* ent;
@@ -3482,10 +3489,10 @@ static Value rumh_list_dir(int line,Value path_v){
 static Value rumh_run_command(int line,Value cmd_v){
     char* cmd=value_to_string(cmd_v);
     int fds[2];
-    if(pipe(fds)!=0){ free(cmd); rumh_error(line,"ما قدرتش نبدا الأمر."); }
+    if(pipe(fds)!=0){ free(cmd); rumh_error(line,"لم أستطع بدء الأمر."); }
     pid_t pid=fork();
     if(pid<0){ close(fds[0]); close(fds[1]); free(cmd);
-        rumh_error(line,"ما قدرتش نبدا الأمر."); }
+        rumh_error(line,"لم أستطع بدء الأمر."); }
     if(pid==0){
         dup2(fds[1],1); dup2(fds[1],2);
         close(fds[0]); close(fds[1]);
@@ -3569,7 +3576,7 @@ static void rumh_parse_color(int line,Value v,int* r,int* g,int* b){
 }
 static int rumh_arg_int(int line,Value v,const char* what){
     if(!is_num(v)){ char buf[256];
-        snprintf(buf,sizeof buf,"%s خاصو يكون عدداً.",what);
+        snprintf(buf,sizeof buf,"%s يحتاج إلى يكون عدداً.",what);
         rumh_error(line,buf); }
     return (int)as_double(v);
 }
@@ -3600,10 +3607,10 @@ static struct{void* win;void* ren;} gui_wins[GUI_MAX];
 static void gui_require(int line){
     if(gui_state==1) return;
     if(is_static_executable())
-        rumh_error(line,"الواجهة الرسومية ما خداماش في ملف تنفيذي ثابت: خاصها dlopen ومكتبة SDL2.");
+        rumh_error(line,"الواجهة الرسومية لا تعمل في ملف تنفيذي ثابت: تحتاج إلى dlopen ومكتبة SDL2.");
     gui_lib=dlopen("libSDL2-2.0.so.0",RTLD_NOW);
     if(!gui_lib)
-        rumh_error(line,"ما لقيناش مكتبة SDL2 (libSDL2-2.0.so.0) في هاد الجهاز: ثبّتها باش تخدم الواجهة الرسومية.");
+        rumh_error(line,"ما لقيناش مكتبة SDL2 (libSDL2-2.0.so.0) في هذا الجهاز: ثبّتها باش تخدم الواجهة الرسومية.");
 #define GUI_SYM(name) p_##name=dlsym(gui_lib,#name)
     GUI_SYM(SDL_Init); GUI_SYM(SDL_CreateWindow);
     GUI_SYM(SDL_CreateRenderer); GUI_SYM(SDL_SetRenderDrawColor);
@@ -3622,10 +3629,10 @@ static void gui_require(int line){
        ||!p_SDL_PollEvent||!p_SDL_Delay||!p_SDL_DestroyRenderer
        ||!p_SDL_DestroyWindow||!p_SDL_GetWindowID||!p_SDL_GetKeyName
        ||!p_SDL_GetError)
-        rumh_error(line,"مكتبة SDL2 في هاد الجهاز ناقصاها دوال الواجهة الرسومية.");
+        rumh_error(line,"مكتبة SDL2 في هذا الجهاز ناقصاها دوال الواجهة الرسومية.");
     if(p_SDL_Init(0x20)!=0){ /* SDL_INIT_VIDEO */
         char buf[1024]; snprintf(buf,sizeof buf,
-            "ما قدرتش نبدا الواجهة الرسومية: %s",p_SDL_GetError());
+            "لم أستطع نبدا الواجهة الرسومية: %s",p_SDL_GetError());
         rumh_error(line,buf); }
     gui_state=1;
 }
@@ -3645,22 +3652,22 @@ static Value rumh_gui_open(int line,Value title,Value w_v,Value h_v){
     int w=rumh_arg_int(line,w_v,"عرض النافذة");
     int h=rumh_arg_int(line,h_v,"ارتفاع النافذة");
     if(w<1||h<1||w>16384||h>16384)
-        rumh_error(line,"أبعاد النافذة خاصها تكون بين 1 و16384.");
+        rumh_error(line,"أبعاد النافذة يجب أن تكون بين 1 و16384.");
     int slot=-1;
     for(int i=0;i<GUI_MAX;i++) if(!gui_wins[i].win){ slot=i;break; }
-    if(slot<0) rumh_error(line,"فتحتي نوافذ كثيرة بزاف (الحد 16).");
+    if(slot<0) rumh_error(line,"فتحت نوافذ كثيرة جداً (الحد 16).");
     char* t=value_to_string(title);
     /* SDL_WINDOWPOS_CENTERED, SDL_WINDOW_SHOWN */
     void* win=p_SDL_CreateWindow(t,0x2FFF0000,0x2FFF0000,w,h,4);
     free(t);
     if(!win){ char buf[1024]; snprintf(buf,sizeof buf,
-        "ما قدرتش نفتح النافذة: %s",p_SDL_GetError());
+        "لم أستطع نفتح النافذة: %s",p_SDL_GetError());
         rumh_error(line,buf); }
     /* معجَّل أولاً، والبرمجي احتياط (يخدم بلا شاشة: dummy) */
     void* ren=p_SDL_CreateRenderer(win,-1,2); /* ACCELERATED */
     if(!ren) ren=p_SDL_CreateRenderer(win,-1,1); /* SOFTWARE */
     if(!ren){ char buf[1024]; snprintf(buf,sizeof buf,
-        "ما قدرتش نجهّز رسم النافذة: %s",p_SDL_GetError());
+        "لم أستطع نجهّز رسم النافذة: %s",p_SDL_GetError());
         p_SDL_DestroyWindow(win); rumh_error(line,buf); }
     gui_wins[slot].win=win; gui_wins[slot].ren=ren;
     return v_int(slot+1);
@@ -3980,17 +3987,17 @@ static void ft_scan_fonts(const char* dir,int depth){
 static void ft_require(int line){
     if(ft_state==1) return;
     if(is_static_executable())
-        rumh_error(line,"رسم النص ما خدامش في ملف تنفيذي ثابت: خاصو dlopen ومكتبة FreeType.");
+        rumh_error(line,"رسم النص ما خدامش في ملف تنفيذي ثابت: يحتاج إلى dlopen ومكتبة FreeType.");
     ft_lib=dlopen("libfreetype.so.6",RTLD_NOW);
     if(!ft_lib)
-        rumh_error(line,"رسم النص خاصو مكتبة FreeType (libfreetype.so.6) وما لقيناهاش في هاد الجهاز.");
+        rumh_error(line,"رسم النص يحتاج إلى مكتبة FreeType (libfreetype.so.6) ولم نجدها في هذا الجهاز.");
     p_FT_Init_FreeType=dlsym(ft_lib,"FT_Init_FreeType");
     p_FT_New_Face=dlsym(ft_lib,"FT_New_Face");
     p_FT_Set_Pixel_Sizes=dlsym(ft_lib,"FT_Set_Pixel_Sizes");
     p_FT_Load_Char=dlsym(ft_lib,"FT_Load_Char");
     if(!p_FT_Init_FreeType||!p_FT_New_Face||!p_FT_Set_Pixel_Sizes
        ||!p_FT_Load_Char)
-        rumh_error(line,"مكتبة FreeType في هاد الجهاز ناقصاها دوال رسم النص.");
+        rumh_error(line,"مكتبة FreeType في هذا الجهاز ناقصاها دوال رسم النص.");
     const char* env_font=getenv("RUMH_FONT");
     if(env_font&&*env_font)
         snprintf(ft_font_path,sizeof ft_font_path,"%s",env_font);
@@ -4002,7 +4009,7 @@ static void ft_require(int line){
     if(p_FT_Init_FreeType(&lib)!=0
        ||p_FT_New_Face(lib,ft_font_path,0,&ft_face)!=0
        ||p_FT_Set_Pixel_Sizes(ft_face,0,24)!=0)
-        rumh_error(line,"ما قدرتش نفتح خط رسم النص.");
+        rumh_error(line,"لم أستطع نفتح خط رسم النص.");
     ft_state=1;
 }
 /* (x,y) هي الزاوية العليا اليسرى لكتلة النص، الحجم ~24px.
@@ -4066,12 +4073,12 @@ static Value img_pixel(int line,int r,int g,int b){
 }
 static void img_check_dims(int line,long long w,long long h){
     if(w<1||h<1||w>IMG_MAX_DIM||h>IMG_MAX_DIM)
-        rumh_error(line,"أبعاد الصورة خاصها تكون بين 1 و4096 في كل جهة.");
+        rumh_error(line,"أبعاد الصورة يجب أن تكون بين 1 و4096 في كل جهة.");
 }
 /* فكّ بطاقة صورة مع التحقق؛ يرجع قائمة النقاط */
 static Value img_unpack(int line,Value img,int* w,int* h){
     if(img.type!=6&&img.type!=7)
-        rumh_error(line,"الصورة خاصها تكون بطاقة فيها العرض والارتفاع والنقاط.");
+        rumh_error(line,"الصورة يجب أن تكون بطاقة فيها العرض والارتفاع والنقاط.");
     Value wv,hv,pv;
     if(!map_get(img.map,"العرض",&wv)||!map_get(img.map,"الارتفاع",&hv)
        ||!map_get(img.map,"النقاط",&pv)||!is_num(wv)||!is_num(hv)
@@ -4080,14 +4087,14 @@ static Value img_unpack(int line,Value img,int* w,int* h){
     long long W=(long long)as_double(wv),H=(long long)as_double(hv);
     img_check_dims(line,W,H);
     if((long long)pv.list->len!=W*H)
-        rumh_error(line,"عدد نقاط الصورة ما كيطابقش العرض في الارتفاع.");
+        rumh_error(line,"عدد نقاط الصورة لا يطابق العرض في الارتفاع.");
     *w=(int)W; *h=(int)H;
     return pv;
 }
 static void img_pixel_rgb(int line,Value px,int* r,int* g,int* b){
     if(px.type!=5||px.list->len<3||!is_num(px.list->items[0])
        ||!is_num(px.list->items[1])||!is_num(px.list->items[2]))
-        rumh_error(line,"كل نقطة في الصورة خاصها تكون قائمة [أحمر، أخضر، أزرق] بأعداد.");
+        rumh_error(line,"كل نقطة في الصورة يجب أن تكون قائمة [أحمر، أخضر، أزرق] بأعداد.");
     int v[3];
     for(int i=0;i<3;i++){ v[i]=(int)as_double(px.list->items[i]);
         if(v[i]<0)v[i]=0;
@@ -4096,7 +4103,7 @@ static void img_pixel_rgb(int line,Value px,int* r,int* g,int* b){
 }
 static unsigned char* img_read_all(int line,const char* path,size_t* len){
     FILE* f=fopen(path,"rb");
-    if(!f) rumh_error(line,"الملف ما كاينش أو ما تقراش. تأكد من المسار.");
+    if(!f) rumh_error(line,"الملف غير موجود أو لا يُقرأ. تأكد من المسار.");
     size_t cap=1<<16,n=0; unsigned char* buf=malloc(cap);
     for(;;){ if(n==cap){ cap*=2; buf=realloc(buf,cap); }
         size_t got=fread(buf+n,1,cap-n,f); n+=got;
@@ -4120,7 +4127,7 @@ static Value img_read_ppm(int line,unsigned char* buf,size_t len){
     long w=vals[0],h=vals[1],maxval=vals[2];
     img_check_dims(line,w,h);
     if(maxval<1||maxval>65535)
-        rumh_error(line,"قيمة اللون القصوى في PPM ما صالحاش.");
+        rumh_error(line,"قيمة اللون القصوى في PPM غير صالحة.");
     Value pixels=rumh_list(line,0);
     if(binary){
         if(pos<len&&(buf[pos]==' '||buf[pos]=='\t'||buf[pos]=='\n'
@@ -4153,10 +4160,10 @@ static unsigned long img_le32(const unsigned char* p){
     return p[0]|((unsigned long)p[1]<<8)|((unsigned long)p[2]<<16)
         |((unsigned long)p[3]<<24); }
 static Value img_read_bmp(int line,unsigned char* buf,size_t len){
-    if(len<54) rumh_error(line,"ملف BMP قصير بزاف وما صالحش.");
+    if(len<54) rumh_error(line,"ملف BMP قصير جداً وغير صالح.");
     unsigned long data_off=img_le32(buf+10);
     unsigned long dib=img_le32(buf+14);
-    if(dib<40) rumh_error(line,"صيغة BMP هادي قديمة وما مدعوماش.");
+    if(dib<40) rumh_error(line,"صيغة BMP هذه قديمة وغير مدعومة.");
     long w=(long)(int)img_le32(buf+18);
     long h_signed=(long)(int)img_le32(buf+22);
     unsigned planes=img_le16(buf+26),bpp=img_le16(buf+28);
@@ -4195,7 +4202,7 @@ static Value rumh_img_read(int line,Value path_v){
     else if(len>=2&&buf[0]==0xFF&&buf[1]==0xD8)
         r=img_read_jpeg(line,buf,len);
     else{ free(buf);
-        rumh_error(line,"صيغة الصورة ما مدعوماش: المدعوم PPM (P6/P3) وBMP وPNG وJPEG فقط.");
+        rumh_error(line,"صيغة الصورة غير مدعومة: المدعوم PPM (P6/P3) وBMP وPNG وJPEG فقط.");
         return v_nil(); }
     free(buf);
     return r;
@@ -4218,9 +4225,9 @@ static Value rumh_img_write(int line,Value img,Value path_v){
     int ppm=img_has_ext(path,".ppm"),bmp=img_has_ext(path,".bmp"),
         png=img_has_ext(path,".png");
     if(!ppm&&!bmp&&!png){ free(path);
-        rumh_error(line,"امتداد ملف الصورة خاصو يكون .ppm أو .bmp أو .png."); }
+        rumh_error(line,"امتداد ملف الصورة يحتاج إلى يكون .ppm أو .bmp أو .png."); }
     FILE* f=fopen(path,"wb"); free(path);
-    if(!f) rumh_error(line,"ما قدرتش نكتب ملف الصورة. تأكد من المسار.");
+    if(!f) rumh_error(line,"لم أستطع نكتب ملف الصورة. تأكد من المسار.");
     if(png){
         img_write_png(line,w,h,pixels,f);
     }else if(ppm){
@@ -4246,7 +4253,7 @@ static Value rumh_img_write(int line,Value img,Value path_v){
                 fputc(b,f); fputc(g,f); fputc(r,f); written+=3; }
             while(written++<stride) fputc(0,f); }
     }
-    if(fclose(f)!=0) rumh_error(line,"ما قدرتش نكمل كتابة ملف الصورة.");
+    if(fclose(f)!=0) rumh_error(line,"لم أستطع نكمل كتابة ملف الصورة.");
     return v_nil();
 }
 static Value rumh_img_create(int line,Value w_v,Value h_v,Value color){
@@ -4297,17 +4304,17 @@ static unsigned long (*p_z_crc32)(unsigned long,const unsigned char*,
 static void png_require_zlib(int line){
     if(png_zlib_state==1) return;
     if(is_static_executable())
-        rumh_error(line,"PNG ما خدامش في ملف تنفيذي ثابت: خاصو dlopen ومكتبة zlib.");
+        rumh_error(line,"PNG ما خدامش في ملف تنفيذي ثابت: يحتاج إلى dlopen ومكتبة zlib.");
     png_zlib=dlopen("libz.so.1",RTLD_NOW);
     if(!png_zlib) png_zlib=dlopen("libz.so",RTLD_NOW);
     if(!png_zlib)
-        rumh_error(line,"ما لقيناش مكتبة zlib (libz.so.1) اللازمة لـPNG في هاد الجهاز.");
+        rumh_error(line,"ما لقيناش مكتبة zlib (libz.so.1) اللازمة لـPNG في هذا الجهاز.");
     p_z_uncompress=dlsym(png_zlib,"uncompress");
     p_z_compress2=dlsym(png_zlib,"compress2");
     p_z_compressBound=dlsym(png_zlib,"compressBound");
     p_z_crc32=dlsym(png_zlib,"crc32");
     if(!p_z_uncompress||!p_z_compress2||!p_z_compressBound||!p_z_crc32)
-        rumh_error(line,"مكتبة zlib في هاد الجهاز ناقصاها دوال PNG.");
+        rumh_error(line,"مكتبة zlib في هذا الجهاز ناقصاها دوال PNG.");
     png_zlib_state=1;
 }
 static unsigned long png_be32(const unsigned char* p){
@@ -4460,7 +4467,7 @@ static Value img_write_png(int line,int w,int h,Value pixels,FILE* f){
     int zr=p_z_compress2(comp,&comp_len,raw,(unsigned long)raw_len,6);
     free(raw);
     if(zr!=0){ free(comp);
-        rumh_error(line,"ما قدرتش نضغط بيانات PNG."); }
+        rumh_error(line,"لم أستطع نضغط بيانات PNG."); }
     png_write_chunk(line,f,"IDAT",comp,comp_len);
     free(comp);
     png_write_chunk(line,f,"IEND",NULL,0);
@@ -4491,13 +4498,13 @@ static void jpeg_quiet(void* cinfo,int level){ (void)cinfo; (void)level; }
 static void jpeg_require_lib(int line){
     if(jpeg_lib_state==1) return;
     if(is_static_executable())
-        rumh_error(line,"JPEG ما خدامش في ملف تنفيذي ثابت: خاصو dlopen ومكتبة libjpeg.");
+        rumh_error(line,"JPEG ما خدامش في ملف تنفيذي ثابت: يحتاج إلى dlopen ومكتبة libjpeg.");
     const char* names[]={"libjpeg.so.8","libjpeg.so.62","libjpeg.so.7",
                          "libjpeg.so",NULL};
     for(int i=0;names[i]&&!jpeg_lib;i++)
         jpeg_lib=dlopen(names[i],RTLD_NOW);
     if(!jpeg_lib)
-        rumh_error(line,"ما لقيناش مكتبة libjpeg اللازمة لقراءة JPEG في هاد الجهاز.");
+        rumh_error(line,"ما لقيناش مكتبة libjpeg اللازمة لقراءة JPEG في هذا الجهاز.");
     p_jpeg_std_error=dlsym(jpeg_lib,"jpeg_std_error");
     p_jpeg_create=dlsym(jpeg_lib,"jpeg_CreateDecompress");
     p_jpeg_mem_src=dlsym(jpeg_lib,"jpeg_mem_src");
@@ -4509,7 +4516,7 @@ static void jpeg_require_lib(int line){
     if(!p_jpeg_std_error||!p_jpeg_create||!p_jpeg_mem_src
        ||!p_jpeg_read_header||!p_jpeg_start||!p_jpeg_read_scanlines
        ||!p_jpeg_finish||!p_jpeg_destroy)
-        rumh_error(line,"مكتبة libjpeg في هاد الجهاز ناقصاها دوال فك JPEG.");
+        rumh_error(line,"مكتبة libjpeg في هذا الجهاز ناقصاها دوال فك JPEG.");
     jpeg_lib_state=1;
 }
 static Value img_read_jpeg(int line,unsigned char* buf,size_t len){
@@ -4534,14 +4541,14 @@ static Value img_read_jpeg(int line,unsigned char* buf,size_t len){
         }
     if(!created){
         free(cinfo); free(err);
-        rumh_error(line,"مكتبة libjpeg في هاد الجهاز بإصدار ما كنعرفوش.");
+        rumh_error(line,"مكتبة libjpeg في هذا الجهاز بإصدار ما كنعرفوش.");
         return v_nil();
     }
     /* إعادة تسليح setjmp للفك: سياق الاكتشاف الداخلي انتهى */
     if(setjmp(jpeg_jb)){
         p_jpeg_destroy(cinfo);
         free(row); free(cinfo); free(err);
-        rumh_error(line,"هاد الملف ما شي JPEG صالح أو مقطوع: ما قدرتش نفكّو.");
+        rumh_error(line,"هاد الملف ما شي JPEG صالح أو مقطوع: لم أستطع نفكّو.");
         return v_nil();
     }
     p_jpeg_mem_src(cinfo,buf,(unsigned long)len);
@@ -4557,7 +4564,7 @@ static Value img_read_jpeg(int line,unsigned char* buf,size_t len){
     }
     if(w<1||h<1||w>IMG_MAX_DIM||h>IMG_MAX_DIM){
         p_jpeg_destroy(cinfo); free(cinfo); free(err);
-        rumh_error(line,"أبعاد الصورة خاصها تكون بين 1 و4096 في كل جهة.");
+        rumh_error(line,"أبعاد الصورة يجب أن تكون بين 1 و4096 في كل جهة.");
         return v_nil();
     }
     p_jpeg_start(cinfo);
@@ -4596,14 +4603,14 @@ static Value rumh_audio_tone(int line,Value path_v,Value freq_v,
         rumh_error(line,"تردد النغمة ومدتها خاصهم يكونوا أعداداً.");
     double freq=as_double(freq_v),seconds=as_double(seconds_v);
     if(freq<=0||freq>20000)
-        rumh_error(line,"تردد النغمة خاصو يكون بين 1 و20000 هرتز.");
+        rumh_error(line,"تردد النغمة يحتاج إلى يكون بين 1 و20000 هرتز.");
     if(seconds<=0||seconds>3600)
-        rumh_error(line,"مدة النغمة خاصها تكون بين 0 و3600 ثانية.");
+        rumh_error(line,"مدة النغمة يجب أن تكون بين 0 و3600 ثانية.");
     long long n=(long long)llround(seconds*44100.0);
     if(n<1) n=1;
     char* path=value_to_string(path_v);
     FILE* f=fopen(path,"wb"); free(path);
-    if(!f) rumh_error(line,"ما قدرتش نكتب ملف الصوت. تأكد من المسار.");
+    if(!f) rumh_error(line,"لم أستطع نكتب ملف الصوت. تأكد من المسار.");
     unsigned long data_size=(unsigned long)(n*2);
     fputs("RIFF",f); aud_put_le32(f,36+data_size); fputs("WAVE",f);
     fputs("fmt ",f); aud_put_le32(f,16); aud_put_le16(f,1); /* PCM */
@@ -4620,7 +4627,7 @@ static Value rumh_audio_tone(int line,Value path_v,Value freq_v,
         if(v>32767)v=32767;
         if(v<-32768)v=-32768;
         aud_put_le16(f,(unsigned)(v&0xFFFF)); }
-    if(fclose(f)!=0) rumh_error(line,"ما قدرتش نكمل كتابة ملف الصوت.");
+    if(fclose(f)!=0) rumh_error(line,"لم أستطع نكمل كتابة ملف الصوت.");
     return v_int(n);
 }
 static Value rumh_audio_info(int line,Value path_v){
@@ -4671,10 +4678,10 @@ static void (*p_SDL_CloseAudioDevice)(unsigned);
 static void aud_require(int line){
     if(aud_state==1) return;
     if(is_static_executable())
-        rumh_error(line,"تشغيل الصوت ما خدامش في ملف تنفيذي ثابت: خاصو dlopen ومكتبة SDL2.");
+        rumh_error(line,"تشغيل الصوت ما خدامش في ملف تنفيذي ثابت: يحتاج إلى dlopen ومكتبة SDL2.");
     if(!gui_lib) gui_lib=dlopen("libSDL2-2.0.so.0",RTLD_NOW);
     if(!gui_lib)
-        rumh_error(line,"ما لقيناش مكتبة SDL2 (libSDL2-2.0.so.0) اللازمة لتشغيل الصوت في هاد الجهاز.");
+        rumh_error(line,"ما لقيناش مكتبة SDL2 (libSDL2-2.0.so.0) اللازمة لتشغيل الصوت في هذا الجهاز.");
 #define AUD_SYM(name) p_##name=dlsym(gui_lib,#name)
     AUD_SYM(SDL_InitSubSystem); AUD_SYM(SDL_OpenAudioDevice);
     AUD_SYM(SDL_QueueAudio); AUD_SYM(SDL_PauseAudioDevice);
@@ -4685,10 +4692,10 @@ static void aud_require(int line){
     if(!p_SDL_InitSubSystem||!p_SDL_OpenAudioDevice||!p_SDL_QueueAudio
        ||!p_SDL_PauseAudioDevice||!p_SDL_GetQueuedAudioSize
        ||!p_SDL_CloseAudioDevice)
-        rumh_error(line,"مكتبة SDL2 في هاد الجهاز ناقصاها دوال الصوت.");
+        rumh_error(line,"مكتبة SDL2 في هذا الجهاز ناقصاها دوال الصوت.");
     if(p_SDL_InitSubSystem(0x10)!=0){ /* SDL_INIT_AUDIO */
         char buf[1024]; snprintf(buf,sizeof buf,
-            "ما قدرتش نبدا الصوت: %s",
+            "لم أستطع نبدا الصوت: %s",
             p_SDL_GetError?p_SDL_GetError():"؟");
         rumh_error(line,buf); }
     aud_state=1;
@@ -4704,13 +4711,13 @@ static Value aud_play_s16(int line,const short* samples,
     unsigned short chunk=4096; memcpy(spec+8,&chunk,2);
     unsigned dev=p_SDL_OpenAudioDevice(NULL,0,spec,NULL,0);
     if(!dev){ char buf[1024]; snprintf(buf,sizeof buf,
-        "ما قدرتش نفتح جهاز الصوت: %s",
+        "لم أستطع نفتح جهاز الصوت: %s",
         p_SDL_GetError?p_SDL_GetError():"؟");
         rumh_error(line,buf); }
     unsigned bytes=(unsigned)(frames*channels*2);
     if(p_SDL_QueueAudio(dev,samples,bytes)!=0){
         p_SDL_CloseAudioDevice(dev);
-        rumh_error(line,"ما قدرتش ندفع الصوت لطابور SDL."); }
+        rumh_error(line,"لم أستطع ندفع الصوت لطابور SDL."); }
     p_SDL_PauseAudioDevice(dev,0);
     double seconds=rate?(double)frames/rate:0;
     long long waited_ms=0;
@@ -4774,9 +4781,9 @@ static Value rumh_audio_play_tone(int line,Value freq_v,Value seconds_v){
         rumh_error(line,"تردد النغمة ومدتها خاصهم يكونوا أعداداً.");
     double freq=as_double(freq_v),seconds=as_double(seconds_v);
     if(freq<=0||freq>20000)
-        rumh_error(line,"تردد النغمة خاصو يكون بين 1 و20000 هرتز.");
+        rumh_error(line,"تردد النغمة يحتاج إلى يكون بين 1 و20000 هرتز.");
     if(seconds<=0||seconds>3600)
-        rumh_error(line,"مدة النغمة خاصها تكون بين 0 و3600 ثانية.");
+        rumh_error(line,"مدة النغمة يجب أن تكون بين 0 و3600 ثانية.");
     long long n=(long long)llround(seconds*44100.0);
     if(n<1) n=1;
     short* samples=malloc(sizeof(short)*(size_t)n);

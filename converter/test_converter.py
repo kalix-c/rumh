@@ -259,7 +259,7 @@ class TestRuntimeErrors(unittest.TestCase):
         result = run_source("س = 10\nاطبع(س / 0)\n")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("السطر 2", result.arabic_error)
-        self.assertIn("تقسم على صفر", result.arabic_error)
+        self.assertIn("القسمة على صفر", result.arabic_error)
         self.assertIn("ZeroDivisionError", result.arabic_error)
 
     def test_name_error_suggests_builtin(self):
@@ -282,7 +282,7 @@ class TestRuntimeErrors(unittest.TestCase):
 
     def test_key_error(self):
         result = run_source("ق = {\"أ\": 1}\nاطبع(ق[\"ب\"])\n")
-        self.assertIn("ما كاينش في القاموس", result.arabic_error)
+        self.assertIn("غير موجود في القاموس", result.arabic_error)
 
     def test_missing_argument(self):
         result = run_source(

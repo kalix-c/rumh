@@ -29,16 +29,16 @@ def _cc(c_path: str, output: str, static: bool = False) -> int:
         cmd.append("-static")
     cmd += ["-o", output, c_path, "-lm", "-ldl"]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True)
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     except OSError:
-        print("خطأ: ما لقيتش مترجم C في هاد الجهاز "
-              f"(كنبغي «{cmd[0]}»). رُمح كتحتاجو باش تصاوب "
+        print("خطأ: لم أجد مترجم C في هذا الجهاز "
+              f"(أريد «{cmd[0]}»). رُمح تحتاج إليه لصنع "
               "الملف التنفيذي الأصلي.\n"
-              "ثبّتو: في Debian/Ubuntu اكتب "
+              "ثبّته: في Debian/Ubuntu اكتب "
               "sudo apt install gcc، وفي Fedora اكتب "
               "sudo dnf install gcc، وفي macOS اكتب "
               "xcode-select --install.\n"
-              "أو عيّن متغير CC لمترجم آخر موجود عندك.",
+              "أو عيّن متغير CC لمترجم آخر موجود لديك.",
               file=sys.stderr)
         return 127
     if proc.returncode != 0:
@@ -155,7 +155,7 @@ def _build_selfhost(source_path: str, c_path: str) -> bool:
     proc = subprocess.run(
         [mutarjim, os.path.abspath(source_path), os.path.abspath(c_path),
          os.path.join(HERE, "rumh_runtime.h")],
-        capture_output=True, text=True, env=env,
+        capture_output=True, text=True, encoding="utf-8", errors="replace", env=env,
         cwd=os.path.dirname(os.path.abspath(source_path)) or ".")
     if proc.returncode != 0 or "خطأ" in proc.stdout:
         _build_selfhost.last_error = "\n".join(
@@ -196,8 +196,8 @@ def build(source_path: str, output: str, static: bool = False,
             print(f"  {exc.source_line}", file=sys.stderr)
         return 1
     if compiler != "rumhc":
-        print("مترجم رُمح الذاتي ما قدرش يترجم هاد البرنامج؛ "
-              "كنرجع لـrumhc.", file=sys.stderr)
+        print("مترجم رُمح الذاتي لم يستطع ترجمة هذا البرنامج؛ "
+              "أرجع إلى rumhc.", file=sys.stderr)
     with open(c_path, "w", encoding="utf-8") as fh:
         fh.write(c_code)
     rc = _cc(c_path, output, static)
@@ -306,7 +306,7 @@ def _normalize_package_source(source: str):
         if parts.scheme == "file":
             if parts.hostname not in (None, "", "localhost"):
                 raise ValueError(
-                    "مصدر الحزمة مرفوض: file:// خاصو يكون محلياً.")
+                    "مصدر الحزمة مرفوض: file:// يحتاج إلى يكون محلياً.")
             if not parts.path or parts.path == "/":
                 raise ValueError("رابط file:// بلا مسار مستودع.")
             if parts.query or parts.fragment:
@@ -355,7 +355,7 @@ def _clone_package(url: str, dest: str) -> bool:
             ["git", "-c", "protocol.ext.allow=never",
              "-c", "protocol.fd.allow=never",
              "clone", "--depth", "1", "--", url, dest],
-            capture_output=True, text=True, timeout=timeout, env=env)
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, env=env)
     except subprocess.TimeoutExpired:
         print(f"سالات مهلة جلب الحزمة ({timeout} ثانية) من {url}؛ "
               "راجع الاتصال أو الرابط.", file=sys.stderr)
@@ -402,7 +402,7 @@ def _install_package(source: str, project: str, seen: set) -> int:
     try:
         manifest = _parse_manifest(source_dir)
         if not manifest or not manifest["name"]:
-            print(f"ما لقيتش بيان حزمة.rumh صالح في {source}",
+            print(f"لم أجد بيان حزمة.rumh صالح في {source}",
                   file=sys.stderr)
             return 1
         name = manifest["name"]
@@ -466,7 +466,7 @@ def package_command(rest) -> int:
         base = os.path.join(project, PKG_DIR)
         names = sorted(os.listdir(base)) if os.path.isdir(base) else []
         if not names:
-            print("ما كاينة حتى حزمة مثبّتة.")
+            print("لا توجد أي حزمة مثبّتة.")
             return 0
         for name in names:
             m = _parse_manifest(os.path.join(base, name)) or {}
@@ -502,9 +502,9 @@ DEBUG_HELP = (
     "  تابع            كمّل حتى نقطة التوقف التالية أو النهاية\n"
     "  خطوة            نفّذ سطراً واحداً وتوقّف عند التالي\n"
     "  اطبع <اسم>      اعرض قيمة متغير\n"
-    "  اعرض <تعبير>    احسب تعبير رُمح واعرضه (بحال: اعرض العدد زائد 1)\n"
+    "  اعرض <تعبير>    احسب تعبير رُمح واعرضه (مثل: اعرض العدد زائد 1)\n"
     "  المتغيرات       اعرض المتغيرات الظاهرة هنا\n"
-    "  مساعدة          هاد المساعدة\n"
+    "  مساعدة          هذه المساعدة\n"
     "  اخرج            أوقف البرنامج واخرج من المصحّح")
 _DEBUG_HIDDEN = ("وسائط_البرنامج", "آخر_قيمة", "آخر_اسم")
 
@@ -564,7 +564,7 @@ class _Debugger:
             program = Parser(text).parse_program()
             if len(program) != 1 \
                     or program[0].kind != "expr_stmt":
-                print("«اعرض» خاصها تعبير واحد، بحال: اعرض العدد زائد 1.")
+                print("«اعرض» تحتاج إلى تعبير واحد، مثل: اعرض العدد زائد 1.")
                 return
             value = interp.evaluate(program[0].args["value"], env)
         except RumhError as exc:
@@ -584,7 +584,7 @@ class _Debugger:
                     seen[name] = value
             cur = cur.parent
         if not seen:
-            print("ما كاينينش متغيرات بعد.")
+            print("لا توجد متغيرات بعد.")
             return
         for name, value in seen.items():
             print(f"  {name} = {format_value(value)}")
@@ -672,7 +672,7 @@ def debug_command(rest) -> int:
     for number in breakpoints:
         if number > len(lines):
             print(f"تنبيه: السطر {number} خارج الملف "
-                  f"({len(lines)} أسطر)؛ ما غاديش يوقف.",
+                  f"({len(lines)} أسطر)؛ لن يتوقف.",
                   file=sys.stderr)
     debugger = _Debugger(breakpoints, source_path, lines)
     interp = Interpreter(
@@ -686,8 +686,8 @@ def debug_command(rest) -> int:
               + "، ".join(str(n) for n in sorted(set(breakpoints))))
     elif not any(line.strip().rstrip(".") == "نقطة توقف"
                  for line in lines):
-        print("ما كاينة حتى نقطة توقف؛ زيد --break رقم_السطر أو سطر "
-              "«نقطة توقف» في المصدر، وإلا غادي يخدم البرنامج "
+        print("لا توجد أي نقطة توقف؛ أضف --break رقم_السطر أو سطر "
+              "«نقطة توقف» في المصدر، وإلا سيعمل البرنامج "
               "حتى يكمل.")
     try:
         interp.run(source)
@@ -714,7 +714,7 @@ REPL_KEYWORDS = (
     "تقريب مطلق اخرج تابع زد نقص بمقدار اخرج :مساعدة").split()
 REPL_HELP = (
     "أوامر الوضع التفاعلي:\n"
-    "  :مساعدة   هاد المساعدة\n"
+    "  :مساعدة   هذه المساعدة\n"
     "  اخرج      الخروج\n"
     "اكتب تعليمات رُمح سطراً سطراً؛ الكتل (إذا/لكل/دالة...) تكمل "
     "بموجّه «...» حتى «نهاية ...».\n"
@@ -872,7 +872,7 @@ def main(argv=None) -> int:
             print(f"مترجم C ‏({cc}): موجود في {found}")
         else:
             print(f"مترجم C ‏({cc}): ما موجودش — ثبّت gcc "
-                  "(sudo apt install gcc) باش تبني ملفات أصلية")
+                  "(sudo apt install gcc) لبناء ملفات أصلية")
         stdlib = os.path.join(HERE, "stdlib")
         print("المكتبة القياسية: "
               + ("موجودة" if os.path.isdir(stdlib) else "ناقصة!"))

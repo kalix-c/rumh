@@ -847,7 +847,7 @@ def run_full(
         proc = subprocess.run(
             [sys.executable, "-I", "-c", result.python_code],
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             input=stdin_text,
             timeout=timeout,
         )

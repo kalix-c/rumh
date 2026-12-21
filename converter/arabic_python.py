@@ -458,7 +458,7 @@ def explain_runtime_error(exc_type: str, message: str) -> str:
     msg = message.strip()
     if exc_type == "ZeroDivisionError":
         return (
-            "حاولت تقسم على صفر، وهادا مستحيل. تأكد أن المقسوم عليه "
+            "لا يمكن القسمة على صفر. تأكد أن المقسوم عليه "
             "ماشي صفر قبل القسمة، مثلاً بشرط «إذا»."
         )
     if exc_type == "NameError":
@@ -539,7 +539,7 @@ def explain_runtime_error(exc_type: str, message: str) -> str:
         )
     if exc_type == "KeyError":
         return (
-            f"المفتاح {msg} ما كاينش في القاموس. تأكد من كتابتو، "
+            f"المفتاح {msg} غير موجود في القاموس. تأكد من كتابته، "
             "أو تحقق قبل بـ«في»."
         )
     if exc_type == "AttributeError":
@@ -557,12 +557,12 @@ def explain_runtime_error(exc_type: str, message: str) -> str:
     if exc_type == "ImportError":
         return f"ما قدرناش نستوردو هاد الاسم من المكتبة: {msg}"
     if exc_type == "FileNotFoundError":
-        return "الملف اللي طلبتي ما كاينش في هاد البلاصة. راجع الاسم والمسار."
+        return "الملف الذي طلبته غير موجود في هذا المكان. راجع الاسم والمسار."
     if exc_type == "EOFError":
         return "البرنامج طلب إدخالاً بـ«أدخل» وما وصلاتو حتى قيمة."
     if exc_type == "RecursionError":
         return (
-            "الدالة كتنادي راسها بلا ما توقف. خاصها شرط توقف "
+            "الدالة تنادي نفسها بلا توقف. تحتاج إلى شرط توقف "
             "كيوصل ليه البرنامج فعلاً."
         )
     if exc_type == "KeyboardInterrupt":
@@ -632,7 +632,7 @@ def run_source(
         proc = subprocess.run(
             [sys.executable, "-I", "-c", result.python_code],
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             input=stdin_text,
             timeout=timeout,
         )
@@ -713,7 +713,7 @@ def main(argv: list[str] | None = None) -> int:
             proc = subprocess.run(
                 [sys.executable, "-I", "-c", result.python_code],
                 stderr=subprocess.PIPE,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 timeout=args.timeout,
             )
         except subprocess.TimeoutExpired:

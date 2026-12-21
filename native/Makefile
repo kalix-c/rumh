@@ -1,6 +1,6 @@
 # رُمح RUMH — أمر واحد
 PREFIX ?= /usr/local
-VERSION := 2.10.0
+VERSION := 2.11.0
 DIST ?= dist
 
 .PHONY: test install release
@@ -16,7 +16,7 @@ release:
 	rm -rf $(DIST)/rumh-$(VERSION)
 	mkdir -p $(DIST)/rumh-$(VERSION)/lib/rumh $(DIST)/rumh-$(VERSION)/docs
 	cp install.sh $(DIST)/rumh-$(VERSION)/
-	cp ../README.md $(DIST)/rumh-$(VERSION)/README.md
+	cp ../README.md ../LICENSE $(DIST)/rumh-$(VERSION)/
 	cp ../docs/دروس.md ../docs/أداء.md ../docs/مرجع.md ../docs/سجل_التغييرات.md ../docs/رسالة.md ../docs/أسلوب.md ../docs/تثبيت_الصياغة.md $(DIST)/rumh-$(VERSION)/docs/
 	cp rumh.py rumhc.py rumh_runtime.h README.md \
 	   $(DIST)/rumh-$(VERSION)/lib/rumh/

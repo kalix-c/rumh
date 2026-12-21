@@ -113,7 +113,7 @@ class TestFullArabic(unittest.TestCase):
     def test_runtime_error_arabic_line(self):
         r = run_full("ضع 10 في س\nاطبع س مقسوم على 0\n")
         self.assertIn("السطر 2", r.arabic_error)
-        self.assertIn("تقسم على صفر", r.arabic_error)
+        self.assertIn("القسمة على صفر", r.arabic_error)
 
     def test_card_dict_read_and_update(self):
         src = (

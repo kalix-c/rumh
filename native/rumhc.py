@@ -374,6 +374,8 @@ class Compiler:
         if k == "keys":
             return f"rumh_card_keys({line},{self.expr(a['value'])})"
         if k == "builtin":
+            if a["name"] == "raise":
+                return f"rumh_raise({line},{self.expr(a['value'])})"
             return f"rumh_builtin({line},{cstr(a['name'])},{self.expr(a['value'])})"
         if k == "index":
             return (f"rumh_index({line},{self.expr(a['container'])},"
@@ -701,7 +703,7 @@ class Compiler:
                 return f"{snd[m][0]}({line},{rest})"
         raise RumhError(
             line,
-            f"الدالة «{m}» من مكتبة «{obj}» ما مدعوماش بعد في الأصلي.",
+            f"الدالة «{m}» من مكتبة «{obj}» غير مدعومة بعد في الأصلي.",
             nd.raw)
 
     # ---------------------------------------------------------- تعليمات
@@ -1071,7 +1073,7 @@ class Compiler:
             if a["name"] in LIBS:
                 return [f"{pad}/* مكتبة {a['name']} */"]
             raise RumhError(line, f"المكتبة «{a['name']}» ما معروفةش.", nd.raw)
-        raise RumhError(line, f"التعليمة «{k}» ما مدعوماش بعد في المترجم الأصلي.",
+        raise RumhError(line, f"التعليمة «{k}» غير مدعومة بعد في المترجم الأصلي.",
                         nd.raw)
 
     def collect_function(self, name, params, body, line, is_method,
@@ -1282,7 +1284,7 @@ def main(argv=None) -> int:
     cmd += ["-o", output, c_path, "-lm", "-ldl"]
     proc = subprocess.run(
         cmd,
-        capture_output=True, text=True)
+        capture_output=True, text=True, encoding="utf-8", errors="replace")
     if proc.returncode != 0:
         print(proc.stderr, file=sys.stderr)
         return proc.returncode

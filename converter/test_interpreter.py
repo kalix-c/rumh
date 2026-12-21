@@ -206,7 +206,7 @@ class TestErrors(unittest.TestCase):
 
     def test_runtime_errors_arabic_line(self):
         result = run_rumh("ضع 10 في س\nاطبع س مقسوم على 0\n")
-        self.assertIn("تقسم على صفر", result.error.message)
+        self.assertIn("القسمة على صفر", result.error.message)
         self.assertEqual(result.error.line, 2)
         result = run_rumh("اطبع مجهول\n")
         self.assertIn("لا أعرف الاسم", result.error.message)
@@ -223,7 +223,7 @@ class TestErrors(unittest.TestCase):
             ("متغير غير معرف", "اطبع المجهول\n", 1,
              "أضف متغيراً باسم"),
             ("قسمة على صفر", "اطبع 1 مقسوم على 0\n", 1,
-             "ما يمكنش تقسم على صفر"),
+             "لا يمكن القسمة على صفر"),
             ("عنصر خارج قائمة",
              "ضع قائمة فيها 1 في ق\nاطبع العنصر 5 من ق\n", 2,
              "راجع الرقم"),
@@ -264,7 +264,7 @@ class TestErrors(unittest.TestCase):
              "غير موجودة في البطاقة"),
             ("رقم عنصر صفر",
              "ضع قائمة فيها 1 في ق\nاطبع العنصر 0 من ق\n", 2,
-             "كيبدا من 1"),
+             "يبدأ من 1"),
         ]
         self.assertEqual(len(cases), 20)
         for name, src, line, needle in cases:
@@ -313,14 +313,14 @@ class TestCli(unittest.TestCase):
         proc = subprocess.run(
             [sys.executable, os.path.join(HERE, "rumh_interpreter.py"),
              os.path.join(HERE, "examples", "example_v4.rumh")],
-            capture_output=True, text=True, timeout=30,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("RUMH", proc.stdout)
         help_proc = subprocess.run(
             [sys.executable, os.path.join(HERE, "rumh_interpreter.py"),
              "--help"],
-            capture_output=True, text=True, timeout=30,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
         )
         self.assertEqual(help_proc.returncode, 0)
         self.assertIn("رُمح", help_proc.stdout)

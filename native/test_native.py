@@ -25,12 +25,12 @@ def compile_and_run(source=None, example=None, stdin="", cwd=None, env=None):
         exe = os.path.join(tmp, "prog")
         build = subprocess.run(
             [sys.executable, os.path.join(HERE, "rumhc.py"), src, "-o", exe],
-            capture_output=True, text=True)
+            capture_output=True, text=True, encoding="utf-8", errors="replace")
         assert build.returncode == 0, build.stderr
         # بيئة فارغة إلا محرك SDL الوهمي حتى تعمل أمثلة الواجهة
         # بلا شاشة في الاختبارات وCI
         run = subprocess.run(
-            [exe], input=stdin, capture_output=True, text=True,
+            [exe], input=stdin, capture_output=True, text=True, encoding="utf-8", errors="replace",
             env=env if env is not None else
             {"SDL_VIDEODRIVER": "dummy", "SDL_AUDIODRIVER": "dummy"},
             cwd=cwd or tmp)
@@ -90,7 +90,7 @@ class TestNative(unittest.TestCase):
         r = compile_and_run(source="ضع 10 في س\nاطبع س مقسوم على 0\n")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("السطر 2", r.stderr)
-        self.assertIn("تقسم على صفر", r.stderr)
+        self.assertIn("القسمة على صفر", r.stderr)
 
 
     def test_closure_counter_factory(self):
@@ -218,9 +218,9 @@ class TestNative(unittest.TestCase):
             build = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumhc.py"), src,
                  "-o", os.path.join(tmp, "p")],
-                capture_output=True, text=True)
+                capture_output=True, text=True, encoding="utf-8", errors="replace")
             self.assertNotEqual(build.returncode, 0)
-            self.assertIn("ما مدعوماش", build.stderr)
+            self.assertIn("غير مدعومة", build.stderr)
 
     def test_modules_relative_once_and_cycle(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -237,9 +237,9 @@ class TestNative(unittest.TestCase):
             exe = os.path.join(tmp, "main")
             build = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumhc.py"), src,
-                 "-o", exe], capture_output=True, text=True)
+                 "-o", exe], capture_output=True, text=True, encoding="utf-8", errors="replace")
             self.assertEqual(build.returncode, 0, build.stderr)
-            run = subprocess.run([exe], capture_output=True, text=True,
+            run = subprocess.run([exe], capture_output=True, text=True, encoding="utf-8", errors="replace",
                                  env={}, cwd=tmp)
             self.assertEqual(run.stdout, "42\n")
             with open(os.path.join(tmp, "a.rumh"), "w", encoding="utf-8") as fh:
@@ -249,7 +249,7 @@ class TestNative(unittest.TestCase):
             build = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumhc.py"),
                  os.path.join(tmp, "a.rumh"), "-o", os.path.join(tmp, "a")],
-                capture_output=True, text=True)
+                capture_output=True, text=True, encoding="utf-8", errors="replace")
             self.assertNotEqual(build.returncode, 0)
             self.assertIn("استيراد دائري", build.stderr)
 
@@ -275,18 +275,18 @@ class TestNative(unittest.TestCase):
             build = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumh.py"),
                  "build", src, "-o", exe],
-                capture_output=True, text=True)
+                capture_output=True, text=True, encoding="utf-8", errors="replace")
             self.assertEqual(build.returncode, 0, build.stderr)
-            run = subprocess.run([exe], capture_output=True, text=True,
+            run = subprocess.run([exe], capture_output=True, text=True, encoding="utf-8", errors="replace",
                                  env={}, cwd=tmp)
             self.assertEqual(run.stdout, "سلام من رُمح\n")
             run2 = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumh.py"), "run", src],
-                capture_output=True, text=True, cwd=tmp)
+                capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=tmp)
             self.assertEqual(run2.stdout, "سلام من رُمح\n")
             ver = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumh.py"), "version"],
-                capture_output=True, text=True)
+                capture_output=True, text=True, encoding="utf-8", errors="replace")
             self.assertIn("رُمح RUMH", ver.stdout)
 
     def test_bot_example_compiles_and_needs_token(self):
@@ -295,9 +295,9 @@ class TestNative(unittest.TestCase):
             build = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumh.py"), "build",
                  os.path.join(HERE, "examples", "bot-native.rumh"),
-                 "-o", exe], capture_output=True, text=True)
+                 "-o", exe], capture_output=True, text=True, encoding="utf-8", errors="replace")
             self.assertEqual(build.returncode, 0, build.stderr)
-            run = subprocess.run([exe], capture_output=True, text=True,
+            run = subprocess.run([exe], capture_output=True, text=True, encoding="utf-8", errors="replace",
                                  env={}, cwd=tmp, timeout=10)
             self.assertEqual(run.returncode, 0, run.stderr)
             self.assertIn("RUMH_BOT_TOKEN", run.stdout)
@@ -312,7 +312,7 @@ class TestNative(unittest.TestCase):
                 [sys.executable, os.path.join(HERE, "rumhc.py"), src,
                  "-o", exe], check=True, capture_output=True)
             ldd = subprocess.run(["ldd", exe], capture_output=True,
-                                 text=True).stdout.lower()
+                                 text=True, encoding="utf-8", errors="replace").stdout.lower()
             self.assertNotIn("python", ldd)
 
     def test_http_server_native(self):
@@ -334,10 +334,10 @@ class TestNative(unittest.TestCase):
             exe = os.path.join(tmp, "web")
             build = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumhc.py"), src,
-                 "-o", exe], capture_output=True, text=True)
+                 "-o", exe], capture_output=True, text=True, encoding="utf-8", errors="replace")
             self.assertEqual(build.returncode, 0, build.stderr)
             proc = subprocess.Popen([exe], stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE, text=True,
+                                    stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
                                     env={}, cwd=tmp)
             try:
                 import time as _t
@@ -393,7 +393,7 @@ class TestNative(unittest.TestCase):
             input=("ضع 5 في العدد\nالعدد مضروب في 3\n"
                    "إذا العدد أكبر من 3 إذن\nاطبع «كبير»\n"
                    "نهاية الشرط\nاطبع العدد\nاخرج\n"),
-            capture_output=True, text=True, timeout=30)
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("رُمح>", proc.stdout)
         self.assertIn("15", proc.stdout)
@@ -415,10 +415,10 @@ class TestNative(unittest.TestCase):
             exe = os.path.join(tmp, "web")
             build = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumhc.py"), src, "-o", exe],
-                capture_output=True, text=True)
+                capture_output=True, text=True, encoding="utf-8", errors="replace")
             self.assertEqual(build.returncode, 0, build.stderr)
             proc = subprocess.Popen([exe], stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE, text=True,
+                                    stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
                                     env={}, cwd=tmp)
             try:
                 import time as _t, urllib.parse
@@ -456,9 +456,9 @@ class TestNative(unittest.TestCase):
             exe = os.path.join(tmp, "p")
             subprocess.run([sys.executable, os.path.join(HERE, "rumhc.py"),
                             path, "-o", exe], check=True,
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
             r = subprocess.run([exe, "سلام"], capture_output=True,
-                               text=True, env={})
+                               text=True, encoding="utf-8", errors="replace", env={})
         self.assertEqual(r.stdout,
                          "CAFÉ ŒUVRE ΑΒΓ ПРИВЕТ STRASSE\n"
                          "café œuvre αβγ привет\n18\nسلام\n")
@@ -472,10 +472,10 @@ class TestNative(unittest.TestCase):
             build = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumhc.py"),
                  os.path.join(HERE, "selfhost", "محلل.rumh"), "-o", exe],
-                capture_output=True, text=True)
+                capture_output=True, text=True, encoding="utf-8", errors="replace")
             self.assertEqual(build.returncode, 0, build.stderr)
             r = subprocess.run([exe, sample], capture_output=True,
-                               text=True, env={})
+                               text=True, encoding="utf-8", errors="replace", env={})
         self.assertEqual(r.stdout.splitlines(), [
             "تعليق:ملاحظة: مثال", "كلمة:ضع", "عدد:18", "كلمة:في",
             "كلمة:العمر", "كلمة:اطبع", "نص:«راشد»", "كلمة:ثم", "عدد:1.5"])
@@ -525,10 +525,10 @@ class TestNative(unittest.TestCase):
             build = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumhc.py"),
                  os.path.join(HERE, "selfhost", "قواعد.rumh"), "-o", exe],
-                capture_output=True, text=True)
+                capture_output=True, text=True, encoding="utf-8", errors="replace")
             self.assertEqual(build.returncode, 0, build.stderr)
             r = subprocess.run([exe, sample], capture_output=True,
-                               text=True, env={})
+                               text=True, encoding="utf-8", errors="replace", env={})
             self.assertEqual(r.returncode, 0, r.stderr)
             for frag in ["ضع: العمر", "شرط: إذا",
                          "عملية: أكبر من أو يساوي", "وإلا: وإلا",
@@ -538,7 +538,7 @@ class TestNative(unittest.TestCase):
             # يحلل مصدره نفسه: كل دواله موجودة وبلا عقد تعبير شاردة
             own = os.path.join(HERE, "selfhost", "شجرة.rumh")
             r2 = subprocess.run([exe, own], capture_output=True,
-                                text=True, env={}, timeout=60)
+                                text=True, encoding="utf-8", errors="replace", env={}, timeout=60)
             self.assertEqual(r2.returncode, 0, r2.stderr)
             self.assertGreaterEqual(r2.stdout.count("\n  دالة:"), 20)
             self.assertNotIn("تعبير: تعبير", r2.stdout)
@@ -552,11 +552,11 @@ class TestNative(unittest.TestCase):
             build = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumhc.py"),
                  os.path.join(HERE, "selfhost", "منفذ.rumh"), "-o", exe],
-                capture_output=True, text=True)
+                capture_output=True, text=True, encoding="utf-8", errors="replace")
             self.assertEqual(build.returncode, 0, build.stderr)
             def run_guest(path, stdin=""):
                 return subprocess.run([exe, path], input=stdin,
-                                      capture_output=True, text=True,
+                                      capture_output=True, text=True, encoding="utf-8", errors="replace",
                                       env={}, cwd=tmp, timeout=60)
             r = run_guest(os.path.join(EXAMPLES, "example_full.arpy"))
             self.assertIn("المعدل العام 12.0", r.stdout)
@@ -617,10 +617,10 @@ class TestNative(unittest.TestCase):
             exe = os.path.join(tmp, "web")
             build = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumhc.py"), src, "-o", exe],
-                capture_output=True, text=True)
+                capture_output=True, text=True, encoding="utf-8", errors="replace")
             self.assertEqual(build.returncode, 0, build.stderr)
             proc = subprocess.Popen([exe], stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE, text=True,
+                                    stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
                                     env={}, cwd=tmp)
             try:
                 import urllib.parse
@@ -660,7 +660,7 @@ class TestNative(unittest.TestCase):
                 [sys.executable, os.path.join(HERE, "rumhc.py"),
                  os.path.join(HERE, "selfhost", "مترجم.rumh"),
                  "-o", mutarjim],
-                capture_output=True, text=True)
+                capture_output=True, text=True, encoding="utf-8", errors="replace")
             self.assertEqual(build.returncode, 0, build.stderr)
             runtime = os.path.join(HERE, "rumh_runtime.h")
 
@@ -669,17 +669,17 @@ class TestNative(unittest.TestCase):
                 exe = os.path.join(tmp, "out")
                 gen = subprocess.run(
                     [mutarjim, src_path, c_path, runtime],
-                    capture_output=True, text=True, env={}, cwd=tmp,
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", env={}, cwd=tmp,
                     timeout=120)
                 self.assertEqual(gen.returncode, 0, gen.stderr)
                 self.assertIn("C مولّد بمترجم رُمح نفسه", gen.stdout)
                 cc = subprocess.run(
                     ["cc", "-O2", "-std=gnu11", "-o", exe, c_path,
                      "-lm", "-ldl"],
-                    capture_output=True, text=True)
+                    capture_output=True, text=True, encoding="utf-8", errors="replace")
                 self.assertEqual(cc.returncode, 0, cc.stderr)
                 return subprocess.run(
-                    [exe], input=stdin, capture_output=True, text=True,
+                    [exe], input=stdin, capture_output=True, text=True, encoding="utf-8", errors="replace",
                     env={}, cwd=tmp, timeout=60)
 
             r = rumh_compile_and_run(
@@ -715,20 +715,20 @@ class TestNative(unittest.TestCase):
                 [sys.executable, os.path.join(HERE, "rumhc.py"),
                  os.path.join(HERE, "selfhost", "مترجم.rumh"),
                  "-o", stage1],
-                capture_output=True, text=True)
+                capture_output=True, text=True, encoding="utf-8", errors="replace")
             self.assertEqual(build.returncode, 0, build.stderr)
             runtime = os.path.join(HERE, "rumh_runtime.h")
             compiler_src = os.path.join(HERE, "selfhost", "مترجم.rumh")
             stage2_c = os.path.join(tmp, "mutarjim2.c")
             gen = subprocess.run(
                 [stage1, compiler_src, stage2_c, runtime],
-                capture_output=True, text=True, env={}, cwd=tmp, timeout=300)
+                capture_output=True, text=True, encoding="utf-8", errors="replace", env={}, cwd=tmp, timeout=300)
             self.assertEqual(gen.returncode, 0, gen.stderr)
             stage2 = os.path.join(tmp, "mutarjim2")
             cc = subprocess.run(
                 ["cc", "-O2", "-std=gnu11", "-o", stage2, stage2_c,
                  "-lm", "-ldl"],
-                capture_output=True, text=True)
+                capture_output=True, text=True, encoding="utf-8", errors="replace")
             self.assertEqual(cc.returncode, 0, cc.stderr)
             fact = os.path.join(tmp, "fact.rumh")
             open(fact, "w", encoding="utf-8").write(
@@ -739,22 +739,22 @@ class TestNative(unittest.TestCase):
             fact_c = os.path.join(tmp, "fact.c")
             gen = subprocess.run(
                 [stage2, fact, fact_c, runtime],
-                capture_output=True, text=True, env={}, cwd=tmp, timeout=300)
+                capture_output=True, text=True, encoding="utf-8", errors="replace", env={}, cwd=tmp, timeout=300)
             self.assertEqual(gen.returncode, 0, gen.stderr)
             fact_exe = os.path.join(tmp, "fact")
             cc = subprocess.run(
                 ["cc", "-O2", "-std=gnu11", "-o", fact_exe, fact_c,
                  "-lm", "-ldl"],
-                capture_output=True, text=True)
+                capture_output=True, text=True, encoding="utf-8", errors="replace")
             self.assertEqual(cc.returncode, 0, cc.stderr)
             r = subprocess.run(
-                [fact_exe], capture_output=True, text=True,
+                [fact_exe], capture_output=True, text=True, encoding="utf-8", errors="replace",
                 env={}, cwd=tmp, timeout=60)
             self.assertEqual(r.stdout, "3628800\n")
             stage3_c = os.path.join(tmp, "mutarjim3.c")
             gen = subprocess.run(
                 [stage2, compiler_src, stage3_c, runtime],
-                capture_output=True, text=True, env={}, cwd=tmp, timeout=300)
+                capture_output=True, text=True, encoding="utf-8", errors="replace", env={}, cwd=tmp, timeout=300)
             self.assertEqual(gen.returncode, 0, gen.stderr)
             self.assertEqual(
                 open(stage2_c, "rb").read(),
@@ -808,7 +808,7 @@ class TestNative(unittest.TestCase):
             [sys.executable, os.path.join(HERE, "rumhc.py"),
              os.path.join(HERE, "selfhost", "مترجم.rumh"),
              "-o", mutarjim],
-            capture_output=True, text=True)
+            capture_output=True, text=True, encoding="utf-8", errors="replace")
         self.assertEqual(build.returncode, 0, build.stderr)
         return mutarjim
 
@@ -822,12 +822,12 @@ class TestNative(unittest.TestCase):
         env["RUMH_STDLIB"] = os.path.join(HERE, "stdlib")
         gen = subprocess.run(
             [mutarjim, src, c_path, os.path.join(HERE, "rumh_runtime.h")],
-            capture_output=True, text=True, env=env, cwd=tmp, timeout=120)
+            capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=tmp, timeout=120)
         self.assertEqual(gen.returncode, 0, gen.stderr)
         self.assertNotIn("خطأ ترجمة", gen.stdout)
         cc = subprocess.run(
             ["cc", "-O2", "-std=gnu11", "-o", exe, c_path, "-lm", "-ldl"],
-            capture_output=True, text=True)
+            capture_output=True, text=True, encoding="utf-8", errors="replace")
         self.assertEqual(cc.returncode, 0, cc.stderr)
         return exe
 
@@ -840,17 +840,17 @@ class TestNative(unittest.TestCase):
                 mutarjim, tmp, "err",
                 "ملاحظة: برنامج خطأ\nضع 10 في العدد\nاطبع «البداية»\n"
                 "\nاطبع العدد مقسوم على 0\n")
-            r = subprocess.run([exe], capture_output=True, text=True,
+            r = subprocess.run([exe], capture_output=True, text=True, encoding="utf-8", errors="replace",
                                env={}, cwd=tmp)
             self.assertEqual(r.returncode, 1)
             self.assertIn("خطأ في السطر 5", r.stderr)
-            self.assertIn("تقسم على صفر", r.stderr)
+            self.assertIn("القسمة على صفر", r.stderr)
             exe = self._selfhost_compile(
                 mutarjim, tmp, "page",
                 "ضع صفحة عنوانها «موقعي» فيها عنوان كبير «مرحباً» "
                 "ثم فقرة «نص الصفحة» ثم زر «اضغط» في الصفحة\n"
                 "اطبع الصفحة\n")
-            r = subprocess.run([exe], capture_output=True, text=True,
+            r = subprocess.run([exe], capture_output=True, text=True, encoding="utf-8", errors="replace",
                                env={}, cwd=tmp)
             self.assertIn("<title>موقعي</title>", r.stdout)
             self.assertIn("<h1>مرحباً</h1>", r.stdout)
@@ -861,7 +861,7 @@ class TestNative(unittest.TestCase):
                 "دالة عكس_النص تأخذ النص\nأرجع «ديالي»\nنهاية الدالة\n"
                 "اطبع عكس_النص عند «abc» ثم "
                 "عكس_النص من نصوص عند «abc»\n")
-            r = subprocess.run([exe], capture_output=True, text=True,
+            r = subprocess.run([exe], capture_output=True, text=True, encoding="utf-8", errors="replace",
                                env={}, cwd=tmp)
             self.assertEqual(r.stdout, "ديالي cba\n")
 
@@ -883,7 +883,7 @@ class TestNative(unittest.TestCase):
                 "إلى نص\n"
                 "وإلا أرجع «ما تلقاش»\nنهاية الخادم\n")
             proc = subprocess.Popen([exe], stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE, text=True,
+                                    stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
                                     env={}, cwd=tmp)
             try:
                 body = None
@@ -923,21 +923,21 @@ class TestNative(unittest.TestCase):
             build = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumh.py"),
                  "build", src, "-o", exe],
-                capture_output=True, text=True, env=env, cwd=tmp,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=tmp,
                 timeout=300)
             self.assertEqual(build.returncode, 0, build.stderr)
-            self.assertNotIn("كنرجع", build.stderr)
+            self.assertNotIn("أرجع إلى rumhc", build.stderr)
             cached = [f for f in os.listdir(cache)
                       if f.startswith("mutarjim-")]
             self.assertEqual(len(cached), 1)
-            r = subprocess.run([exe], capture_output=True, text=True,
+            r = subprocess.run([exe], capture_output=True, text=True, encoding="utf-8", errors="replace",
                                env={}, cwd=tmp)
             self.assertEqual(r.stdout, "cba\n")
             # تشغيل ثانٍ يستعمل الكاش
             build2 = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumh.py"),
                  "run", src],
-                capture_output=True, text=True, env=env, cwd=tmp,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=tmp,
                 timeout=300)
             self.assertEqual(build2.stdout, "cba\n")
             # كاش مستحيل: رجوع واضح لـrumhc ونجاح البناء
@@ -946,11 +946,11 @@ class TestNative(unittest.TestCase):
             build3 = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumh.py"),
                  "build", src, "-o", exe2],
-                capture_output=True, text=True, env=env_bad, cwd=tmp,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", env=env_bad, cwd=tmp,
                 timeout=300)
             self.assertEqual(build3.returncode, 0, build3.stderr)
-            self.assertIn("كنرجع لـrumhc", build3.stderr)
-            r = subprocess.run([exe2], capture_output=True, text=True,
+            self.assertIn("أرجع إلى rumhc", build3.stderr)
+            r = subprocess.run([exe2], capture_output=True, text=True, encoding="utf-8", errors="replace",
                                env={}, cwd=tmp)
             self.assertEqual(r.stdout, "cba\n")
 
@@ -981,7 +981,7 @@ class TestNative(unittest.TestCase):
                     fh.write(source)
                 gen = subprocess.run(
                     [mutarjim, src, os.path.join(tmp, f"broken{i}.c")],
-                    capture_output=True, text=True, cwd=tmp, timeout=60)
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=tmp, timeout=60)
                 self.assertNotEqual(gen.returncode, 0, source)
                 self.assertIn("خطأ في السطر", gen.stdout, source)
                 self.assertIn(needle, gen.stdout, source)
@@ -990,13 +990,13 @@ class TestNative(unittest.TestCase):
                 mutarjim, tmp, "good",
                 "ضع 5 في العمر\nإذا العمر أكبر من 3 إذن\n"
                 "اطبع «كبير»\nنهاية الشرط\n")
-            r = subprocess.run([exe], capture_output=True, text=True,
+            r = subprocess.run([exe], capture_output=True, text=True, encoding="utf-8", errors="replace",
                                env={}, cwd=tmp)
             self.assertEqual(r.stdout, "كبير\n")
             # أنهِ برمز يخرج بالرمز نفسه
             exe = self._selfhost_compile(
                 mutarjim, tmp, "exitcode", "اطبع «قبل»\nأنهِ برمز 3\n")
-            r = subprocess.run([exe], capture_output=True, text=True,
+            r = subprocess.run([exe], capture_output=True, text=True, encoding="utf-8", errors="replace",
                                env={}, cwd=tmp)
             self.assertEqual(r.returncode, 3)
             self.assertEqual(r.stdout, "قبل\n")
@@ -1020,7 +1020,7 @@ class TestNative(unittest.TestCase):
                 fmt = subprocess.run(
                     [sys.executable, os.path.join(HERE, "rumh.py"),
                      "format", src],
-                    capture_output=True, text=True, env=env, cwd=tmp,
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=tmp,
                     timeout=300)
                 self.assertEqual(fmt.returncode, 0, fmt.stderr)
                 with open(src, encoding="utf-8") as fh:
@@ -1035,17 +1035,17 @@ class TestNative(unittest.TestCase):
             fmt = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumh.py"),
                  "format", own_path],
-                capture_output=True, text=True, env=env, cwd=tmp,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=tmp,
                 timeout=300)
             self.assertEqual(fmt.returncode, 0, fmt.stderr)
             exe = os.path.join(tmp, "munassiq")
             build = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumhc.py"),
                  own_path, "-o", exe],
-                capture_output=True, text=True)
+                capture_output=True, text=True, encoding="utf-8", errors="replace")
             self.assertEqual(build.returncode, 0, build.stderr)
             out = subprocess.run([exe, src], capture_output=True,
-                                 text=True, env={}, cwd=tmp)
+                                 text=True, encoding="utf-8", errors="replace", env={}, cwd=tmp)
             self.assertEqual(out.stdout, expected + "\n")
 
     def test_linter_rumh_warnings(self):
@@ -1062,7 +1062,7 @@ class TestNative(unittest.TestCase):
             chk = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumh.py"),
                  "check", src],
-                capture_output=True, text=True, env=env, cwd=tmp,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=tmp,
                 timeout=300)
             self.assertEqual(chk.returncode, 1, chk.stdout + chk.stderr)
             self.assertIn("تحذير في السطر 2", chk.stdout)
@@ -1077,7 +1077,7 @@ class TestNative(unittest.TestCase):
             chk = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumh.py"),
                  "check", clean],
-                capture_output=True, text=True, env=env, cwd=tmp,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=tmp,
                 timeout=300)
             self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
             self.assertIn("لا يوجد أي تحذير", chk.stdout)
@@ -1087,7 +1087,7 @@ class TestNative(unittest.TestCase):
             chk = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumh.py"),
                  "check", broken],
-                capture_output=True, text=True, env=env, cwd=tmp,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=tmp,
                 timeout=300)
             self.assertEqual(chk.returncode, 2)
             self.assertIn("نهاية", chk.stdout)
@@ -1108,7 +1108,7 @@ class TestNative(unittest.TestCase):
             run = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumh.py"),
                  "test", tests_dir],
-                capture_output=True, text=True, env=env, cwd=tmp,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=tmp,
                 timeout=300)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertIn("✓ اختبار_ناجح.rumh", run.stdout)
@@ -1121,7 +1121,7 @@ class TestNative(unittest.TestCase):
             run = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumh.py"),
                  "test", tests_dir],
-                capture_output=True, text=True, env=env, cwd=tmp,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=tmp,
                 timeout=300)
             self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
             self.assertIn("✗ اختبار_فاشل.rumh", run.stdout)
@@ -1132,7 +1132,7 @@ class TestNative(unittest.TestCase):
             run = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumh.py"),
                  "test", empty],
-                capture_output=True, text=True, env=env, cwd=tmp,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=tmp,
                 timeout=300)
             self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
             self.assertIn("ما لقيت حتى اختبار", run.stdout)
@@ -1166,7 +1166,7 @@ class TestNative(unittest.TestCase):
                          "أرجع (واحد عند 0) زائد 1\nنهاية الدالة\n")
             rumh = [sys.executable, os.path.join(HERE, "rumh.py")]
             inst = subprocess.run(rumh + ["package", "install", pkg],
-                                  capture_output=True, text=True, env=env,
+                                  capture_output=True, text=True, encoding="utf-8", errors="replace", env=env,
                                   cwd=proj, timeout=120)
             self.assertEqual(inst.returncode, 0, inst.stdout + inst.stderr)
             self.assertIn("«فوق» 2.0.0", inst.stdout)
@@ -1174,7 +1174,7 @@ class TestNative(unittest.TestCase):
             self.assertTrue(os.path.isfile(os.path.join(
                 proj, ".rumh-packages", "فوق", "فوق.rumh")))
             lst = subprocess.run(rumh + ["package", "list"],
-                                 capture_output=True, text=True, env=env,
+                                 capture_output=True, text=True, encoding="utf-8", errors="replace", env=env,
                                  cwd=proj, timeout=60)
             self.assertIn("فوق 2.0.0", lst.stdout)
             self.assertIn("أساس 0.1.0", lst.stdout)
@@ -1182,12 +1182,12 @@ class TestNative(unittest.TestCase):
             with open(main, "w", encoding="utf-8") as fh:
                 fh.write("استورد ملف «فوق»\nاطبع جوج عند 0\n")
             run = subprocess.run(rumh + ["run", main],
-                                 capture_output=True, text=True, env=env,
+                                 capture_output=True, text=True, encoding="utf-8", errors="replace", env=env,
                                  cwd=proj, timeout=300)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertEqual(run.stdout.strip(), "2")
             rem = subprocess.run(rumh + ["package", "remove", "فوق"],
-                                 capture_output=True, text=True, env=env,
+                                 capture_output=True, text=True, encoding="utf-8", errors="replace", env=env,
                                  cwd=proj, timeout=60)
             self.assertEqual(rem.returncode, 0, rem.stdout + rem.stderr)
             self.assertFalse(os.path.exists(
@@ -1206,7 +1206,7 @@ class TestNative(unittest.TestCase):
             build = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumh.py"), "build",
                  src, "-o", exe, "--emit-c", c_path],
-                capture_output=True, text=True, env=env, cwd=tmp,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=tmp,
                 timeout=300)
             self.assertEqual(build.returncode, 0,
                              build.stdout + build.stderr)
@@ -1214,7 +1214,7 @@ class TestNative(unittest.TestCase):
                 c_code = fh.read()
             self.assertIn("v_int(6*7)", c_code)
             self.assertIn("v_bool(3<5)", c_code)
-            run = subprocess.run([exe], capture_output=True, text=True,
+            run = subprocess.run([exe], capture_output=True, text=True, encoding="utf-8", errors="replace",
                                  env={}, timeout=60)
             self.assertEqual(run.stdout, "50\nصغير\n")
 
@@ -1255,7 +1255,7 @@ class TestNative(unittest.TestCase):
                 [sys.executable,
                  os.path.join(HERE, "..", "converter",
                               "rumh_interpreter.py"), prog],
-                capture_output=True, text=True, cwd=tmp, timeout=120)
+                capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=tmp, timeout=120)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertEqual(run.stdout, expected)
             # rumhc + المترجم الذاتي
@@ -1264,12 +1264,12 @@ class TestNative(unittest.TestCase):
                 build = subprocess.run(
                     [sys.executable, os.path.join(HERE, "rumh.py"),
                      "build", prog, "-o", exe, flag],
-                    capture_output=True, text=True, env=env, cwd=tmp,
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=tmp,
                     timeout=300)
                 self.assertEqual(build.returncode, 0,
                                  build.stdout + build.stderr)
                 run = subprocess.run([exe], capture_output=True,
-                                     text=True, cwd=tmp, timeout=60)
+                                     text=True, encoding="utf-8", errors="replace", cwd=tmp, timeout=60)
                 self.assertEqual(run.returncode, 0,
                                  run.stdout + run.stderr)
                 self.assertEqual(run.stdout, expected, flag)
@@ -1279,12 +1279,12 @@ class TestNative(unittest.TestCase):
                 [sys.executable, os.path.join(HERE, "rumh.py"), "build",
                  os.path.join(HERE, "selfhost", "منفذ.rumh"),
                  "-o", munafidh, "--rumhc"],
-                capture_output=True, text=True, env=env, cwd=tmp,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=tmp,
                 timeout=300)
             self.assertEqual(build.returncode, 0,
                              build.stdout + build.stderr)
             run = subprocess.run([munafidh, prog], capture_output=True,
-                                 text=True, cwd=tmp, timeout=120)
+                                 text=True, encoding="utf-8", errors="replace", cwd=tmp, timeout=120)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertEqual(run.stdout, expected)
 
@@ -1389,7 +1389,7 @@ class TestNative(unittest.TestCase):
                 c_code = fh.read()
             self.assertIn("_slot_", c_code)
             run = subprocess.run([exe], input="17\n",
-                                 capture_output=True, text=True,
+                                 capture_output=True, text=True, encoding="utf-8", errors="replace",
                                  env={}, cwd=tmp, timeout=60)
             self.assertEqual(run.returncode, 0, run.stderr)
             self.assertEqual(run.stdout, expected, "selfhost")
@@ -1427,7 +1427,7 @@ class TestNative(unittest.TestCase):
                 [sys.executable,
                  os.path.join(HERE, "..", "converter",
                               "rumh_interpreter.py"), prog],
-                capture_output=True, text=True, cwd=tmp, timeout=120)
+                capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=tmp, timeout=120)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertEqual(run.stdout, expected, "interpreter")
             for flag in ("--rumhc", "--selfhost"):
@@ -1435,12 +1435,12 @@ class TestNative(unittest.TestCase):
                 build = subprocess.run(
                     [sys.executable, os.path.join(HERE, "rumh.py"),
                      "build", prog, "-o", exe, flag],
-                    capture_output=True, text=True, env=env, cwd=tmp,
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=tmp,
                     timeout=300)
                 self.assertEqual(build.returncode, 0,
                                  build.stdout + build.stderr)
                 run = subprocess.run([exe], capture_output=True,
-                                     text=True, env={}, cwd=tmp,
+                                     text=True, encoding="utf-8", errors="replace", env={}, cwd=tmp,
                                      timeout=60)
                 self.assertEqual(run.returncode, 0,
                                  run.stdout + run.stderr)
@@ -1450,12 +1450,12 @@ class TestNative(unittest.TestCase):
                 [sys.executable, os.path.join(HERE, "rumh.py"), "build",
                  os.path.join(HERE, "selfhost", "منفذ.rumh"),
                  "-o", munafidh, "--rumhc"],
-                capture_output=True, text=True, env=env, cwd=tmp,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=tmp,
                 timeout=300)
             self.assertEqual(build.returncode, 0,
                              build.stdout + build.stderr)
             run = subprocess.run([munafidh, prog], capture_output=True,
-                                 text=True, cwd=tmp, timeout=120)
+                                 text=True, encoding="utf-8", errors="replace", cwd=tmp, timeout=120)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertEqual(run.stdout, expected, "evaluator")
 
@@ -1549,7 +1549,7 @@ class TestNative(unittest.TestCase):
                 [sys.executable,
                  os.path.join(HERE, "..", "converter",
                               "rumh_interpreter.py"), prog],
-                capture_output=True, text=True, cwd=tmp, timeout=120)
+                capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=tmp, timeout=120)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertEqual(run.stdout, expected, "interpreter")
             self.assertLess(time.monotonic() - start, 1.9,
@@ -1559,13 +1559,13 @@ class TestNative(unittest.TestCase):
                 build = subprocess.run(
                     [sys.executable, os.path.join(HERE, "rumh.py"),
                      "build", prog, "-o", exe, flag],
-                    capture_output=True, text=True, env=env, cwd=tmp,
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=tmp,
                     timeout=300)
                 self.assertEqual(build.returncode, 0,
                                  build.stdout + build.stderr)
                 start = time.monotonic()
                 run = subprocess.run([exe], capture_output=True,
-                                     text=True, env={}, cwd=tmp,
+                                     text=True, encoding="utf-8", errors="replace", env={}, cwd=tmp,
                                      timeout=60)
                 elapsed = time.monotonic() - start
                 self.assertEqual(run.returncode, 0,
@@ -1577,45 +1577,45 @@ class TestNative(unittest.TestCase):
                 [sys.executable, os.path.join(HERE, "rumh.py"), "build",
                  os.path.join(HERE, "selfhost", "منفذ.rumh"),
                  "-o", munafidh, "--rumhc"],
-                capture_output=True, text=True, env=env, cwd=tmp,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=tmp,
                 timeout=300)
             self.assertEqual(build.returncode, 0,
                              build.stdout + build.stderr)
             run = subprocess.run([munafidh, prog], capture_output=True,
-                                 text=True, cwd=tmp, timeout=120)
+                                 text=True, encoding="utf-8", errors="replace", cwd=tmp, timeout=120)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertEqual(run.stdout, expected, "evaluator")
 
     def test_release_tarball_install_and_run(self):
-        # make release ينتج rumh-2.10.0.tar.gz؛ استخراج وتثبيت في
+        # make release ينتج rumh-2.11.0.tar.gz؛ استخراج وتثبيت في
         # PREFIX مؤقت وبناء مثال بالمثبّت نفسه (مترجم ذاتي افتراضياً)
         with tempfile.TemporaryDirectory() as tmp:
             dist = os.path.join(tmp, "dist")
             make = subprocess.run(
                 ["make", "-C", HERE, "release", f"DIST={dist}"],
-                capture_output=True, text=True, timeout=120)
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
             self.assertEqual(make.returncode, 0,
                              make.stdout + make.stderr)
-            tarball = os.path.join(dist, "rumh-2.10.0.tar.gz")
+            tarball = os.path.join(dist, "rumh-2.11.0.tar.gz")
             self.assertTrue(os.path.isfile(tarball))
             extract = os.path.join(tmp, "extract")
             os.makedirs(extract)
             untar = subprocess.run(
                 ["tar", "--no-same-owner", "-xzf", tarball, "-C", extract],
-                capture_output=True, text=True, timeout=60)
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
             self.assertEqual(untar.returncode, 0, untar.stderr)
             prefix = os.path.join(tmp, "prefix")
             install = subprocess.run(
-                [os.path.join(extract, "rumh-2.10.0", "install.sh"),
+                [os.path.join(extract, "rumh-2.11.0", "install.sh"),
                  "--prefix", prefix],
-                capture_output=True, text=True, timeout=60)
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
             self.assertEqual(install.returncode, 0,
                              install.stdout + install.stderr)
             rumh = os.path.join(prefix, "bin", "rumh")
             version = subprocess.run([rumh, "version"],
-                                     capture_output=True, text=True,
+                                     capture_output=True, text=True, encoding="utf-8", errors="replace",
                                      timeout=60)
-            self.assertEqual(version.stdout.strip(), "رُمح RUMH 2.10.0")
+            self.assertEqual(version.stdout.strip(), "رُمح RUMH 2.11.0")
             src = os.path.join(tmp, "hello.rumh")
             with open(src, "w", encoding="utf-8") as fh:
                 fh.write("دالة مربع تأخذ العدد\n"
@@ -1625,11 +1625,11 @@ class TestNative(unittest.TestCase):
             env = dict(os.environ, RUMH_CACHE=os.path.join(tmp, "cache"))
             build = subprocess.run(
                 [rumh, "build", src, "-o", exe],
-                capture_output=True, text=True, env=env, cwd=tmp,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=tmp,
                 timeout=300)
             self.assertEqual(build.returncode, 0,
                              build.stdout + build.stderr)
-            run = subprocess.run([exe], capture_output=True, text=True,
+            run = subprocess.run([exe], capture_output=True, text=True, encoding="utf-8", errors="replace",
                                  env={}, cwd=tmp, timeout=60)
             self.assertEqual(run.stdout, "مربع 9 هو 81\n")
 
@@ -1647,10 +1647,10 @@ class TestNative(unittest.TestCase):
             build = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumh.py"), "build",
                  src, "-o", exe, "--rumhc", "--static"],
-                capture_output=True, text=True, cwd=tmp, timeout=300)
+                capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=tmp, timeout=300)
             self.assertEqual(build.returncode, 0,
                              build.stdout + build.stderr)
-            run = subprocess.run([exe], capture_output=True, text=True,
+            run = subprocess.run([exe], capture_output=True, text=True, encoding="utf-8", errors="replace",
                                  env={}, timeout=60)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertEqual(run.stdout, "500500\n")
@@ -1664,7 +1664,7 @@ class TestNative(unittest.TestCase):
             [sys.executable,
              os.path.join(HERE, "..", "converter", "rumh_interpreter.py"),
              prog],
-            capture_output=True, text=True, cwd=tmp,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=tmp,
             env=dict(os.environ, **(env_extra or {})), timeout=120)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertEqual(run.stdout, expected, "interpreter")
@@ -1673,11 +1673,11 @@ class TestNative(unittest.TestCase):
             build = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumh.py"),
                  "build", prog, "-o", exe, flag],
-                capture_output=True, text=True, env=env, cwd=tmp,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=tmp,
                 timeout=300)
             self.assertEqual(build.returncode, 0,
                              build.stdout + build.stderr)
-            run = subprocess.run([exe], capture_output=True, text=True,
+            run = subprocess.run([exe], capture_output=True, text=True, encoding="utf-8", errors="replace",
                                  env=dict(env_extra or {}), cwd=tmp,
                                  timeout=60)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
@@ -1687,10 +1687,10 @@ class TestNative(unittest.TestCase):
             [sys.executable, os.path.join(HERE, "rumh.py"), "build",
              os.path.join(HERE, "selfhost", "منفذ.rumh"),
              "-o", munafidh, "--rumhc"],
-            capture_output=True, text=True, env=env, cwd=tmp, timeout=300)
+            capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=tmp, timeout=300)
         self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
         run = subprocess.run(
-            [munafidh, prog], capture_output=True, text=True, cwd=tmp,
+            [munafidh, prog], capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=tmp,
             env={**os.environ,
                  "RUMH_STDLIB": os.path.join(HERE, "stdlib"),
                  **(env_extra or {})},
@@ -1828,12 +1828,12 @@ class TestNative(unittest.TestCase):
             build = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumh.py"), "build",
                  prog, "-o", exe],
-                capture_output=True, text=True, env=env, cwd=tmp,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=tmp,
                 timeout=300)
             self.assertEqual(build.returncode, 0,
                              build.stdout + build.stderr)
             proc = subprocess.Popen([exe], stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE, text=True,
+                                    stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
                                     env={}, cwd=tmp)
             try:
                 reply = None
@@ -2352,10 +2352,10 @@ class TestNative(unittest.TestCase):
             build = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumhc.py"),
                  game, "-o", exe],
-                capture_output=True, text=True, timeout=120)
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
             self.assertEqual(build.returncode, 0, build.stderr)
             run = subprocess.run(
-                [exe], capture_output=True, text=True, timeout=60,
+                [exe], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
                 env={"SDL_VIDEODRIVER": "dummy",
                      "SDL_AUDIODRIVER": "dummy"}, cwd=tmp)
             self.assertEqual(run.returncode, 0, run.stderr)
@@ -2395,7 +2395,7 @@ class TestNative(unittest.TestCase):
                 input=(":مساعدة\nضع 7 في العدد\n"
                        "إذا العدد أكبر من 3 إذن\nاطبع «كبير»\n"
                        "نهاية الشرط\nالعدد زائد 1\nاخرج\n"),
-                capture_output=True, text=True, timeout=30,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
                 env=dict(os.environ, RUMH_HISTORY=history))
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertIn("أوامر الوضع التفاعلي", proc.stdout)
@@ -2581,7 +2581,7 @@ class TestNative(unittest.TestCase):
                  "-keyout", key, "-out", cert, "-days", "2", "-nodes",
                  "-subj", "/CN=127.0.0.1", "-addext",
                  "subjectAltName=IP:127.0.0.1"],
-                capture_output=True, text=True, timeout=60)
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
             self.assertEqual(gen.returncode, 0, gen.stderr)
             echo = socket.socket()
             echo.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -2765,7 +2765,7 @@ class TestNative(unittest.TestCase):
                     [sys.executable, os.path.join(HERE, "rumh.py"),
                      "build", prog, "-o", os.path.join(tmp, "x"),
                      "--selfhost"],
-                    capture_output=True, text=True, env=env, cwd=tmp,
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=tmp,
                     timeout=300)
                 self.assertNotEqual(build.returncode, 0, bad)
                 self.assertIn("خطأ في السطر",
@@ -2940,7 +2940,7 @@ class TestNative(unittest.TestCase):
                 [sys.executable,
                  os.path.join(HERE, "..", "converter",
                               "rumh_interpreter.py"), prog],
-                capture_output=True, text=True, cwd=tmp, timeout=60)
+                capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=tmp, timeout=60)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertEqual(run.stdout, expected, "interpreter")
             for flag in ("--rumhc", "--selfhost"):
@@ -2948,12 +2948,12 @@ class TestNative(unittest.TestCase):
                 build = subprocess.run(
                     [sys.executable, os.path.join(HERE, "rumh.py"),
                      "build", prog, "-o", exe, flag],
-                    capture_output=True, text=True, env=env, cwd=tmp,
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=tmp,
                     timeout=300)
                 self.assertEqual(build.returncode, 0,
                                  build.stdout + build.stderr)
                 run = subprocess.run([exe], capture_output=True,
-                                     text=True, env={}, cwd=tmp,
+                                     text=True, encoding="utf-8", errors="replace", env={}, cwd=tmp,
                                      timeout=60)
                 self.assertEqual(run.returncode, 0,
                                  run.stdout + run.stderr)
@@ -3070,7 +3070,7 @@ class TestNative(unittest.TestCase):
                 [sys.executable, os.path.join(HERE, "rumh.py"),
                  "build", prog, "-o", os.path.join(tmp, "x"),
                  "--selfhost"],
-                capture_output=True, text=True, env=env, cwd=tmp,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=tmp,
                 timeout=300)
             self.assertNotEqual(build.returncode, 0)
             self.assertIn("مزخرفة", build.stdout + build.stderr)
@@ -3415,6 +3415,87 @@ class TestNative(unittest.TestCase):
                                  env_extra={"RUMH_STDLIB": os.path.join(
                                      HERE, "stdlib")})
 
+    def test_grammar_qassam_2_11_all_layers(self):
+        # 2.11.0: ما دام/بين/نصف/ضعف/ربع/أول/آخر/عدد عناصر،
+        # وقسّم عددين قسمة لا تقسيم نصي صامت (ملاحظة Instinct)
+        src = ("أضف متغير باسم العداد.\nالعداد هو 0.\n"
+               "ما دام العداد أصغر من 3 إذن.\n"
+               "زد العداد بمقدار 1.\nنهاية التكرار.\n"
+               "اطبع العداد.\nاجعل العمر 15.\n"
+               "إذا العمر بين 10 و20 فاطبع «في العمر المناسب».\n"
+               "إذا العمر بين 20 و 30 فاطبع «لا يظهر».\n"
+               "اطبع نصف العمر.\nاطبع ضعف العمر.\n"
+               "اطبع ربع 100.\nالنقط هي: 12-14-28-60.\n"
+               "اطبع أول النقط.\nاطبع آخر النقط.\n"
+               "اطبع عدد عناصر النقط.\n"
+               "اطبع قسّم 999 على 3.\n"
+               "اطبع قسّم «أ-ب-ج» على «-».\n"
+               "حاول.\nاطبع قسّم «أ» على 3.\n"
+               "وإذا وقع خطأ.\nاطبع «خطأ واضح».\n"
+               "نهاية المحاولة.\n")
+        expected = ("3\nفي العمر المناسب\n7.5\n30\n25.0\n"
+                    "12\n60\n4\n333.0\n['أ', 'ب', 'ج']\n"
+                    "خطأ واضح\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "قواعد211.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(tmp, prog, expected)
+
+    def test_libraries_2_11_all_layers(self):
+        # مكتبات 2.11.0 برُمح: تقويم/تنقية/ألعاب/وسائط/ألوان/
+        # وحدات + توسعة أمان/ملفات/تعليم، نفس الناتج كل الطبقات
+        src = 'استورد ملف «تقويم».\nاستورد ملف «تنقية».\nاستورد ملف «ألعاب».\nاستورد ملف «وسائط».\nاستورد ملف «ألوان».\nاستورد ملف «وحدات».\nاستورد ملف «أمان».\nاستورد ملف «ملفات».\nاستورد ملف «تعليم».\nاطبع استدعِ فحص السنة الكبيسة عند 2028.\nاطبع استدعِ اسم الشهر العربي عند 12.\nاطبع استدعِ عدد أيام الشهر عند 2 و 2028.\nاطبع استدعِ تنسيق التاريخ بالعربية عند «2026-12-19».\nاطبع استدعِ حساب العمر من تاريخين عند «2010-06-15» و «2026-12-20».\nاطبع استدعِ إزالة المسافات الزائدة عند «  مرحبا   بالعالم  ».\nاطبع استدعِ إزالة علامات الترقيم عند «مرحبا، بالعالم!».\nاطبع استدعِ عدّ جمل النص عند «سلام. كيف حالك؟ بخير!».\nاطبع استدعِ أول كلمة في النص عند «العربية لغة جميلة».\nاطبع استدعِ آخر كلمة في النص عند «العربية لغة جميلة».\nاطبع استدعِ عكس كلمات الجملة عند «العربية لغة جميلة».\nاطبع استدعِ استخراج الأرقام من النص عند «عندي 3 كتب و12 قلماً».\nاطبع استدعِ مقارنة التخمين بالسر عند 5 و 9.\nاجعل اللوحة قائمة فيها «س» ثم «س» ثم «س» ثم «» ثم «ص» ثم «» ثم «ص» ثم «» ثم «».\nاطبع استدعِ فحص فوز اللوحة عند اللوحة و «س».\nاطبع استدعِ عدّ الخانات الفارغة عند اللوحة.\nاطبع استدعِ عرض مدة الوقت عند 125.\nاطبع استدعِ تحويل المدة إلى ثواني عند «2:05».\nاطبع استدعِ عرض حجم الملف عند 2048.\nاطبع استدعِ إيجاد ارتفاع الصورة عند 1920 و 1080 و 640.\nاجعل اللون استدعِ مكونات اللون السداسي عند «#b91c1c».\nاطبع الأحمر من اللون ثم الأخضر من اللون ثم الأزرق من اللون.\nاطبع استدعِ فحص اللون الفاتح عند «#ffffff».\nاجعل المخلوط استدعِ خلط لونين عند «#000000» و «#ffffff».\nاطبع الأحمر من المخلوط.\nاطبع استدعِ تحويل الكيلومتر إلى متر عند 3.\nاطبع استدعِ تحويل الحرارة إلى فهرنهايت عند 100.\nاطبع استدعِ فحص قوة كلمة السر عند «Abc12345!xyz».\nاطبع استدعِ إخفاء البريد عند «youssef@example.com».\nاطبع استدعِ إخفاء الرقم عند «0612345678».\nاطبع استدعِ امتداد الملف من المسار عند «دروس/سلام.rumh».\nاطبع استدعِ اسم الملف من المسار عند «دروس/سلام.rumh».\nاطبع استدعِ مجلد الملف من المسار عند «دروس/سلام.rumh».\nاطبع استدعِ عدّ أسطر النص عند «أول\\nثانٍ\\nثالث».\nاطبع استدعِ فحص الملف النصي عند «سلام.rumh».\nالنقط هي: 12-8-16-10.\nاطبع استدعِ أعلى نقطة عند النقط.\nاطبع استدعِ أدنى نقطة عند النقط.\nاطبع استدعِ عدّ الناجحين عند النقط.\nاطبع استدعِ حساب نسبة النجاح عند النقط.\nاطبع استدعِ فرز تنازلي عند النقط.\nاطبع استدعِ ملاحظة عن المعدل عند 17.\n'
+        expected = "صحيح\nديسمبر\n29\n19 ديسمبر 2026\n16\nمرحبا بالعالم\nمرحبا بالعالم\n3\nالعربية\nجميلة\nجميلة لغة العربية\n['3', '12']\nالسر أكبر\nصحيح\n4\n2:05\n125\n2 كيلوبايت\n360\n185 28 28\nصحيح\n128\n3000\n212.0\nقوية\ny***@example.com\n****5678\nrumh\nسلام.rumh\nدروس\n3\nصحيح\n16\n8\n3\n75.0\n[16, 12, 10, 8]\nعمل ممتاز، واصل\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "مكتبات211.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(
+                tmp, prog, expected,
+                env_extra={"RUMH_STDLIB": os.path.join(
+                    HERE, "stdlib")})
+
+    def test_instinct_fixes_2_11_all_layers(self):
+        # فحص Instinct لنسخة 2.10.0: sha256، أخطئ، حالات
+        # نقود/تقويم الحدية خطأ واضح لا نتيجة صامتة خاطئة
+        src = ("استعمل مكتبة التشفير.\n"
+               "اطبع sha256 من التشفير عند «abc».\n"
+               "استورد ملف «نقود».\nاستورد ملف «تقويم».\n"
+               "حاول.\n"
+               "اطبع استدعِ حساب الخصم من السعر بنسبة عند 200 و 150.\n"
+               "وإذا وقع خطأ.\nاطبع «خصم مرفوض».\nنهاية المحاولة.\n"
+               "حاول.\n"
+               "اطبع استدعِ تنسيق التاريخ بالعربية عند «2026-13-40».\n"
+               "وإذا وقع خطأ.\nاطبع «تاريخ مرفوض».\nنهاية المحاولة.\n"
+               "حاول.\nأخطئ عند «خطأ مقصود».\n"
+               "وإذا وقع خطأ.\nاطبع «أخطئ يعمل».\nنهاية المحاولة.\n")
+        expected = ("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n"
+                    "خصم مرفوض\nتاريخ مرفوض\nأخطئ يعمل\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "فحص.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(
+                tmp, prog, expected,
+                env_extra={"RUMH_STDLIB": os.path.join(
+                    HERE, "stdlib")})
+            # rumh check: اطبعه استعمال حقيقي، لا تحذير كاذب
+            chk = os.path.join(tmp, "ضمير.rumh")
+            with open(chk, "w", encoding="utf-8") as fh:
+                fh.write("اجعل الاسم «يوسف».\nاطبعه.\n")
+            run = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"),
+                 "check", chk],
+                capture_output=True, text=True,
+                encoding="utf-8", errors="replace",
+                env=dict(os.environ,
+                         RUMH_CACHE=os.path.join(tmp, "cache2")),
+                cwd=tmp, timeout=300)
+            self.assertEqual(run.returncode, 0,
+                             run.stdout + run.stderr)
+            self.assertNotIn("غير مستعمل", run.stdout)
+
     def test_ascii_quotes_syntax_error_stops(self):
         with tempfile.TemporaryDirectory() as tmp:
             prog = os.path.join(tmp, "خاطئ.rumh")
@@ -3424,11 +3505,11 @@ class TestNative(unittest.TestCase):
                          ["build", prog, "-o", os.path.join(tmp, "x")]):
                 r = subprocess.run(
                     [sys.executable, os.path.join(HERE, "rumh.py")] + args,
-                    capture_output=True, text=True, timeout=120)
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
                 self.assertNotEqual(r.returncode, 0, args)
                 self.assertNotIn("مرحبا\n", r.stdout)
                 self.assertIn("«", r.stderr)
-                self.assertNotIn("كنرجع", r.stderr)
+                self.assertNotIn("أرجع إلى rumhc", r.stderr)
 
     def test_missing_cc_arabic_error_no_traceback(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -3438,10 +3519,10 @@ class TestNative(unittest.TestCase):
             env = dict(os.environ, CC="nonexistent-cc-xyz")
             r = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumh.py"),
-                 "run", prog], capture_output=True, text=True,
+                 "run", prog], capture_output=True, text=True, encoding="utf-8", errors="replace",
                 timeout=120, env=env)
             self.assertNotEqual(r.returncode, 0)
-            self.assertIn("ما لقيتش مترجم C", r.stderr)
+            self.assertIn("لم أجد مترجم C", r.stderr)
             self.assertNotIn("Traceback", r.stderr)
 
 
@@ -3450,7 +3531,7 @@ class TestExamplesAndFuzz(unittest.TestCase):
         script = os.path.join(os.path.dirname(HERE), "examples",
                               "اختبار_الأمثلة.py")
         r = subprocess.run([sys.executable, script], capture_output=True,
-                           text=True, timeout=600)
+                           text=True, encoding="utf-8", errors="replace", timeout=600)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("كل الأمثلة ناجحة", r.stdout)
 
@@ -3474,7 +3555,7 @@ class TestExamplesAndFuzz(unittest.TestCase):
                     r = subprocess.run(
                         [sys.executable, os.path.join(HERE, "rumh.py"),
                          "check", prog],
-                        capture_output=True, text=True, timeout=60)
+                        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
                 except subprocess.TimeoutExpired:
                     self.fail(f"علّق فحص برنامج مشوّه:\n{src}")
                 out = r.stdout + r.stderr
@@ -3495,9 +3576,9 @@ class TestRelease20(unittest.TestCase):
                 exe = os.path.join(tmp, "prog")
                 build = subprocess.run(
                     [sys.executable, os.path.join(HERE, "rumhc.py"), src,
-                     "-o", exe], capture_output=True, text=True, timeout=120)
+                     "-o", exe], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
                 self.assertEqual(build.returncode, 0, build.stderr)
-                run = subprocess.run([exe], capture_output=True, text=True,
+                run = subprocess.run([exe], capture_output=True, text=True, encoding="utf-8", errors="replace",
                                      env={}, cwd=tmp, timeout=30)
                 self.assertEqual(run.stdout, expected, name)
 
@@ -3543,11 +3624,11 @@ class TestRelease20(unittest.TestCase):
             exe = os.path.join(tmp, "prog")
             build = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumhc.py"), prog,
-                 "-o", exe], capture_output=True, text=True, timeout=120)
+                 "-o", exe], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
             self.assertEqual(build.returncode, 0, build.stderr)
             env = {"PATH": "/usr/bin:/bin",
                    "RUMH_STDLIB": os.path.join(HERE, "stdlib")}
-            run = subprocess.run([exe], capture_output=True, text=True,
+            run = subprocess.run([exe], capture_output=True, text=True, encoding="utf-8", errors="replace",
                                  env=env, cwd=tmp, timeout=30)
             self.assertIn("x; echo مخترق", run.stdout)
             self.assertNotIn("\nمخترق", run.stdout)
@@ -3567,10 +3648,10 @@ class TestRelease20(unittest.TestCase):
             wexe = os.path.join(tmp, "web")
             build = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumhc.py"), web,
-                 "-o", wexe], capture_output=True, text=True, timeout=120)
+                 "-o", wexe], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
             self.assertEqual(build.returncode, 0, build.stderr)
             proc = subprocess.Popen([wexe], stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE, text=True,
+                                    stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
                                     env={}, cwd=tmp)
             try:
                 import time as _t
@@ -3610,7 +3691,7 @@ class TestRelease20(unittest.TestCase):
                 ["openssl", "req", "-x509", "-newkey", "rsa:2048",
                  "-keyout", key, "-out", cert, "-days", "1", "-nodes",
                  "-subj", "/CN=localhost"],
-                capture_output=True, text=True, timeout=60)
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
             self.assertEqual(gen.returncode, 0, gen.stderr)
             sock = socket.socket()
             sock.bind(("127.0.0.1", 0))
@@ -3626,11 +3707,11 @@ class TestRelease20(unittest.TestCase):
             exe = os.path.join(tmp, "آمن")
             build = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumhc.py"),
-                 src, "-o", exe], capture_output=True, text=True,
+                 src, "-o", exe], capture_output=True, text=True, encoding="utf-8", errors="replace",
                 timeout=120)
             self.assertEqual(build.returncode, 0, build.stderr)
             proc = subprocess.Popen([exe], stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE, text=True,
+                                    stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
                                     env={}, cwd=tmp)
             try:
                 ctx = _ssl._create_unverified_context()
@@ -3687,7 +3768,7 @@ class TestRelease20(unittest.TestCase):
             os.makedirs(proj)
             inst = subprocess.run(
                 rumh + ["package", "install", "file://" + repo],
-                capture_output=True, text=True, cwd=proj, timeout=120)
+                capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=proj, timeout=120)
             self.assertEqual(inst.returncode, 0, inst.stderr)
             self.assertTrue(os.path.isfile(os.path.join(
                 proj, ".rumh-packages", "تجربة", "تجربة.rumh")))
@@ -3695,12 +3776,12 @@ class TestRelease20(unittest.TestCase):
             with open(prog, "w", encoding="utf-8") as fh:
                 fh.write("استورد ملف «تجربة»\nاطبع ضعف عند 21\n")
             run = subprocess.run(rumh + ["run", prog],
-                                 capture_output=True, text=True,
+                                 capture_output=True, text=True, encoding="utf-8", errors="replace",
                                  cwd=proj, timeout=300)
             self.assertEqual(run.stdout.strip(), "42", run.stderr)
             bad = subprocess.run(
                 rumh + ["package", "install", "ext::sh -c id"],
-                capture_output=True, text=True, cwd=proj, timeout=60)
+                capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=proj, timeout=60)
             self.assertNotEqual(bad.returncode, 0)
 
     def test_debugger_scripted_session(self):
@@ -3718,7 +3799,7 @@ class TestRelease20(unittest.TestCase):
             session = subprocess.run(
                 rumh + ["debug", prog, "--break", "3"],
                 input="المتغيرات\nاطبع المجموع\nتابع\nتابع\nتابع\n",
-                capture_output=True, text=True, cwd=tmp, timeout=120)
+                capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=tmp, timeout=120)
             self.assertEqual(session.returncode, 0, session.stderr)
             self.assertIn("توقّف عند السطر 3", session.stdout)
             self.assertIn("المجموع = 0", session.stdout)

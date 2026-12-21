@@ -34,7 +34,7 @@ static void* (*p_gc_malloc_atomic)(size_t);
 static void* (*p_gc_realloc)(void*,size_t);
 static void (*p_gc_free)(void*);
 static void* (*p_gc_base)(void*);
-static int gc_state; /*0 لم تُفحص 1 خدامة 2 معطلة*/
+static int gc_state; /*0 لم تُفحص 1 تعمل 2 معطلة*/
 /* ملف تنفيذي ثابت (-static) ينهار إن فتح libgc بـdlopen (Boehm لا
    يجد مقطع بياناته)؛ نكتشفه بغياب PT_INTERP في ترويسة ELF ونتخطى
    جمع القمامة فيه — التخصيص العادي يخدم. */
@@ -469,7 +469,7 @@ static int values_equal(Value a,Value b){
 static int value_cmp(Value a,Value b,int line){
     if(is_num(a)&&is_num(b)){ double x=as_double(a),y=as_double(b); return x<y?-1:x>y?1:0; }
     if(is_str(a)&&is_str(b)) return strcmp(str_cstr(a),str_cstr(b));
-    rumh_error(line,"لا يمكن تقارن هاد الأنواع. قارن عدداً بعدد أو نصاً بنص."); return 0;
+    rumh_error(line,"لا يمكن مقارنة هذه الأنواع. قارن عدداً بعدد أو نصاً بنص."); return 0;
 }
 /* هروب HTML لأجزاء «صفحة»: قيمة من مستخدم لا تُحقن وسماً (XSS) */
 static Value rumh_html_escape(Value v){
@@ -572,7 +572,7 @@ static int rumh_len_int(Value v,int line){
     if(is_str(v))return (int)str_cp(v);
     if(v.type==5)return v.list->len;
     if(v.type==6||v.type==7)return v.map->len;
-    rumh_error(line,"هاد القيمة ما عندهاش طول."); return 0;
+    rumh_error(line,"هذه القيمة ليس لها طول."); return 0;
 }
 static Value rumh_builtin(int line,const char* name,Value v){
     if(!strcmp(name,"len")) return v_int(rumh_len_int(v,line));
@@ -616,13 +616,13 @@ static Value rumh_index(int line,Value container,Value index){
         return container.list->items[idx-1]; }
     if(is_str(container)){ char* c=utf8_at(str_cstr(container),(int)idx-1);
         if(!c)rumh_error(line,"العنصر خارج النص."); return v_str_own(c); }
-    rumh_error(line,"هاد القيمة ما فيهاش عناصر مرقمة."); return v_nil();
+    rumh_error(line,"هذه القيمة ليس فيها عناصر مرقمة."); return v_nil();
 }
 static Value rumh_iter_item(Value it,int i,int line){
     if(it.type==5)return it.list->items[i];
     if(is_str(it)){ char* c=utf8_at(str_cstr(it),i); return v_str_own(c?c:xstrdup("")); }
     if(it.type==6||it.type==7)return v_str(it.map->keys[i]);
-    rumh_error(line,"لا يمكن تدور على هاد القيمة."); return v_nil();
+    rumh_error(line,"لا يمكن التكرار على هذه القيمة."); return v_nil();
 }
 /* دوران متسلسل على نص بمؤشر متحرك: utf8_at من البداية في كل خطوة
    يجعل «لكل حرف في نص طويل» تربيعياً (88% من وقت ترجمة المترجم
@@ -1213,20 +1213,20 @@ static Value rumh_field(Env* e,int line,const char* obj,const char* field){
         if(rumh_map_get_field(v.map,field,&t))return t;
         char buf[512]; snprintf(buf,sizeof buf,"غير موجودة معلومة «%s» هنا.",field);
         rumh_error(line,buf); }
-    rumh_error(line,"هاد القيمة ما عندهاش معلومات."); return v_nil();
+    rumh_error(line,"هذه القيمة ليس فيها معلومات."); return v_nil();
 }
 static Value rumh_field_value(int line,Value v,const char* field){
     if(v.type==6||v.type==7){ Value t;
         if(rumh_map_get_field(v.map,field,&t))return t;
         char buf[512]; snprintf(buf,sizeof buf,"غير موجودة معلومة «%s» هنا.",field);
         rumh_error(line,buf); }
-    rumh_error(line,"هاد القيمة ما عندهاش معلومات."); return v_nil(); }
+    rumh_error(line,"هذه القيمة ليس فيها معلومات."); return v_nil(); }
 static Value rumh_field_dynamic_value(int line,Value v,Value key){
     char* k=value_to_string(key);
     Value r=rumh_field_value(line,v,k); free(k); return r; }
 static void rumh_set_field_value(int line,Value v,const char* field,Value val){
     if(v.type==6||v.type==7){ rumh_map_set_field(v.map,field,val); return; }
-    rumh_error(line,"هاد القيمة ما عندهاش معلومات."); }
+    rumh_error(line,"هذه القيمة ليس فيها معلومات."); }
 static Value rumh_field_dynamic(Env* e,int line,const char* obj,Value key){
     char* k=value_to_string(key);
     Value r=rumh_field(e,line,obj,k); free(k); return r;
@@ -1234,12 +1234,12 @@ static Value rumh_field_dynamic(Env* e,int line,const char* obj,Value key){
 static void rumh_set_field(Env* e,int line,const char* obj,const char* field,Value val){
     Value v=env_get(e,obj,line);
     if(v.type==6||v.type==7){ rumh_map_set_field(v.map,field,val); return; }
-    rumh_error(line,"هاد القيمة ما عندهاش معلومات.");
+    rumh_error(line,"هذه القيمة ليس فيها معلومات.");
 }
 static void rumh_set_dynamic_value(int line,Value v,Value key,Value val){
     char* k=value_to_string(key);
     if(v.type==6||v.type==7){ rumh_map_set_field(v.map,k,val); free(k); return; }
-    free(k); rumh_error(line,"هاد القيمة ما عندهاش معلومات."); }
+    free(k); rumh_error(line,"هذه القيمة ليس فيها معلومات."); }
 static void rumh_set_dynamic(Env* e,int line,const char* obj,Value key,Value val){
     rumh_set_dynamic_value(line,env_get(e,obj,line),key,val); }
 static Value rumh_method_value(Env* e,int line,Value self,
@@ -1654,7 +1654,7 @@ static int rumh_parse_date(int line,Value v,struct tm* out,int* has_time){
     struct tm chk=*out; if(mktime(&chk)==(time_t)-1||
        chk.tm_year!=out->tm_year||chk.tm_mon!=out->tm_mon||
        chk.tm_mday!=out->tm_mday)
-        rumh_error(line,"هاد التاريخ غير موجود في التقويم.");
+        rumh_error(line,"هذا التاريخ غير موجود في التقويم.");
     *out=chk; return 1;
 }
 static Value rumh_date_now(void){ char buf[32]; time_t t=time(NULL);
@@ -1829,7 +1829,7 @@ static Value rumh_sock_connect(int line,Value host_v,Value port_v){
         close(fd); fd=-1;
     }
     freeaddrinfo(res); free(host);
-    if(fd<0)rumh_error(line,"لم أستطع نفتح الاتصال. واش الخادم خدام والمنفذ صحيح؟");
+    if(fd<0)rumh_error(line,"لم أستطع فتح الاتصال. هل الخادم يعمل والمنفذ صحيح؟");
     return v_int(fd);
 }
 static Value rumh_sock_listen(int line,Value port_v){
@@ -1842,7 +1842,7 @@ static Value rumh_sock_listen(int line,Value port_v){
     addr.sin_port=htons((unsigned short)port);
     if(bind(fd,(struct sockaddr*)&addr,sizeof addr)!=0||listen(fd,16)!=0){
         close(fd);
-        rumh_error(line,"لم أستطع نسمع على هاد المنفذ. ربما مستعمل."); }
+        rumh_error(line,"لم أستطع الاستماع على هذا المنفذ. ربما هو مستعمل."); }
     return v_int(fd);
 }
 static Value rumh_sock_accept(int line,Value srv){
@@ -2007,7 +2007,7 @@ static WsConn* ws_find(int line,Value v){
     int fd=(int)v.i;
     for(int i=0;i<WS_MAX;i++)
         if(ws_conns[i].fd==fd&&fd>0)return &ws_conns[i];
-    rumh_error(line,"هاد اتصال المقبس الحي ما مفتوحش أو تسدّ.");
+    rumh_error(line,"اتصال المقبس الحي هذا غير مفتوح أو أُغلق.");
     return NULL;
 }
 static int ws_fill(WsConn* c){
@@ -2537,7 +2537,7 @@ static int rumh_has_field(Value v,const char* field){
 static void* ffi_handles[FFI_MAX];
 static Value rumh_ffi_open(int line,Value path_v){
     if(is_static_executable())
-        rumh_error(line,"الربط ما خدامش في ملف تنفيذي ثابت: يحتاج إلى dlopen.");
+        rumh_error(line,"الربط لا يعمل في ملف تنفيذي ثابت: يحتاج إلى dlopen.");
     char* path=value_to_string(path_v);
     dlerror();
     void* h=dlopen(path,RTLD_NOW|RTLD_GLOBAL);
@@ -2554,7 +2554,7 @@ static Value rumh_ffi_open(int line,Value path_v){
 static void* ffi_lookup(int line,Value handle_v,Value name_v){
     long long id=(long long)as_double(handle_v);
     if(id<1||id>FFI_MAX||!ffi_handles[id-1])
-        rumh_error(line,"هاد مقبض المكتبة ما مفتوحش أو تسدّ.");
+        rumh_error(line,"مقبض المكتبة هذا غير مفتوح أو أُغلق.");
     char* name=value_to_string(name_v);
     dlerror();
     void* fn=dlsym(ffi_handles[id-1],name);
@@ -2776,7 +2776,7 @@ static void db_require(int line){
 static sqlite3* db_lookup(int line,Value h){
     long long id=is_num(h)?(long long)as_double(h):0;
     if(id<1||id>DB_MAX||!db_handles[id-1])
-        rumh_error(line,"هاد مقبض القاعدة ما مفتوحش أو تسدّ.");
+        rumh_error(line,"مقبض القاعدة هذا غير مفتوح أو أُغلق.");
     return db_handles[id-1];
 }
 static void db_fail(int line,sqlite3* db){
@@ -3300,7 +3300,7 @@ static void rumh_handle_client(int cli,void* ssl,Env* env,const char** paths,Rum
         } else {
             status=500; body=xstrdup("وقع خطأ في الخادم.");
         }
-    } else body=xstrdup("ما تلقاش");
+    } else body=xstrdup("غير موجود");
     const char* ctype="text/plain; charset=utf-8";
     const char* p=body; while(*p==' '||*p=='\n'||*p=='\r'||*p=='\t')p++;
     if(!strncmp(p,"<!DOCTYPE",9)||!strncmp(p,"<html",5))
@@ -3354,8 +3354,8 @@ static void rumh_serve_impl(int line,Env* env,int port,void* ssl_ctx,
         snprintf(buf,sizeof buf,"ما قدرش الخادم يفتح المنفذ %d. ربما المنفذ مستعمل.",port);
         rumh_error(line,buf);
     }
-    printf(ssl_ctx?"الخادم الآمن خدام على المنفذ %d\n"
-                  :"الخادم خدام على المنفذ %d\n",port); fflush(stdout);
+    printf(ssl_ctx?"الخادم الآمن يعمل على المنفذ %d\n"
+                  :"الخادم يعمل على المنفذ %d\n",port); fflush(stdout);
     signal(SIGCHLD,SIG_IGN); /* لا عمليات زومبي */
     for(;;){
         int cli=accept(srv,NULL,NULL);
@@ -3405,13 +3405,13 @@ static void rumh_serve_tls(int line,Env* env,Value port_v,
     char buf[1024];
     if(!cert[0]||access(cert,R_OK)!=0){
         snprintf(buf,sizeof buf,
-            "ملف شهادة الخادم الآمن «%s» ما تلقاش. تأكد من المسار، "
+            "ملف شهادة الخادم الآمن «%s» غير موجود. تأكد من المسار، "
             "أو اصنع شهادة ومفتاحاً أولاً.",cert);
         free(cert); free(key); rumh_error(line,buf);
     }
     if(!key[0]||access(key,R_OK)!=0){
         snprintf(buf,sizeof buf,
-            "ملف مفتاح الخادم الآمن «%s» ما تلقاش. تأكد من المسار، "
+            "ملف مفتاح الخادم الآمن «%s» غير موجود. تأكد من المسار، "
             "أو اصنع شهادة ومفتاحاً أولاً.",key);
         free(cert); free(key); rumh_error(line,buf);
     }
@@ -3584,7 +3584,7 @@ static int rumh_arg_int(int line,Value v,const char* what){
 /* --- الواجهة الرسومية: SDL2 بـdlopen --- */
 #define GUI_MAX 16
 typedef struct{int x,y,w,h;} GuiRect;
-static void* gui_lib; static int gui_state; /*0 لم تُفحص 1 خدامة*/
+static void* gui_lib; static int gui_state; /*0 لم تُفحص 1 تعمل*/
 static int (*p_SDL_Init)(unsigned);
 static void* (*p_SDL_CreateWindow)(const char*,int,int,int,int,unsigned);
 static void* (*p_SDL_CreateRenderer)(void*,int,unsigned);
@@ -3639,7 +3639,7 @@ static void gui_require(int line){
 static int gui_lookup(int line,Value h){
     long long id=is_num(h)?(long long)as_double(h):0;
     if(id<1||id>GUI_MAX||!gui_wins[id-1].win)
-        rumh_error(line,"هاد مقبض النافذة ما مفتوحش أو تسدّ.");
+        rumh_error(line,"مقبض النافذة هذا غير مفتوح أو أُغلق.");
     return (int)id-1;
 }
 static void gui_set_color(int line,int idx,Value color){
@@ -3754,7 +3754,7 @@ static Value rumh_gui_event(int line,Value win){
    أشكال عرض (Presentation Forms-B) للحروف العربية الأساسية
    وبعض حروف فارسية/مغاربية، مع وصل لا-ألف، وترتيب بصري
    مبسّط: مقاطع عربية/لاتينية تُعكس عند قاعدة عربية.
-   حدّ صريح: ماشي UAX#9 كاملاً (لا تضمينات متداخلة ولا
+   حدّ صريح: ليس UAX#9 كاملاً (لا تضمينات متداخلة ولا
    علامات اتجاه)، والحركات تبقى ملتصقة بحرفها بلا ضبط
    موضع دقيق، وحروف خارج الجدول تبقى كما هي. */
 /* أشكال العرض: معزول، أخير، أول، وسط */
@@ -3987,7 +3987,7 @@ static void ft_scan_fonts(const char* dir,int depth){
 static void ft_require(int line){
     if(ft_state==1) return;
     if(is_static_executable())
-        rumh_error(line,"رسم النص ما خدامش في ملف تنفيذي ثابت: يحتاج إلى dlopen ومكتبة FreeType.");
+        rumh_error(line,"رسم النص لا يعمل في ملف تنفيذي ثابت: يحتاج إلى dlopen ومكتبة FreeType.");
     ft_lib=dlopen("libfreetype.so.6",RTLD_NOW);
     if(!ft_lib)
         rumh_error(line,"رسم النص يحتاج إلى مكتبة FreeType (libfreetype.so.6) ولم نجدها في هذا الجهاز.");
@@ -4304,7 +4304,7 @@ static unsigned long (*p_z_crc32)(unsigned long,const unsigned char*,
 static void png_require_zlib(int line){
     if(png_zlib_state==1) return;
     if(is_static_executable())
-        rumh_error(line,"PNG ما خدامش في ملف تنفيذي ثابت: يحتاج إلى dlopen ومكتبة zlib.");
+        rumh_error(line,"PNG لا يعمل في ملف تنفيذي ثابت: يحتاج إلى dlopen ومكتبة zlib.");
     png_zlib=dlopen("libz.so.1",RTLD_NOW);
     if(!png_zlib) png_zlib=dlopen("libz.so",RTLD_NOW);
     if(!png_zlib)
@@ -4327,7 +4327,7 @@ static Value img_read_png(int line,unsigned char* buf,size_t len){
     png_require_zlib(line);
     static const unsigned char sig[8]={137,80,78,71,13,10,26,10};
     if(len<8||memcmp(buf,sig,8))
-        rumh_error(line,"هاد الملف ما شي PNG صالح (التوقيع غلط).");
+        rumh_error(line,"هذا الملف ليس PNG صالحاً (التوقيع خاطئ).");
     long w=0,h=0; int depth=0,ctype=-1,interlace=0,have_ihdr=0;
     unsigned char palette[256][3]; int palette_n=0;
     unsigned char* idat=NULL; size_t idat_len=0,idat_cap=0;
@@ -4498,7 +4498,7 @@ static void jpeg_quiet(void* cinfo,int level){ (void)cinfo; (void)level; }
 static void jpeg_require_lib(int line){
     if(jpeg_lib_state==1) return;
     if(is_static_executable())
-        rumh_error(line,"JPEG ما خدامش في ملف تنفيذي ثابت: يحتاج إلى dlopen ومكتبة libjpeg.");
+        rumh_error(line,"JPEG لا يعمل في ملف تنفيذي ثابت: يحتاج إلى dlopen ومكتبة libjpeg.");
     const char* names[]={"libjpeg.so.8","libjpeg.so.62","libjpeg.so.7",
                          "libjpeg.so",NULL};
     for(int i=0;names[i]&&!jpeg_lib;i++)
@@ -4548,7 +4548,7 @@ static Value img_read_jpeg(int line,unsigned char* buf,size_t len){
     if(setjmp(jpeg_jb)){
         p_jpeg_destroy(cinfo);
         free(row); free(cinfo); free(err);
-        rumh_error(line,"هاد الملف ما شي JPEG صالح أو مقطوع: لم أستطع نفكّو.");
+        rumh_error(line,"هذا الملف ليس JPEG صالحاً أو هو مقطوع: لم أستطع فكّه.");
         return v_nil();
     }
     p_jpeg_mem_src(cinfo,buf,(unsigned long)len);
@@ -4636,7 +4636,7 @@ static Value rumh_audio_info(int line,Value path_v){
     free(path);
     if(len<44||memcmp(buf,"RIFF",4)||memcmp(buf+8,"WAVE",4)){
         free(buf);
-        rumh_error(line,"هاد الملف ما شي WAV صالح."); }
+        rumh_error(line,"هذا الملف ليس WAV صالحاً."); }
     unsigned channels=0,bits=0; unsigned long rate=0;
     unsigned long data_size=0; int have_fmt=0,have_data=0;
     size_t pos=12;
@@ -4678,7 +4678,7 @@ static void (*p_SDL_CloseAudioDevice)(unsigned);
 static void aud_require(int line){
     if(aud_state==1) return;
     if(is_static_executable())
-        rumh_error(line,"تشغيل الصوت ما خدامش في ملف تنفيذي ثابت: يحتاج إلى dlopen ومكتبة SDL2.");
+        rumh_error(line,"تشغيل الصوت لا يعمل في ملف تنفيذي ثابت: يحتاج إلى dlopen ومكتبة SDL2.");
     if(!gui_lib) gui_lib=dlopen("libSDL2-2.0.so.0",RTLD_NOW);
     if(!gui_lib)
         rumh_error(line,"ما لقيناش مكتبة SDL2 (libSDL2-2.0.so.0) اللازمة لتشغيل الصوت في هذا الجهاز.");
@@ -4734,7 +4734,7 @@ static Value rumh_audio_play(int line,Value path_v){
     size_t len; unsigned char* buf=img_read_all(line,path,&len);
     free(path);
     if(len<44||memcmp(buf,"RIFF",4)||memcmp(buf+8,"WAVE",4)){
-        free(buf); rumh_error(line,"هاد الملف ما شي WAV صالح."); }
+        free(buf); rumh_error(line,"هذا الملف ليس WAV صالحاً."); }
     unsigned format=0,channels=0,bits=0; unsigned long rate=0;
     const unsigned char* data=NULL; unsigned long data_size=0;
     size_t pos=12;

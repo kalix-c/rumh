@@ -247,7 +247,7 @@ class TestErrors(unittest.TestCase):
              "قارن عدداً بعدد أو نصاً بنص"),
             ("ملف غير موجود",
              "اطبع محتوى ملف «لا-يوجد-أبدا.txt»\n", 1,
-             "الملف ما تلقاش"),
+             "الملف غير موجود"),
             ("استيراد مفقود", "استورد ملف «لا-يوجد.rumh»\n", 1,
              "تأكد من الاسم والمسار"),
             ("مكتبة مجهولة", "استعمل مكتبة الوهم\n", 1,
@@ -361,7 +361,7 @@ class TestServerNamespaceStdlib(unittest.TestCase):
             f"خادم على المنفذ {port}\n"
             "عند طلب «/» أرجع صفحة عنوانها «موقعي» فيها "
             "عنوان كبير «مرحباً»\n"
-            "عند طلب «/api» أرجع حوّل بطاقة فيها الحالة «خدام» إلى نص\n"
+            "عند طلب «/api» أرجع حوّل بطاقة فيها الحالة «يعمل» إلى نص\n"
             "وإلا أرجع «ما تلقاش»\n"
             "نهاية الخادم\n")
         thread = threading.Thread(target=interp.run, args=(src,),
@@ -383,7 +383,7 @@ class TestServerNamespaceStdlib(unittest.TestCase):
             self.assertIn("مرحباً", home)
             with urllib.request.urlopen(
                     f"http://127.0.0.1:{port}/api", timeout=2) as resp:
-                self.assertIn("خدام", resp.read().decode())
+                self.assertIn("يعمل", resp.read().decode())
             with self.assertRaises(urllib.error.HTTPError) as ctx:
                 urllib.request.urlopen(
                     f"http://127.0.0.1:{port}/nope", timeout=2)

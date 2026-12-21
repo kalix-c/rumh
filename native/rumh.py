@@ -323,7 +323,7 @@ def _normalize_package_source(source: str):
         return ("git", src)
     if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", src):
         raise ValueError(
-            f"مصدر الحزمة مرفوض: «{src}» ماشي مجلداً ولا رابط git "
+            f"مصدر الحزمة مرفوض: «{src}» ليس مجلداً ولا رابط git "
             "معروفاً.")
     if os.path.isdir(src):
         return ("local", os.path.abspath(src))

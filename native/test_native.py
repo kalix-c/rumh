@@ -327,7 +327,7 @@ class TestNative(unittest.TestCase):
                     f"خادم على المنفذ {port}\n"
                     "عند طلب «/» أرجع صفحة عنوانها «موقعي» فيها "
                     "عنوان كبير «مرحباً من رُمح»\n"
-                    "عند طلب «/api» أرجع حوّل بطاقة فيها الحالة «خدام» "
+                    "عند طلب «/api» أرجع حوّل بطاقة فيها الحالة «يعمل» "
                     "إلى نص\n"
                     "وإلا أرجع «ما تلقاش»\n"
                     "نهاية الخادم\n")
@@ -360,7 +360,7 @@ class TestNative(unittest.TestCase):
                         f"http://127.0.0.1:{port}/api", timeout=2) as resp:
                     self.assertEqual(resp.headers.get_content_type(),
                                      "application/json")
-                    self.assertIn("خدام", resp.read().decode())
+                    self.assertIn("يعمل", resp.read().decode())
                 with self.assertRaises(urllib.error.HTTPError) as ctx:
                     urllib.request.urlopen(
                         f"http://127.0.0.1:{port}/nope", timeout=2)
@@ -879,7 +879,7 @@ class TestNative(unittest.TestCase):
                 f"خادم على المنفذ {port}\n"
                 "عند طلب «/» أرجع صفحة عنوانها «موقعي» فيها "
                 "عنوان كبير «مرحباً من رُمح» ثم فقرة «خادم ذاتي»\n"
-                "عند طلب «/api» أرجع حوّل بطاقة فيها الحالة «خدام» "
+                "عند طلب «/api» أرجع حوّل بطاقة فيها الحالة «يعمل» "
                 "إلى نص\n"
                 "وإلا أرجع «ما تلقاش»\nنهاية الخادم\n")
             proc = subprocess.Popen([exe], stdout=subprocess.PIPE,
@@ -900,7 +900,7 @@ class TestNative(unittest.TestCase):
                 self.assertIn("مرحباً من رُمح", body)
                 with urllib.request.urlopen(
                         f"http://127.0.0.1:{port}/api", timeout=2) as resp:
-                    self.assertIn("خدام", resp.read().decode("utf-8"))
+                    self.assertIn("يعمل", resp.read().decode("utf-8"))
                 with self.assertRaises(urllib.error.HTTPError) as ctx:
                     urllib.request.urlopen(
                         f"http://127.0.0.1:{port}/nope", timeout=2)
@@ -1587,7 +1587,7 @@ class TestNative(unittest.TestCase):
             self.assertEqual(run.stdout, expected, "evaluator")
 
     def test_release_tarball_install_and_run(self):
-        # make release ينتج rumh-2.11.0.tar.gz؛ استخراج وتثبيت في
+        # make release ينتج rumh-2.12.0.tar.gz؛ استخراج وتثبيت في
         # PREFIX مؤقت وبناء مثال بالمثبّت نفسه (مترجم ذاتي افتراضياً)
         with tempfile.TemporaryDirectory() as tmp:
             dist = os.path.join(tmp, "dist")
@@ -1596,7 +1596,7 @@ class TestNative(unittest.TestCase):
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
             self.assertEqual(make.returncode, 0,
                              make.stdout + make.stderr)
-            tarball = os.path.join(dist, "rumh-2.11.0.tar.gz")
+            tarball = os.path.join(dist, "rumh-2.12.0.tar.gz")
             self.assertTrue(os.path.isfile(tarball))
             extract = os.path.join(tmp, "extract")
             os.makedirs(extract)
@@ -1606,7 +1606,7 @@ class TestNative(unittest.TestCase):
             self.assertEqual(untar.returncode, 0, untar.stderr)
             prefix = os.path.join(tmp, "prefix")
             install = subprocess.run(
-                [os.path.join(extract, "rumh-2.11.0", "install.sh"),
+                [os.path.join(extract, "rumh-2.12.0", "install.sh"),
                  "--prefix", prefix],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
             self.assertEqual(install.returncode, 0,
@@ -1615,7 +1615,7 @@ class TestNative(unittest.TestCase):
             version = subprocess.run([rumh, "version"],
                                      capture_output=True, text=True, encoding="utf-8", errors="replace",
                                      timeout=60)
-            self.assertEqual(version.stdout.strip(), "رُمح RUMH 2.11.0")
+            self.assertEqual(version.stdout.strip(), "رُمح RUMH 2.12.0")
             src = os.path.join(tmp, "hello.rumh")
             with open(src, "w", encoding="utf-8") as fh:
                 fh.write("دالة مربع تأخذ العدد\n"
@@ -3495,6 +3495,38 @@ class TestNative(unittest.TestCase):
             self.assertEqual(run.returncode, 0,
                              run.stdout + run.stderr)
             self.assertNotIn("غير مستعمل", run.stdout)
+
+    def test_grammar_libraries_2_12_all_layers(self):
+        # 2.12.0: عندما/صفات/ثلث/مربع/مكعب/حروف + صحة/فاتورة/خرائط
+        src = ("استورد ملف «صحة».\nاستورد ملف «فاتورة».\n"
+               "استورد ملف «خرائط».\n"
+               "أضف متغير باسم العدد.\nالعدد هو 12.\n"
+               "عندما العدد زوجي فاطبع «زوجي».\n"
+               "إذا العدد موجب فاطبع «موجب».\n"
+               "إذا العدد فردي فاطبع «لا يظهر».\n"
+               "اطبع ثلث العدد.\nاطبع مربع العدد.\n"
+               "اطبع مكعب 2.\nالاسم هو «يوسف».\n"
+               "اطبع عدد حروف الاسم.\n"
+               "اطبع أول حرف من الاسم.\n"
+               "اطبع آخر حرف من الاسم.\n"
+               "أضف قائمة باسم الأسماء.\n"
+               "إذا الأسماء فارغة فاطبع «فارغة».\n"
+               "بالإضافة إلى ذلك، اطبع «تم».\n"
+               "اطبع استدعِ تصنيف مؤشر كتلة الجسم عند 23.\n"
+               "اطبع استدعِ حساب مجموع الفاتورة الكلي عند 100 و 15 و 10.\n"
+               "اطبع استدعِ حساب المسافة بين نقطتين عند 0 و 0 و 3 و 4.\n"
+               "اطبع استدعِ تحديد الاتجاه التقريبي بين نقطتين عند 0 و 0 و 3 و 4.\n")
+        expected = ("زوجي\nموجب\n4.0\n144\n8\n4\nي\nف\n"
+                    "فارغة\nتم\nوزن طبيعي\n103.5\n5.0\n"
+                    "شمال شرقي\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "قواعد212.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(
+                tmp, prog, expected,
+                env_extra={"RUMH_STDLIB": os.path.join(
+                    HERE, "stdlib")})
 
     def test_ascii_quotes_syntax_error_stops(self):
         with tempfile.TemporaryDirectory() as tmp:

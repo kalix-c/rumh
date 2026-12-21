@@ -1127,7 +1127,7 @@ class Compiler:
                     return cand
         raise RumhError(
             nd.line,
-            f"الملف المستورد «{path}» ما تلقاش. تأكد من الاسم والمسار.",
+            f"الملف المستورد «{path}» غير موجود. تأكد من الاسم والمسار.",
             nd.raw)
 
     def _rename_module(self, stmts, alias):

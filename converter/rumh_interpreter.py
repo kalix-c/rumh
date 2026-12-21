@@ -33,7 +33,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
-__version__ = "2.11.0"
+__version__ = "2.12.0"
 
 # ---------------------------------------------------------------- التطبيع
 _DIACRITICS = re.compile(r"[ً-ٰٟـ]")
@@ -264,6 +264,22 @@ STDLIB_PATTERNS = [
     ("إنشاء رسم خط", 3),
     ("إنشاء قاعدة تلغرام", 1),
     ("استخراج رد تلغرام", 1),
+    ("حساب مؤشر كتلة الجسم", 2),
+    ("تصنيف مؤشر كتلة الجسم", 1),
+    ("حساب حاجة الجسم اليومية من الماء", 1),
+    ("حساب أقصى نبض للقلب", 1),
+    ("حساب منطقة نبض القلب المستهدفة", 1),
+    ("حساب مجموع بند الفاتورة", 2),
+    ("حساب المجموع الفرعي للفاتورة", 1),
+    ("حساب مبلغ ضريبة الفاتورة", 2),
+    ("حساب مبلغ خصم الفاتورة", 2),
+    ("حساب مجموع الفاتورة الكلي", 3),
+    ("إنشاء ملخص الفاتورة", 3),
+    ("حساب المسافة بين نقطتين", 4),
+    ("حساب نقطة المنتصف بين نقطتين", 4),
+    ("تحديد الاتجاه التقريبي بين نقطتين", 4),
+    ("تحويل الدرجات إلى راديان", 1),
+    ("تحويل الراديان إلى درجات", 1),
 ]
 
 
@@ -1268,7 +1284,9 @@ _CONNECTORS = [
     tuple(normalize(w) for w in phrase.split())
     for phrase in ("بعد ذلك", "قبل ذلك", "في البداية", "من فضلك",
                    "أولاً", "ثم", "أخيراً", "وبعدها", "عندئذ",
-                   "حينئذ", "الآن", "بعدها")
+                   "حينئذ", "الآن", "بعدها",
+                   "بالإضافة إلى ذلك", "من جهة أخرى",
+                   "بعبارة أخرى", "في الحقيقة", "بصراحة")
 ]
 _SALUTATIONS = [
     tuple(normalize(w) for w in phrase.split())
@@ -1445,10 +1463,99 @@ def _grammar_2_11(tokens):
     return out
 
 
+def _grammar_2_12(tokens):
+    """قواعد 2.12.0: عندما شرطاً، صفات عددية (زوجي/فردي/موجب/
+    سالب/فارغ)، ثلث/مربع/مكعب، عدد حروف، أول/آخر حرف."""
+    if not tokens:
+        return tokens
+    line = tokens[0].line
+    mk = lambda w: Token(w, normalize(w), line)  # noqa: E731
+    num = lambda n: Token(str(n), str(n), line)  # noqa: E731
+    norms = [t.norm for t in tokens]
+    # عندما شرطاً فقط مع فاء نتيجة أو صفة/مقارنة؛ عندما النمط
+    # إذن داخل المطابقة تبقى كما هي
+    if (norms[0] == normalize("عندما") and len(tokens) >= 3
+            and (any(t.text.startswith("ف") and len(t.text) > 1
+                     and normalize(t.text[1:]) in _STATEMENT_STARTERS
+                     for t in tokens[1:])
+                 or any(n in {normalize(w) for w in
+                              "زوجي فردي موجب سالب فارغ فارغة أكبر أصغر يساوي مختلف يحتوي بين".split()}
+                        for n in norms[1:]))):
+        tokens = [mk("إذا")] + tokens[1:]
+        norms = [t.norm for t in tokens]
+    if norms and norms[0] == normalize("دالة"):
+        return tokens
+    out, i = [], 0
+    while i < len(tokens):
+        t, nxt = tokens[i], tokens[i + 1] if i + 1 < len(tokens) else None
+        # عدد حروف النص = طول النص
+        if (t.norm == normalize("عدد") and nxt is not None
+                and nxt.norm == normalize("حروف")
+                and i + 2 < len(tokens)):
+            out.append(mk("طول")); i += 2; continue
+        # أول/آخر حرف من النص
+        if (t.norm in {normalize("أول"), normalize("آخر")}
+                and nxt is not None and nxt.norm == normalize("حرف")
+                and i + 3 < len(tokens)
+                and tokens[i + 2].norm == normalize("من")):
+            subj = tokens[i + 3]
+            if t.norm == normalize("أول"):
+                out += [mk("العنصر"), num(1), mk("من"), subj]
+            else:
+                out += [mk("العنصر"), mk("طول"), subj, mk("من"), subj]
+            i += 4; continue
+        # ثلث العدد / مربع العدد / مكعب العدد
+        if (t.norm in {normalize(w) for w in "ثلث مربع مكعب".split()}
+                and nxt is not None and not nxt.is_string
+                and nxt.norm not in _STATEMENT_STARTERS
+                and nxt.norm != normalize("عند")
+                and (i == 0 or tokens[i - 1].norm not in
+                     {normalize(w) for w in "استدعِ دالة".split()})):
+            if t.norm == normalize("ثلث"):
+                out += [Token("(", "(", line), nxt, mk("مقسوم"),
+                        mk("على"), num(3), Token(")", ")", line)]
+            elif t.norm == normalize("مربع"):
+                out += [Token("(", "(", line), nxt, mk("مضروب"),
+                        mk("في"), nxt, Token(")", ")", line)]
+            else:
+                out += [Token("(", "(", line), nxt, mk("مضروب"),
+                        mk("في"), nxt, mk("مضروب"), mk("في"), nxt,
+                        Token(")", ")", line)]
+            i += 2; continue
+        # صفة بعد اسم: العدد زوجي/فردي/موجب/سالب، القائمة فارغة
+        if (nxt is not None and not t.is_string
+                and nxt.norm in {normalize(w) for w in
+                                 "زوجي فردي موجب سالب فارغ فارغة".split()}
+                and t.norm not in _STATEMENT_STARTERS
+                and t.norm not in {normalize(w) for w in
+                                   "إذا و أو ليس ليست هل طالما قائمة بطاقة".split()}
+                and (i == 0 or tokens[i - 1].norm in
+                     {normalize(w) for w in
+                      "إذا و أو هل طالما اطبع اجعل أرجع".split()}
+                     or tokens[i - 1].text in ("(", "،"))):
+            pred = nxt.norm
+            if pred == normalize("زوجي"):
+                expr = [t, mk("باقي"), mk("قسمة"), num(2),
+                        mk("يساوي"), num(0)]
+            elif pred == normalize("فردي"):
+                expr = [t, mk("باقي"), mk("قسمة"), num(2),
+                        mk("مختلف"), mk("عن"), num(0)]
+            elif pred == normalize("موجب"):
+                expr = [t, mk("أكبر"), mk("من"), num(0)]
+            elif pred == normalize("سالب"):
+                expr = [t, mk("أصغر"), mk("من"), num(0)]
+            else:
+                expr = [mk("طول"), t, mk("يساوي"), num(0)]
+            out += [Token("(", "(", line)] + expr + [Token(")", ")", line)]
+            i += 2; continue
+        out.append(t); i += 1
+    return out
+
+
 def _grammar_2_10(tokens):
     """قواعد عربية أوسع (2.10.0): تصريح أولاً، كان/إنّ، نداء،
     إشارة، لو/لولا، تعجب، قم بـ+مصدر، فواصل ، ونقطتان وشرطات."""
-    tokens = _grammar_2_11(tokens)
+    tokens = _grammar_2_11(_grammar_2_12(tokens))
     if not tokens:
         return tokens
     line = tokens[0].line
@@ -2356,7 +2463,7 @@ class Parser:
                 rp.ensure_end()
             elif nxt.head("وإلا"):
                 rp.expect("وإلا")
-                rp.expect("أرجع", hint="اكتب: وإلا أرجع «ما تلقاش».")
+                rp.expect("أرجع", hint="اكتب: وإلا أرجع «غير موجود».")
                 fallback = rp.parse()
                 rp.ensure_end()
             else:
@@ -4025,7 +4132,7 @@ class Interpreter:
         elif isinstance(exc, KeyError):
             msg = f"المعلومة {exc} غير موجودة في البطاقة."
         elif isinstance(exc, FileNotFoundError):
-            msg = f"الملف ما تلقاش: {exc.filename or exc}."
+            msg = f"الملف غير موجود: {exc.filename or exc}."
         elif isinstance(exc, ValueError):
             msg = "قيمة لا تصلح هنا. راجع القيمة التي أعطيتها."
         elif isinstance(exc, TypeError):
@@ -4340,7 +4447,7 @@ class Interpreter:
                     return cand
         raise RumhRuntimeError(
             nd.line,
-            f"الملف المستورد «{path}» ما تلقاش. تأكد من الاسم والمسار.",
+            f"الملف المستورد «{path}» غير موجود. تأكد من الاسم والمسار.",
             nd.raw)
 
     def _path_value(self, path, env):
@@ -4362,13 +4469,13 @@ class Interpreter:
             if not os.path.isfile(cert):
                 raise RumhRuntimeError(
                     nd.line,
-                    f"ملف شهادة الخادم الآمن «{cert}» ما تلقاش. "
+                    f"ملف شهادة الخادم الآمن «{cert}» غير موجود. "
                     "تأكد من المسار، أو اصنع شهادة ومفتاحاً أولاً.",
                     nd.raw)
             if not os.path.isfile(key):
                 raise RumhRuntimeError(
                     nd.line,
-                    f"ملف مفتاح الخادم الآمن «{key}» ما تلقاش. "
+                    f"ملف مفتاح الخادم الآمن «{key}» غير موجود. "
                     "تأكد من المسار، أو اصنع شهادة ومفتاحاً أولاً.",
                     nd.raw)
             ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -4410,7 +4517,7 @@ class Interpreter:
                         expr, status = candidate, 200
                         break
                 if expr is None:
-                    body, ctype = "ما تلقاش", "text/plain; charset=utf-8"
+                    body, ctype = "غير موجود", "text/plain; charset=utf-8"
                 else:
                     try:
                         value = interp.evaluate(expr, env)
@@ -4448,7 +4555,7 @@ class Interpreter:
                 server.socket, server_side=True)
         self._server = server
         self.output_fn(
-            f"الخادم {'الآمن ' if secure else ''}خدام على المنفذ {port}\n")
+            f"الخادم {'الآمن ' if secure else ''}يعمل على المنفذ {port}\n")
         try:
             server.serve_forever()
         except KeyboardInterrupt:

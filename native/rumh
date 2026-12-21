@@ -152,7 +152,7 @@ def build(source_path: str, output: str, static: bool = False,
             print("مترجم رُمح الذاتي ولّد C ما تبناش؛ "
                   "كنرجع لـrumhc.", file=sys.stderr)
         else:
-            print("مترجم رُمح الذاتي ما قدرش يترجم هاد البرنامج؛ "
+            print("مترجم رُمح الذاتي لم يستطع ترجمة هذا البرنامج؛ "
                   "كنرجع لـrumhc.", file=sys.stderr)
         if compiler == "selfhost-only":
             return 1

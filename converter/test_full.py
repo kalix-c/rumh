@@ -193,6 +193,14 @@ class TestFullArabic(unittest.TestCase):
         code = convert_full(src).python_code
         self.assertIn("if (س > 3):", code)
 
+    def test_arabic_comma(self):
+        # فاصلة عربية: تعداداً في قائمة وطباعة، وفاصلة قبل أمر
+        src = ("ضع قائمة فيها 1، 2، 3 في الأرقام\n"
+               "اطبع الأرقام\n"
+               "اطبع «أ»، «ب»\n"
+               "ضع 5 في العدد، اطبع العدد\n")
+        self.assertEqual(run_full(src).stdout, "[1, 2, 3]\nأ ب\n5\n")
+
 
 if __name__ == "__main__":
     unittest.main()

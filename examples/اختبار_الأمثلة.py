@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""اختبار المشاريع النموذجية الثلاثة: دفتر رسائل، بوت، أداة مهام."""
+"""اختبار المشاريع النموذجية: دفتر رسائل، بوت، مهام، معدل، تسوق."""
 import os
 import subprocess
 import sys
@@ -36,6 +36,16 @@ def main():
             assert r.returncode == 0, r.stderr
             assert expect in r.stdout, (args, r.stdout)
         print("أداة المهام: ناجحة")
+
+        # مشروعان مصغران حتميان بالنموذج
+        for rel, expect in [
+            ("معدل_الفصل/معدل.rumh", "المعدل هو 12.5"),
+            ("قائمة_تسوق/تسوق.rumh", "المجموع هو 51 درهم"),
+        ]:
+            r = run(RUMH + ["run", str(ROOT / "examples" / rel)], td)
+            assert r.returncode == 0, r.stderr
+            assert expect in r.stdout, (rel, r.stdout)
+        print("معدل الفصل وقائمة التسوق: ناجحان")
 
         # البوت بلا رمز يطبع رسالة إعداد ويخرج 0
         bot = ROOT / "examples" / "بوت_رسائل" / "بوت_رسائل.rumh"

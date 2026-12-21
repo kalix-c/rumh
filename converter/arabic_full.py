@@ -95,7 +95,14 @@ def _tokenize_line(number: int, raw: str) -> list[Token]:
                 raw.strip(),
             )
         tokens.append(Token(text, normalize(text), number))
-    return tokens
+    out = []
+    for i, tok in enumerate(tokens):
+        if tok.text == "،":
+            if i + 1 < len(tokens):
+                out.append(Token("ثم", normalize("ثم"), number))
+            continue
+        out.append(tok)
+    return out
 
 
 class ExprParser:
@@ -146,7 +153,7 @@ class ExprParser:
     def ensure_end(self) -> None:
         if not self.at_end():
             rest = " ".join(t.text for t in self.tokens[self.pos :])
-            raise self.error(f"ما فهمتش بقية السطر: «{rest}».")
+            raise self.error(f"لم أفهم بقية السطر: «{rest}».")
 
     # ---------------------------------------------------------- القواعد
     def parse(self) -> str:
@@ -413,10 +420,25 @@ class FullParser:
             stripped = raw.strip()
             if not stripped or stripped.startswith("#"):
                 continue
-            tokens = _tokenize_line(i, raw)
-            if tokens and tokens[0].norm == normalize("ملاحظة"):
-                continue
-            self.lines.append(LogicalLine(i, raw, tokens))
+            # فاصلة عربية قبل أمر جديد تفصل جملتين في سطر واحد
+            parts = [raw]
+            for starter in ("اطبع", "ضع", "زد", "نقص", "أضف",
+                            "احذف", "رتب", "اعكس"):
+                split_parts = []
+                for part in parts:
+                    idx = part.find("، " + starter + " ")
+                    if idx > 0 and part[:idx].count("«") == part[:idx].count("»"):
+                        split_parts.append(part[:idx])
+                        split_parts.append(part[idx + 2:])
+                    else:
+                        split_parts.append(part)
+                parts = split_parts
+            for part in parts:
+                tokens = _tokenize_line(i, part)
+                if tokens and tokens[0].norm == normalize("ملاحظة"):
+                    continue
+                if tokens:
+                    self.lines.append(LogicalLine(i, raw, tokens))
         self.pos = 0
         self.class_fields: dict[str, list[str]] = {}
         self.out: list[str] = [""] * len(self.raw_lines)
@@ -425,7 +447,9 @@ class FullParser:
         return self.lines[self.pos] if self.pos < len(self.lines) else None
 
     def emit(self, line: LogicalLine, indent: int, code: str) -> None:
-        self.out[line.number - 1] = "    " * indent + code
+        prev = self.out[line.number - 1]
+        new = "    " * indent + code
+        self.out[line.number - 1] = (prev + "; " + code) if prev.strip() else new
 
     def error(self, line: LogicalLine, message: str) -> ArabicSyntaxError:
         return ArabicSyntaxError(line.number, message, line.raw.strip())
@@ -439,7 +463,7 @@ class FullParser:
             line = exc.lineno or 1
             src = self.raw_lines[line - 1] if 0 < line <= len(self.raw_lines) else ""
             raise ArabicSyntaxError(
-                line, "خطأ في صياغة هاد السطر. راجع الكلمات وترتيبها.", src.strip()
+                line, "خطأ في صياغة هذا السطر. راجع الكلمات وترتيبها.", src.strip()
             ) from exc
         return ConversionResult(code)
 
@@ -460,7 +484,7 @@ class FullParser:
         if line is None or not line.head("نهاية", kind):
             raise self.error(
                 opener,
-                f"نسيتي «نهاية {kind}» باش تسدّ هاد الكتلة.",
+                f"نسيتَ «نهاية {kind}» لإغلاق هذه الكتلة.",
             )
         self.emit(line, 0, f"# نهاية {kind}")
         self.pos += 1
@@ -487,7 +511,7 @@ class FullParser:
             return
         if line.head("وإلا") or line.head("نهاية"):
             raise self.error(
-                line, "هاد السطر ما عندوش كتلة مفتوحة قبلو. راجع «نهاية» و«وإلا»."
+                line, "هذا السطر ليس له كتلة مفتوحة قبله. راجع «نهاية» و«وإلا»."
             )
 
         self.pos += 1
@@ -763,7 +787,7 @@ class FullParser:
             nxt.head("وإذا", "وقع", "خطأ") or nxt.head("إذا", "وقع", "خطأ")
         ):
             raise self.error(
-                line, "نسيتي «وإذا وقع خطأ» بعد «حاول»."
+                line, "نسيتَ «وإذا وقع خطأ» بعد «حاول»."
             )
         self.emit(nxt, indent, "except Exception:")
         self.pos += 1
@@ -790,7 +814,7 @@ class FullParser:
         while True:
             nxt = self.current()
             if nxt is None:
-                raise self.error(line, "نسيتي «نهاية الصنف» باش تسدّ هاد الكتلة.")
+                raise self.error(line, "نسيتَ «نهاية الصنف» لإغلاق هذه الكتلة.")
             if nxt.head("نهاية", "الصنف"):
                 break
             if nxt.head("دالة"):

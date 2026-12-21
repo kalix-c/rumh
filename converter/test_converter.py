@@ -264,16 +264,16 @@ class TestRuntimeErrors(unittest.TestCase):
 
     def test_name_error_suggests_builtin(self):
         result = run_source("اطبع(المجموع)\n")
-        self.assertIn("ما معرّفش", result.arabic_error)
+        self.assertIn("غير معرّف", result.arabic_error)
         self.assertIn("مجموع", result.arabic_error)
 
     def test_value_error_int(self):
         result = run_source("س = عدد_صحيح(\"أحمد\")\n")
-        self.assertIn("ما كتتحولش لعدد صحيح", result.arabic_error)
+        self.assertIn("لا تتحول إلى عدد صحيح", result.arabic_error)
 
     def test_type_error_mixed(self):
         result = run_source("اطبع(\"العمر: \" + 18)\n")
-        self.assertIn("تلصق نص", result.arabic_error)
+        self.assertIn("وصل نص", result.arabic_error)
 
     def test_index_error(self):
         result = run_source("ق = [1، 2]\nاطبع(ق[5])\n")
@@ -288,7 +288,7 @@ class TestRuntimeErrors(unittest.TestCase):
         result = run_source(
             "دالة سلام(الاسم):\n    أرجع الاسم\nاطبع(سلام())\n"
         )
-        self.assertIn("نسيتي تعطي قيمة", result.arabic_error)
+        self.assertIn("نسيتَ إعطاء قيمة", result.arabic_error)
 
     def test_timeout_arabic(self):
         result = run_source("طالما صحيح:\n    بلا_عمل\n", timeout=1)

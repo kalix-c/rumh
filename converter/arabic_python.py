@@ -459,38 +459,38 @@ def explain_runtime_error(exc_type: str, message: str) -> str:
     if exc_type == "ZeroDivisionError":
         return (
             "لا يمكن القسمة على صفر. تأكد أن المقسوم عليه "
-            "ماشي صفر قبل القسمة، مثلاً بشرط «إذا»."
+            "ليس صفراً قبل القسمة، مثلاً بشرط «إذا»."
         )
     if exc_type == "NameError":
         m = re.search(r"name '([^']+)' is not defined", msg)
         name = m.group(1) if m else "؟"
         hint = ""
         if name in _BUILTIN_BY_PYTHON:
-            hint = f" واش قصدت «{_BUILTIN_BY_PYTHON[name]}»؟"
+            hint = f" هل قصدت «{_BUILTIN_BY_PYTHON[name]}»؟"
         else:
             close = difflib.get_close_matches(
                 name, list(KEYWORDS) + list(BUILTINS), n=1, cutoff=0.6
             )
             if close:
-                hint = f" واش قصدت «{close[0]}»؟"
+                hint = f" هل قصدت «{close[0]}»؟"
         return (
-            f"الاسم «{name}» ما معرّفش: إما ما عطيتيه حتى قيمة قبل "
-            f"هاد السطر، أو غلطت في كتابتو.{hint}"
+            f"الاسم «{name}» غير معرّف: إما لم تعطه أي قيمة قبل "
+            f"هذا السطر، أو أخطأت في كتابته.{hint}"
         )
     if exc_type == "ValueError":
         m = re.search(r"invalid literal for int\(\)[^:]*: (.+)", msg)
         if m:
             return (
-                f"القيمة {m.group(1)} ما كتتحولش لعدد صحيح. "
-                "«عدد_صحيح» كيقبل غير أرقام بحال \"42\"، بلا حروف."
+                f"القيمة {m.group(1)} لا تتحول إلى عدد صحيح. "
+                "«عدد_صحيح» يقبل أرقاماً فقط مثل \"42\"، بلا حروف."
             )
         m = re.search(r"could not convert string to float: (.+)", msg)
         if m:
             return (
-                f"القيمة {m.group(1)} ما كتتحولش لعدد عشري. "
-                "راجع النص اللي عطيتي لـ«عشري»."
+                f"القيمة {m.group(1)} لا تتحول إلى عدد عشري. "
+                "راجع النص الذي أعطيته لـ«عشري»."
             )
-        return f"القيمة ما صالحاش لهاد العملية: {msg}"
+        return f"القيمة لا تصلح لهذه العملية: {msg}"
     if exc_type == "TypeError":
         m = re.search(
             r"unsupported operand type\(s\) for (\S+): '(\w+)' and '(\w+)'",
@@ -499,43 +499,43 @@ def explain_runtime_error(exc_type: str, message: str) -> str:
         if m:
             op, a, b = m.groups()
             return (
-                f"ما يمكنش تستعمل «{op}» بين {_TYPE_AR.get(a, a)} و"
-                f"{_TYPE_AR.get(b, b)}. حوّل وحدة منهما أولاً، مثلاً "
+                f"لا يمكن استعمال «{op}» بين {_TYPE_AR.get(a, a)} و"
+                f"{_TYPE_AR.get(b, b)}. حوّل إحداهما أولاً، مثلاً "
                 "بـ«نص(...)» أو «عدد_صحيح(...)»."
             )
         m = re.search(r"can only concatenate str \(not \"(\w+)\"\) to str", msg)
         if m:
             return (
-                "كتحاول تلصق نص مع قيمة ماشي نص بـ«+». حوّل القيمة "
-                "لنص بـ«نص(...)» أو استعمل نصاً منسقاً f\"...\"."
+                "تحاول وصل نص بقيمة ليست نصاً بـ«+». حوّل القيمة "
+                "إلى نص بـ«نص(...)» أو استعمل نصاً منسقاً f\"...\"."
             )
         m = re.search(r"'(\w+)' object is not callable", msg)
         if m:
             return (
-                f"هاد القيمة {_TYPE_AR.get(m.group(1), m.group(1))}، "
-                "ماشي دالة، فما يمكنش تناديها بالأقواس (). واش سمّيتي "
+                f"هذه القيمة {_TYPE_AR.get(m.group(1), m.group(1))}، "
+                "ليست دالة، فلا يمكن نداؤها بالأقواس (). هل سمّيتَ "
                 "متغيراً بنفس اسم دالة؟"
             )
         m = re.search(r"missing \d+ required positional argument: '([^']+)'", msg)
         if m:
-            return f"نسيتي تعطي قيمة للوسيط «{m.group(1)}» ملي ناديتي الدالة."
+            return f"نسيتَ إعطاء قيمة للوسيط «{m.group(1)}» عند نداء الدالة."
         m = re.search(r"takes (\d+) positional arguments? but (\d+) were given", msg)
         if m:
             return (
-                f"الدالة كتستقبل {m.group(1)} وسائط، ونتا عطيتيها "
+                f"الدالة تستقبل {m.group(1)} وسائط، وأنت أعطيتها "
                 f"{m.group(2)}. راجع عدد القيم بين القوسين."
             )
         m = re.search(r"object of type '(\w+)' has no len\(\)", msg)
         if m:
             return (
-                f"«طول» كيخدم غير على النصوص والقوائم والقواميس، "
-                f"ماشي على {_TYPE_AR.get(m.group(1), m.group(1))}."
+                f"«طول» يعمل على النصوص والقوائم والقواميس فقط، "
+                f"لا على {_TYPE_AR.get(m.group(1), m.group(1))}."
             )
-        return f"خلطت بين أنواع ما كتتوافقش: {msg}"
+        return f"خلطتَ بين أنواع لا تتوافق: {msg}"
     if exc_type == "IndexError":
         return (
             "طلبت عنصراً برقم خارج حدود القائمة أو النص. أول عنصر "
-            "رقمو 0، وآخر عنصر رقمو «طول القائمة ناقص 1»."
+            "رقمه 0، وآخر عنصر رقمه «طول القائمة ناقص 1»."
         )
     if exc_type == "KeyError":
         return (
@@ -546,24 +546,24 @@ def explain_runtime_error(exc_type: str, message: str) -> str:
         m = re.search(r"'(\w+)' object has no attribute '([^']+)'", msg)
         if m:
             return (
-                f"هاد {_TYPE_AR.get(m.group(1), m.group(1))} ما عندوش "
-                f"خاصية أو طريقة سميتها «{m.group(2)}». راجع الإملاء."
+                f"هذا {_TYPE_AR.get(m.group(1), m.group(1))} ليس له "
+                f"خاصية أو طريقة اسمها «{m.group(2)}». راجع الإملاء."
             )
         return f"خاصية غير موجودة: {msg}"
     if exc_type == "ModuleNotFoundError":
         m = re.search(r"No module named '([^']+)'", msg)
         name = m.group(1) if m else msg
-        return f"المكتبة «{name}» ما لقيناهاش. راجع اسمها في سطر «استورد»."
+        return f"المكتبة «{name}» غير موجودة. راجع اسمها في سطر «استورد»."
     if exc_type == "ImportError":
-        return f"ما قدرناش نستوردو هاد الاسم من المكتبة: {msg}"
+        return f"ما قدرناش نستوردو هذا الاسم من المكتبة: {msg}"
     if exc_type == "FileNotFoundError":
         return "الملف الذي طلبته غير موجود في هذا المكان. راجع الاسم والمسار."
     if exc_type == "EOFError":
-        return "البرنامج طلب إدخالاً بـ«أدخل» وما وصلاتو حتى قيمة."
+        return "البرنامج طلب إدخالاً بـ«أدخل» ولم تصله أي قيمة."
     if exc_type == "RecursionError":
         return (
             "الدالة تنادي نفسها بلا توقف. تحتاج إلى شرط توقف "
-            "كيوصل ليه البرنامج فعلاً."
+            "يصله البرنامج فعلاً."
         )
     if exc_type == "KeyboardInterrupt":
         return "توقف البرنامج يدوياً."

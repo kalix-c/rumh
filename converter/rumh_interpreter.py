@@ -33,7 +33,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
-__version__ = "2.12.7"
+__version__ = "2.12.8"
 COLORS = {"أسود":30,"أحمر":31,"أخضر":32,"أصفر":33,"أزرق":34,"بنفسجي":35,"سماوي":36,"أبيض":37,"رمادي":90,"وردي":95,"برتقالي":33,"بني":33}
 COLOR_FORMS = {"بالأسود":"أسود","بالأحمر":"أحمر","بالأخضر":"أخضر","بالأصفر":"أصفر","بالأزرق":"أزرق","بالبنفسجي":"بنفسجي","بالسماوي":"سماوي","بالأبيض":"أبيض","بالرمادي":"رمادي","بالوردي":"وردي","بالبرتقالي":"برتقالي","بالبني":"بني"}
 
@@ -1456,6 +1456,16 @@ def _grammar_2_11(tokens):
     while i < len(tokens):
         t = tokens[i]
         nxt = tokens[i + 1] if i + 1 < len(tokens) else None
+        # مدى عناصر القائمة = أكبر قيمة ناقص أصغر قيمة (2.12.8)
+        if (t.norm == normalize("مدى") and nxt is not None
+                and nxt.norm == normalize("عناصر")
+                and i + 2 < len(tokens)):
+            val = tokens[i + 2]
+            out += [Token("(", "(", line), mk("أكبر"), mk("قيمة"),
+                    mk("في"), val, mk("ناقص"), mk("أصغر"),
+                    mk("قيمة"), mk("في"), val, Token(")", ")", line)]
+            i += 3
+            continue
         # مجموع عناصر القائمة = مجموع القائمة (2.12.7)
         if (t.norm == normalize("مجموع") and nxt is not None
                 and nxt.norm == normalize("عناصر")

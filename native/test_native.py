@@ -1587,7 +1587,7 @@ class TestNative(unittest.TestCase):
             self.assertEqual(run.stdout, expected, "evaluator")
 
     def test_release_tarball_install_and_run(self):
-        # make release ينتج rumh-2.12.7.tar.gz؛ استخراج وتثبيت في
+        # make release ينتج rumh-2.12.8.tar.gz؛ استخراج وتثبيت في
         # PREFIX مؤقت وبناء مثال بالمثبّت نفسه (مترجم ذاتي افتراضياً)
         with tempfile.TemporaryDirectory() as tmp:
             dist = os.path.join(tmp, "dist")
@@ -1596,7 +1596,7 @@ class TestNative(unittest.TestCase):
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
             self.assertEqual(make.returncode, 0,
                              make.stdout + make.stderr)
-            tarball = os.path.join(dist, "rumh-2.12.7.tar.gz")
+            tarball = os.path.join(dist, "rumh-2.12.8.tar.gz")
             self.assertTrue(os.path.isfile(tarball))
             extract = os.path.join(tmp, "extract")
             os.makedirs(extract)
@@ -1605,11 +1605,11 @@ class TestNative(unittest.TestCase):
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
             self.assertEqual(untar.returncode, 0, untar.stderr)
             self.assertTrue(os.access(
-                os.path.join(extract, "rumh-2.12.7", "install.sh"),
+                os.path.join(extract, "rumh-2.12.8", "install.sh"),
                 os.X_OK), "install.sh in tarball must be executable")
             prefix = os.path.join(tmp, "prefix")
             install = subprocess.run(
-                [os.path.join(extract, "rumh-2.12.7", "install.sh"),
+                [os.path.join(extract, "rumh-2.12.8", "install.sh"),
                  "--prefix", prefix],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
             self.assertEqual(install.returncode, 0,
@@ -1618,7 +1618,7 @@ class TestNative(unittest.TestCase):
             version = subprocess.run([rumh, "version"],
                                      capture_output=True, text=True, encoding="utf-8", errors="replace",
                                      timeout=60)
-            self.assertEqual(version.stdout.strip(), "رُمح RUMH 2.12.7")
+            self.assertEqual(version.stdout.strip(), "رُمح RUMH 2.12.8")
             src = os.path.join(tmp, "hello.rumh")
             with open(src, "w", encoding="utf-8") as fh:
                 fh.write("دالة مربع تأخذ العدد\n"
@@ -3696,6 +3696,23 @@ class TestNative(unittest.TestCase):
         expected = "0.5\nمتوسط\nشرق\n60\n20.0\n20.0\n"
         with tempfile.TemporaryDirectory() as tmp:
             prog = os.path.join(tmp, "موسيقى2127.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(
+                tmp, prog, expected,
+                env_extra={"RUMH_STDLIB": os.path.join(HERE, "stdlib")})
+
+    def test_food_population_2_12_8_all_layers(self):
+        src = ("استورد ملف «غذاء».\nاستورد ملف «سكان».\n"
+               "اطبع استدعِ حساب سعرات البروتين عند 20.\n"
+               "اطبع استدعِ تصنيف نسبة السكر عند 30.\n"
+               "اطبع استدعِ حساب نسبة السكان عند 250 و 1000.\n"
+               "اطبع استدعِ تصنيف حجم المدينة عند 50000.\n"
+               "النقط هي: 10-30-20.\n"
+               "اطبع مدى عناصر النقط.\n")
+        expected = "80\nمتوسط\n25.0\nبلدة\n20\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "غذاء2128.rumh")
             with open(prog, "w", encoding="utf-8") as fh:
                 fh.write(src)
             self._run_all_layers(

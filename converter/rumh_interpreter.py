@@ -33,7 +33,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
-__version__ = "2.12.1"
+__version__ = "2.12.2"
 
 # ---------------------------------------------------------------- التطبيع
 _DIACRITICS = re.compile(r"[ً-ٰٟـ]")
@@ -1520,9 +1520,10 @@ def _grammar_2_12(tokens):
                 and nxt.norm == normalize("حروف")
                 and i + 2 < len(tokens)):
             out.append(mk("طول")); i += 2; continue
-        # أول/آخر حرف من النص
+        # أول/آخر حرف من النص، وأول/آخر عنصر من القائمة (2.12.2)
         if (t.norm in {normalize("أول"), normalize("آخر")}
-                and nxt is not None and nxt.norm == normalize("حرف")
+                and nxt is not None and nxt.norm in
+                {normalize("حرف"), normalize("عنصر")}
                 and i + 3 < len(tokens)
                 and tokens[i + 2].norm == normalize("من")):
             subj = tokens[i + 3]

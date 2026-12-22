@@ -316,7 +316,7 @@ static Value env_get(Env* e,const char* name,int line){
     key=intern_cached(alt,0);
     if(key) for(Env* c=e;c;c=c->parent){ Value v;
         if(env_lookup_key(c,key,&v)) return v; }
-    char buf[512]; snprintf(buf,sizeof buf,"لا أعرف الاسم «%s». عرّفه بـ«ضع» قبل ما تستعمله.",name);
+    char buf[512]; snprintf(buf,sizeof buf,"لا أعرف الاسم «%s». عرّفه بـ«ضع» قبل أن تستعمله.",name);
     rumh_error(line,buf); return v_nil();
 }
 static Value* env_slot_ptr(Env* e,const char* key){

@@ -58,7 +58,7 @@ python3 rumhc.py program.rumh -o program --emit-c program.c
 ## الاختبارات
 
 ```bash
-python3 -m unittest test_native -v   # 21 اختباراً أصلياً
+python3 -m unittest test_native -v   # 111 اختباراً أصلياً
 ```
 
 تترجم أمثلة النقط وv3 وv4 وv7 وتشغّلها ببيئة فارغة (`env={}`)

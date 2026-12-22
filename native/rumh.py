@@ -23,8 +23,9 @@ from rumh_interpreter import (DebugQuit, Interpreter, Parser, RumhError,
                               __version__, format_value)  # noqa: E402
 
 
-def _cc(c_path: str, output: str, static: bool = False) -> int:
-    cmd = [os.environ.get("CC", "cc"), "-O2", "-std=gnu11"]
+def _cc(c_path: str, output: str, static: bool = False,
+        opt: str = "-O2") -> int:
+    cmd = [os.environ.get("CC", "cc"), opt, "-std=gnu11"]
     if static:
         cmd.append("-static")
     cmd += ["-o", output, c_path, "-lm", "-ldl"]
@@ -74,6 +75,8 @@ def _selfhost_compiler() -> str:
     exe = os.path.join(cache, "mutarjim-" + digest.hexdigest()[:16])
     if os.path.isfile(exe) and os.access(exe, os.X_OK):
         return exe
+    print("أبني مترجم رُمح الذاتي أول مرة؛ قد يستغرق هذا بضع دقائق، "
+          "ثم يُخزَّن للمرات التالية.", file=sys.stderr, flush=True)
     with open(sources[0], encoding="utf-8") as fh:
         source = fh.read()
     c_code = Compiler().compile(
@@ -82,7 +85,7 @@ def _selfhost_compiler() -> str:
     with open(c_path, "w", encoding="utf-8") as fh:
         fh.write(c_code)
     tmp_exe = exe + ".tmp"
-    if _cc(c_path, tmp_exe) != 0:
+    if _cc(c_path, tmp_exe, opt="-O1") != 0:
         return ""
     os.replace(tmp_exe, exe)
     os.unlink(c_path)
@@ -107,6 +110,8 @@ def _rumh_tool(name: str, source_rel: str) -> str:
     exe = os.path.join(cache, name + "-" + digest.hexdigest()[:16])
     if os.path.isfile(exe) and os.access(exe, os.X_OK):
         return exe
+    print("أبني أداة رُمح أول مرة؛ قد يستغرق هذا قليلاً، "
+          "ثم تُخزَّن للمرات التالية.", file=sys.stderr, flush=True)
     with open(sources[0], encoding="utf-8") as fh:
         source = fh.read()
     c_code = Compiler().compile(
@@ -115,7 +120,7 @@ def _rumh_tool(name: str, source_rel: str) -> str:
     with open(c_path, "w", encoding="utf-8") as fh:
         fh.write(c_code)
     tmp_exe = exe + ".tmp"
-    if _cc(c_path, tmp_exe) != 0:
+    if _cc(c_path, tmp_exe, opt="-O0") != 0:
         return ""
     os.replace(tmp_exe, exe)
     os.unlink(c_path)
@@ -166,12 +171,13 @@ def _build_selfhost(source_path: str, c_path: str) -> bool:
 
 
 def build(source_path: str, output: str, static: bool = False,
-          emit_c: str = None, compiler: str = None) -> int:
+          emit_c: str = None, compiler: str = None,
+          opt: str = "-O2") -> int:
     compiler = compiler or os.environ.get("RUMH_COMPILER", "selfhost")
     c_path = emit_c or (output + ".c")
     if compiler != "rumhc":
         if _build_selfhost(source_path, c_path):
-            rc = _cc(c_path, output, static)
+            rc = _cc(c_path, output, static, opt=opt)
             if rc == 0:
                 if not emit_c:
                     os.unlink(c_path)
@@ -200,7 +206,7 @@ def build(source_path: str, output: str, static: bool = False,
               "أرجع إلى rumhc.", file=sys.stderr)
     with open(c_path, "w", encoding="utf-8") as fh:
         fh.write(c_code)
-    rc = _cc(c_path, output, static)
+    rc = _cc(c_path, output, static, opt=opt)
     if rc == 0 and not emit_c:
         os.unlink(c_path)
     return rc
@@ -357,7 +363,7 @@ def _clone_package(url: str, dest: str) -> bool:
              "clone", "--depth", "1", "--", url, dest],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, env=env)
     except subprocess.TimeoutExpired:
-        print(f"سالات مهلة جلب الحزمة ({timeout} ثانية) من {url}؛ "
+        print(f"انتهت مهلة جلب الحزمة ({timeout} ثانية) من {url}؛ "
               "راجع الاتصال أو الرابط.", file=sys.stderr)
         return False
     except OSError as exc:
@@ -596,7 +602,7 @@ class _Debugger:
                 try:
                     command = input("مصحّح> ").strip()
                 except EOFError:
-                    print("\nسالات أوامر المصحّح؛ كنكمّل التنفيذ "
+                    print("\nانتهت أوامر المصحّح؛ أكمل التنفيذ "
                           "بلا توقف.")
                     self.disabled = True
                     return
@@ -718,7 +724,7 @@ REPL_HELP = (
     "  اخرج      الخروج\n"
     "اكتب تعليمات رُمح سطراً سطراً؛ الكتل (إذا/لكل/دالة...) تكمل "
     "بموجّه «...» حتى «نهاية ...».\n"
-    "لصق عدة أسطر يخدم: تُنفَّذ بالترتيب. Tab يكمل الكلمات المفتاحية "
+    "لصق عدة أسطر يعمل: تُنفَّذ بالترتيب. Tab يكمل الكلمات المفتاحية "
     "والأسماء المعرّفة، والسجل يتحفظ في ~/.rumh_history "
     "(أو RUMH_HISTORY).")
 
@@ -1083,7 +1089,7 @@ def main(argv=None) -> int:
         source = rest[0]
         with tempfile.TemporaryDirectory() as tmp:
             exe = os.path.join(tmp, "program")
-            rc = build(source, exe)
+            rc = build(source, exe, opt="-O0")
             if rc != 0:
                 return rc
             proc = subprocess.run([exe] + rest[1:])

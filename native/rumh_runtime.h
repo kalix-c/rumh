@@ -20,6 +20,7 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/resource.h>
+#include <pthread.h>
 #include <dirent.h>
 #include <sys/wait.h>
 #include <stdint.h>
@@ -3550,6 +3551,35 @@ static void rumh_init_args(int argc,char** argv){
     env_define(global_env,"آخر_اسم",v_nil());
 }
 static void rumh_init(void){ rumh_init_args(0,NULL); }
+/* تشغيل على مكدس كبير: إطارات الدوال الضخمة (محلّل رُمح الذاتي
+   بأنماط مكتبته) مئات الكيلوبايتات، وحد مكدس صغير في بيئة المستعمل
+   كان يقتل المترجم الذاتي بإشارة صامتة عند الاستيراد الثاني.
+   مكدس الخيط لا يخضع لحد مكدس الخيط الرئيسي. */
+typedef struct { int (*fn)(int,char**); int argc; char** argv; int rc; } RumhMainArgs;
+static void* rumh_main_thread(void* p){
+    RumhMainArgs* a=(RumhMainArgs*)p;
+    a->rc=a->fn(a->argc,a->argv);
+    return NULL;
+}
+static int rumh_run_big_stack(int (*fn)(int,char**),int argc,char** argv){
+    struct rlimit rl;
+    if(getrlimit(RLIMIT_STACK,&rl)==0&&
+       (rl.rlim_cur==RLIM_INFINITY||rl.rlim_cur>=256*1024*1024))
+        return fn(argc,argv);
+    pthread_attr_t attr;
+    if(pthread_attr_init(&attr)!=0) return fn(argc,argv);
+    pthread_attr_setstacksize(&attr,512*1024*1024);
+    RumhMainArgs a; a.fn=fn; a.argc=argc; a.argv=argv; a.rc=1;
+    pthread_t th;
+    if(pthread_create(&th,&attr,rumh_main_thread,&a)!=0){
+        pthread_attr_destroy(&attr);
+        return fn(argc,argv);
+    }
+    pthread_join(th,NULL);
+    pthread_attr_destroy(&attr);
+    return a.rc;
+}
+
 /* --- الواجهة الرسومية والصور والصوت ---
    الواجهة: SDL2 تُفتح وقت التشغيل بـdlopen (libSDL2-2.0.so.0) فلا
    اعتماد عند الربط؛ غيابها أو ملف تنفيذي ثابت يعطي خطأ عربياً.

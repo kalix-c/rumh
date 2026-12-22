@@ -263,6 +263,7 @@ class Compiler:
     def __init__(self):
         self.functions = []  # (c_name, params, body, line, is_method)
         self.counter = 0
+        self.fn_counter = 0
         self.try_depth = 0
         self.in_function = 0
         self.slots = {}
@@ -760,6 +761,11 @@ class Compiler:
         return []
 
     def stmt(self, nd, indent=1):
+        # إعادة استعمال أسماء المؤقتات في كل تعليمة: أسماء فريدة لكل
+        # تعليمة في دالة ضخمة (أنماط المكتبة) تنفخ إطار المكدس لمئات
+        # الكيلوبايتات فينهار المترجم الذاتي بصمت عند حد مكدس صغير.
+        # المؤقتات داخل كتل متداخلة تظلّل الخارجية في C بأمان.
+        self.counter = 0
         pad = "    " * indent
         k, a, line = nd.kind, nd.args, nd.line
         if k == "assign":
@@ -1086,8 +1092,8 @@ class Compiler:
 
     def collect_function(self, name, params, body, line, is_method,
                          is_route=False):
-        self.counter += 1
-        c_name = f"rumh_fn_{self.counter}"
+        self.fn_counter += 1
+        c_name = f"rumh_fn_{self.fn_counter}"
         outer = set(self.top_names)
         for scope in self.scope_stack:
             outer |= scope
@@ -1252,12 +1258,14 @@ class Compiler:
             out.append("    return v_nil();")
             out.append("}")
             out.append("")
-        out.append("int main(int argc,char** argv) {")
+        out.append("static int rumh_real_main(int argc,char** argv) {")
         out.append("    rumh_init_args(argc,argv);")
         out.append("    Env* env=global_env;")
         out.extend(main_lines)
         out.append("    return 0;")
         out.append("}")
+        out.append("int main(int argc,char** argv) {"
+                   " return rumh_run_big_stack(rumh_real_main,argc,argv); }")
         return "\n".join(out) + "\n"
 
 
@@ -1298,7 +1306,7 @@ def main(argv=None) -> int:
     cmd = [args.cc, "-O2", "-std=gnu11"]
     if args.static:
         cmd.append("-static")
-    cmd += ["-o", output, c_path, "-lm", "-ldl"]
+    cmd += ["-o", output, c_path, "-lm", "-ldl", "-pthread"]
     proc = subprocess.run(
         cmd,
         capture_output=True, text=True, encoding="utf-8", errors="replace")

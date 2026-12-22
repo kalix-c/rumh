@@ -954,6 +954,59 @@ class TestNative(unittest.TestCase):
                                env={}, cwd=tmp)
             self.assertEqual(r.stdout, "cba\n")
 
+    def test_selfhost_two_imports_small_stack(self):
+        # استيرادان (وحساب وحده) بالمترجم الذاتي تحت حد مكدس صغير:
+        # كان المترجم ينهار بإشارة ويخرج rumh بصمت rc=1
+        cases = [
+            "استورد ملف «جدول»\nاستورد ملف «نصوص»\nاطبع «سلام»\n",
+            "استورد ملف «نصوص»\nاستورد ملف «جدول»\nاطبع «سلام»\n",
+            "استورد ملف «حساب»\nاطبع «سلام»\n",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            for i, source in enumerate(cases):
+                src = os.path.join(tmp, f"p{i}.rumh")
+                exe = os.path.join(tmp, f"p{i}")
+                with open(src, "w", encoding="utf-8") as fh:
+                    fh.write(source)
+                cmd = (f"ulimit -s 1024; exec {sys.executable} "
+                       f"{os.path.join(HERE, 'rumh.py')} build {src} "
+                       f"--selfhost -o {exe}")
+                build = subprocess.run(
+                    ["bash", "-c", cmd], capture_output=True, text=True,
+                    encoding="utf-8", errors="replace", cwd=tmp,
+                    timeout=600)
+                self.assertEqual(build.returncode, 0,
+                                 build.stdout + build.stderr)
+                r = subprocess.run([exe], capture_output=True, text=True,
+                                   encoding="utf-8", errors="replace",
+                                   cwd=tmp, timeout=60)
+                self.assertEqual(r.stdout, "سلام\n")
+
+    def test_selfhost_failure_never_silent(self):
+        # فشل المترجم الذاتي بلا مخرجات أو بإشارة: خطأ عربي دائماً
+        sys.path.insert(0, HERE)
+        import rumh as rumh_cli
+        orig = rumh_cli._selfhost_compiler
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                src = os.path.join(tmp, "p.rumh")
+                with open(src, "w", encoding="utf-8") as fh:
+                    fh.write("اطبع «سلام»\n")
+                rumh_cli._selfhost_compiler = lambda: "/bin/false"
+                self.assertFalse(rumh_cli._build_selfhost(
+                    src, os.path.join(tmp, "x.c")))
+                self.assertIn("خطأ", rumh_cli._build_selfhost.last_error)
+                segv = os.path.join(tmp, "segv.sh")
+                with open(segv, "w", encoding="utf-8") as fh:
+                    fh.write("#!/bin/sh\nkill -SEGV $$\n")
+                os.chmod(segv, 0o755)
+                rumh_cli._selfhost_compiler = lambda: segv
+                self.assertFalse(rumh_cli._build_selfhost(
+                    src, os.path.join(tmp, "x.c")))
+                self.assertIn("إشارة", rumh_cli._build_selfhost.last_error)
+        finally:
+            rumh_cli._selfhost_compiler = orig
+
     def test_selfhost_strict_syntax_rejected(self):
         # صياغة صارمة: برامج مكسورة تُرفض بعربية ورقم سطر وخروج غير صفري
         # نهاية الكتلة الأخيرة تُستنتج من نهاية الملف (2.9.0)،

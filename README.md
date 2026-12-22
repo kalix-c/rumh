@@ -28,6 +28,9 @@ cd rumh
 ~/.local/bin/rumh doctor
 ```
 
+إن ظهر `Permission denied` عند تشغيل المثبّت، شغّله عبر
+`sh` بدلاً من ذلك: `sh native/install.sh --prefix ~/.local`.
+
 إن لم يكن `~/.local/bin` في `PATH` لديك، استعمل المسار
 الكامل `~/.local/bin/rumh` كما في الأعلى، أو أضفه إلى `PATH`.
 أول تشغيل يبني مترجم رُمح الذاتي مرة واحدة وقد يستغرق بضع

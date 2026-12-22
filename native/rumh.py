@@ -28,7 +28,7 @@ def _cc(c_path: str, output: str, static: bool = False,
     cmd = [os.environ.get("CC", "cc"), opt, "-std=gnu11"]
     if static:
         cmd.append("-static")
-    cmd += ["-o", output, c_path, "-lm", "-ldl"]
+    cmd += ["-o", output, c_path, "-lm", "-ldl", "-pthread"]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     except OSError:
@@ -147,13 +147,34 @@ def _run_tool(name: str, source_rel: str, args, extra_env=None) -> int:
     return proc.returncode
 
 
+def _raise_stack_limit():
+    """ارفع حد المكدس الناعم قبل تشغيل المترجم الذاتي ما أمكن."""
+    try:
+        import resource
+        soft, hard = resource.getrlimit(resource.RLIMIT_STACK)
+        want = 512 * 1024 * 1024
+        if hard != resource.RLIM_INFINITY:
+            want = min(want, hard)
+        if soft < want:
+            resource.setrlimit(resource.RLIMIT_STACK, (want, hard))
+    except Exception:
+        pass
+
+
 def _build_selfhost(source_path: str, c_path: str) -> bool:
-    """ترجم بمترجم رُمح الذاتي؛ True عند النجاح."""
+    """ترجم بمترجم رُمح الذاتي؛ True عند النجاح. لا فشل صامت أبداً:
+    last_error رسالة عربية دائماً عند الفشل، حتى لو قُتل المترجم
+    بإشارة (انهيار مكدس مثلاً) دون أي مخرجات."""
     try:
         mutarjim = _selfhost_compiler()
-    except Exception:
+    except Exception as exc:
+        _build_selfhost.last_error = (
+            f"خطأ: لم أستطع بناء مترجم رُمح الذاتي: {exc}")
         return False
     if not mutarjim:
+        _build_selfhost.last_error = (
+            "خطأ: لم أستطع بناء مترجم رُمح الذاتي "
+            "(مترجم C مفقود أو فشل بناؤه).")
         return False
     env = dict(os.environ)
     env.setdefault("RUMH_STDLIB", os.path.join(HERE, "stdlib"))
@@ -161,13 +182,27 @@ def _build_selfhost(source_path: str, c_path: str) -> bool:
         [mutarjim, os.path.abspath(source_path), os.path.abspath(c_path),
          os.path.join(HERE, "rumh_runtime.h")],
         capture_output=True, text=True, encoding="utf-8", errors="replace", env=env,
-        cwd=os.path.dirname(os.path.abspath(source_path)) or ".")
+        cwd=os.path.dirname(os.path.abspath(source_path)) or ".",
+        preexec_fn=_raise_stack_limit)
     if proc.returncode != 0 or "خطأ" in proc.stdout:
-        _build_selfhost.last_error = "\n".join(
+        detail = "\n".join(
             t.strip() for t in (proc.stdout, proc.stderr) if t.strip())
+        if proc.returncode < 0:
+            detail = (detail + "\n" if detail else "") + (
+                f"خطأ: توقف مترجم رُمح الذاتي بإشارة "
+                f"{-proc.returncode} دون إتمام الترجمة "
+                f"(غالباً تجاوز حد مكدس أو ذاكرة في هذه البيئة).")
+        elif not detail:
+            detail = (f"خطأ: فشل مترجم رُمح الذاتي برمز "
+                      f"{proc.returncode} دون رسالة.")
+        _build_selfhost.last_error = detail
         return False
     _build_selfhost.last_error = ""
-    return os.path.isfile(c_path) and os.path.getsize(c_path) > 0
+    if not (os.path.isfile(c_path) and os.path.getsize(c_path) > 0):
+        _build_selfhost.last_error = (
+            "خطأ: مترجم رُمح الذاتي لم يكتب كود C.")
+        return False
+    return True
 
 
 def build(source_path: str, output: str, static: bool = False,
@@ -183,9 +218,14 @@ def build(source_path: str, output: str, static: bool = False,
                     os.unlink(c_path)
                 return 0
         if compiler == "selfhost-only":
-            if getattr(_build_selfhost, "last_error", ""):
-                print(_build_selfhost.last_error, file=sys.stderr)
+            print(getattr(_build_selfhost, "last_error", "") or
+                  "خطأ: فشل مترجم رُمح الذاتي دون رسالة.",
+                  file=sys.stderr)
             return 1
+        print("تنبيه: مترجم رُمح الذاتي لم يستطع ترجمة هذا البرنامج؛ "
+              "أرجع إلى rumhc الآن. السبب:", file=sys.stderr)
+        print(getattr(_build_selfhost, "last_error", "") or
+              "خطأ: فشل مترجم رُمح الذاتي دون رسالة.", file=sys.stderr)
     try:
         with open(source_path, encoding="utf-8") as fh:
             source = fh.read()
@@ -201,9 +241,6 @@ def build(source_path: str, output: str, static: bool = False,
         if exc.source_line:
             print(f"  {exc.source_line}", file=sys.stderr)
         return 1
-    if compiler != "rumhc":
-        print("مترجم رُمح الذاتي لم يستطع ترجمة هذا البرنامج؛ "
-              "أرجع إلى rumhc.", file=sys.stderr)
     with open(c_path, "w", encoding="utf-8") as fh:
         fh.write(c_code)
     rc = _cc(c_path, output, static, opt=opt)

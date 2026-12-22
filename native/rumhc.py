@@ -920,11 +920,10 @@ class Compiler:
             if not self.in_function:
                 return [f"{pad}{pre}return 0;"]
             val = self.expr(a["value"]) if a["value"] is not None else "v_nil()"
-            if pre:  # قيّم القيمة قبل فك معالج الخطأ حتى يلتقط أخطاءها
-                self.counter += 1
-                t = self.counter
-                return [f"{pad}{{ Value _ret{t}={val}; {pre}return _ret{t}; }}"]
-            return [f"{pad}return {val};"]
+            self.counter += 1
+            t = self.counter
+            return [f"{pad}{{ Value _ret{t}={val}; {pre}"
+                    f"env_release(env); return _ret{t}; }}"]
         if k == "yield":
             return [f"{pad}rumh_yield({line},{self.expr(a['value'])});"]
         if k == "function_def":
@@ -1255,7 +1254,7 @@ class Compiler:
                 if p not in slots:
                     out.append(f"    env_define(env,{cstr(p)},args[{i}]);")
             out.extend(body_lines)
-            out.append("    return v_nil();")
+            out.append("    env_release(env); return v_nil();")
             out.append("}")
             out.append("")
         out.append("static int rumh_real_main(int argc,char** argv) {")

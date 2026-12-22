@@ -83,13 +83,26 @@ static void* rumh_malloc(size_t n){ gc_init_once(); return gc_state==1?p_gc_mall
 static void* rumh_malloc_atomic(size_t n){ gc_init_once();
     return (gc_state==1&&p_gc_malloc_atomic)?p_gc_malloc_atomic(n):malloc(n); }
 static void* rumh_calloc(size_t a,size_t b){ void* p=rumh_malloc(a*b); if(p)memset(p,0,a*b); return p; }
+/* مؤشر داخل صورة البرنامج التنفيذية (نص حرفي ثابت): لا يُحرَّر
+   ولا يُعاد تخصيصه، ويُشارَك كما هو بدل نسخه في كل تقييم —
+   بلا libgc كان نسخ الحرفيات في كل مقارنة يراكم مئات الميغابايت
+   في المترجم الذاتي (مرادف_ص وحدها آلاف المقارنات لكل رمز). */
+extern char __executable_start;
+static char rumh_image_end_marker;
+static int rumh_in_image(const void* p){
+    return (const char*)p>=&__executable_start
+        && (const char*)p<&rumh_image_end_marker;
+}
 static void* rumh_realloc(void* p,size_t n){
+    if(p&&rumh_in_image(p)){ void* q=rumh_malloc(n);
+        if(q)memcpy(q,p,n); return q; }
     gc_init_once();
     if(gc_state==1){ if(!p) return p_gc_malloc(n); if(p_gc_base(p)) return p_gc_realloc(p,n); }
     return realloc(p,n);
 }
+
 static void rumh_free(void* p){
-    if(!p) return; gc_init_once();
+    if(!p||rumh_in_image(p)) return; gc_init_once();
     if(gc_state==1&&p_gc_base(p)){ p_gc_free(p); return; }
     free(p);
 }
@@ -134,7 +147,7 @@ struct Gen { long pid; int rfd; int wfd; int done; };
    الحالة الشائعة في نداءات الدوال) فلا تخصيصات إضافية لكل نداء؛
    ما زاد يذهب لخريطة فائض تُخصَّص عند الحاجة فقط. */
 #define ENV_INLINE 2
-struct Env { Env* parent; int nvars; char* ikeys[ENV_INLINE];
+struct Env { Env* parent; int nvars; int captured; char* ikeys[ENV_INLINE];
              Value ivals[ENV_INLINE]; Map* overflow; };
 struct RumhClass {
     char* name; RumhClass* parent;
@@ -154,7 +167,8 @@ static Value v_nil(void){ Value v={0}; v.type=0; return v; }
 static Value v_bool(int b){ Value v={0}; v.type=1; v.i=!!b; return v; }
 static Value v_int(long long i){ Value v={0}; v.type=2; v.i=i; return v; }
 static Value v_double(double d){ Value v={0}; v.type=3; v.d=d; return v; }
-static Value v_str(const char* s){ Value v={0}; v.type=4; v.s=xstrdup(s?s:""); return v; }
+static Value v_str(const char* s){ Value v={0}; v.type=4;
+    v.s=(s&&rumh_in_image(s))?(char*)s:xstrdup(s?s:""); return v; }
 static Value v_str_own(char* s){ Value v={0}; v.type=4; v.s=s; return v; }
 /* قيمة «غير معرّفة بعد» لمحليات المؤشرات في المترجم: قراءتها ترجع
    لبحث البيئة (الخارجي أو خطأ عربي) كما قبل التحسين تماماً. */
@@ -238,12 +252,8 @@ static const char* intern_find(const char* s){
    الحرفي يرجع دائماً لنفس الاسم المداخل، فنتفادى التجزئة والمقارنة
    في كل بحث. لا تُستعمل إلا لمؤشرات داخل صورة البرنامج التنفيذية
    (نصوص حرفية ثابتة)، لا لنصوص ديناميكية قد يُعاد استعمال عنوانها. */
-extern char __executable_start;
 static struct { const char* ptr; const char* interned; } intern_ptr_cache[256];
-static int name_is_literal(const char* s){
-    return s>=(const char*)&__executable_start
-        && s<(const char*)&intern_tab;
-}
+static int name_is_literal(const char* s){ return rumh_in_image(s); }
 static const char* intern_cached(const char* s,int create);
 static const char* intern_name(const char* s){
     const char* found=intern_find(s);
@@ -293,8 +303,23 @@ static int map_get(Map* m,const char* k,Value* out){
     if(!key) return 0; /* كل مفاتيح الخرائط مداخلة، فغير المداخل غائب */
     return map_get_key(m,key,out);
 }
-static Env* env_new(Env* parent){ Env* e=malloc(sizeof(Env)); e->parent=parent;
-    e->nvars=0; e->overflow=NULL; memset(e->ikeys,0,sizeof e->ikeys); return e; }
+/* بيئات النداءات تُعاد لقائمة حرة عند رجوع الدالة ما لم تلتقطها
+   دالة قيمة (إغلاق): بلا libgc كان كل نداء يترك بيئته في الذاكرة
+   للأبد، والمحلل الذاتي ينادي ملايين المرات فيراكم مئات الميغا. */
+static Env* env_free_list;
+static Env* env_new(Env* parent){
+    Env* e=env_free_list;
+    if(e){ env_free_list=e->parent; }
+    else { e=malloc(sizeof(Env)); e->overflow=NULL; }
+    e->parent=parent; e->nvars=0; e->captured=0;
+    if(e->overflow) e->overflow->len=0;
+    memset(e->ikeys,0,sizeof e->ikeys); return e; }
+static void env_capture(Env* e){ for(;e;e=e->parent) e->captured=1; }
+static void env_release(Env* e){
+    if(!e||e==global_env||e->captured) return;
+    e->nvars=0; if(e->overflow) e->overflow->len=0;
+    memset(e->ikeys,0,sizeof e->ikeys);
+    e->parent=env_free_list; env_free_list=e; }
 /* بحث في بيئة واحدة فقط (بلا آباء)؛ key مداخل */
 static int env_lookup_key(Env* e,const char* key,Value* out){
     for(int i=0;i<e->nvars;i++) if(e->ikeys[i]==key){ *out=e->ivals[i]; return 1; }
@@ -1005,7 +1030,7 @@ static void register_function_gen(Env* env,const char* name,RumhFn fn,
                                   int nparams,int is_gen){
     /* دالة قيمة تلتقط بيئة تعريفها (إغلاق معجمي) وتُربط في البيئة الحالية */
     Value v={0}; v.type=9; v.s=(char*)intern_cached(name,1); v.fn=fn;
-    v.closure=env; v.nparams=nparams; v.is_gen=is_gen;
+    env_capture(env); v.closure=env; v.nparams=nparams; v.is_gen=is_gen;
     env_define(env,name,v);
     for(int i=0;i<fn_count;i++) if(fn_registry[i].name==v.s){
         fn_registry[i].fn=fn; fn_registry[i].nparams=nparams;
@@ -1126,7 +1151,7 @@ static void rumh_class_apply_decorator(Env* e,int line,RumhClass* c,
                                        const char* dec_name){
     for(int i=0;i<c->nmethods;i++) if(!strcmp(c->mnames[i],method)){
         Value fn={0}; fn.type=9; fn.s=(char*)intern_cached(method,1);
-        fn.fn=c->mfns[i]; fn.closure=e;
+        fn.fn=c->mfns[i]; env_capture(e); fn.closure=e;
         fn.nparams=c->mparams[i]+1; fn.is_gen=c->mgens[i];
         Value wrapped=rumh_call(e,line,dec_name,1,fn);
         if(wrapped.type!=9||wrapped.nparams<1){

@@ -217,6 +217,13 @@ class TestCorrection(unittest.TestCase):
         # 2.12.6: «١٢٣» تُقبل وتُحوّل إلى 123 (رجوع Instinct)
         self.assertEqual(run_arabic("اطبع(١٢٣)\n"), "123\n")
 
+    def test_tashkeel_guillemets_and_arabic_decimal(self):
+        # رجوع Instinct: إذَا + «نعم» + ١٢٣٫٥ في المحوّل نفسه
+        src = "إذَا صحيح:\n    اطبع(«نعم»)\nاطبع(١٢٣٫٥)\nاطبع(١٬٢٥٠)\n"
+        self.assertEqual(run_arabic(src), "نعم\n123.5\n1250\n")
+        # داخل نص عادي لا يُمسّ شيء
+        self.assertEqual(run_arabic('اطبع("«يبقى»")\n'), "«يبقى»\n")
+
     def test_standalone_illa_rejected_with_hint(self):
         with self.assertRaises(ArabicSyntaxError) as ctx:
             convert("إذا خطأ:\n    بلا_عمل\nإلا:\n    بلا_عمل\n")

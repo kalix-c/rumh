@@ -43,7 +43,24 @@ def _cc(c_path: str, output: str, static: bool = False,
               file=sys.stderr)
         return 127
     if proc.returncode != 0:
-        print(proc.stderr, file=sys.stderr)
+        # لا فشل صامت أبداً: cc1 المقتول ذاكرةً يخرج بلا stderr،
+        # فكان البناء يرجع rc=1 بسطر فارغ (عند Instinct).
+        detail = (proc.stderr or "").strip()
+        if detail:
+            print(detail, file=sys.stderr)
+        if proc.returncode < 0:
+            print(f"خطأ: توقف مترجم C ‏({cmd[0]}) بإشارة "
+                  f"{-proc.returncode} دون إتمام البناء؛ غالباً قُتل "
+                  "لتجاوز الذاكرة عند تحسين البرامج الضخمة. "
+                  "جرّب بناءً أخف: rumh build -O1 (أو -O0).",
+                  file=sys.stderr)
+            return 1
+        if not detail:
+            print(f"خطأ: فشل مترجم C ‏({cmd[0]}) برمز "
+                  f"{proc.returncode} دون أي رسالة؛ لم يُصنع "
+                  "الملف التنفيذي. جرّب -O1 للبرامج الضخمة، "
+                  "وتحقق من CC إن عيّنته بنفسك.",
+                  file=sys.stderr)
     return proc.returncode
 
 
@@ -217,15 +234,32 @@ def build(source_path: str, output: str, static: bool = False,
                 if not emit_c:
                     os.unlink(c_path)
                 return 0
-        if compiler == "selfhost-only":
-            print(getattr(_build_selfhost, "last_error", "") or
+            # المترجم الذاتي نجح وفشل cc وحده (رسالته العربية
+            # طُبعت في _cc): لا ندّعي فشل المترجم الذاتي،
+            # والرجوع إلى rumhc يعيد cc نفسه على C مشابه.
+            if compiler == "selfhost-only":
+                return rc
+            print("تنبيه: فشل مترجم C على كود المترجم الذاتي؛ "
+                  "أجرّب rumhc مرة واحدة.", file=sys.stderr)
+        else:
+            last_error = getattr(_build_selfhost, "last_error", "")
+            if compiler == "selfhost-only":
+                print(last_error or
+                      "خطأ: فشل مترجم رُمح الذاتي دون رسالة.",
+                      file=sys.stderr)
+                return 1
+            if last_error.startswith("خطأ في السطر"):
+                # خطأ صياغة في برنامج المستخدم يوقف البناء:
+                # الرجوع إلى rumhc يخفي تباين المحللين وقد
+                # يقبل صياغة مرفوضة (علامات اقتباس إنجليزية).
+                print(last_error, file=sys.stderr)
+                return 1
+            print("تنبيه: مترجم رُمح الذاتي لم يستطع ترجمة هذا "
+                  "البرنامج؛ أرجع إلى rumhc الآن. السبب:",
+                  file=sys.stderr)
+            print(last_error or
                   "خطأ: فشل مترجم رُمح الذاتي دون رسالة.",
                   file=sys.stderr)
-            return 1
-        print("تنبيه: مترجم رُمح الذاتي لم يستطع ترجمة هذا البرنامج؛ "
-              "أرجع إلى rumhc الآن. السبب:", file=sys.stderr)
-        print(getattr(_build_selfhost, "last_error", "") or
-              "خطأ: فشل مترجم رُمح الذاتي دون رسالة.", file=sys.stderr)
     try:
         with open(source_path, encoding="utf-8") as fh:
             source = fh.read()
@@ -1067,6 +1101,7 @@ def main(argv=None) -> int:
         static = False
         emit_c = None
         compiler = None
+        opt = "-O2"
         i = 1
         while i < len(rest):
             if rest[i] == "-o" and i + 1 < len(rest):
@@ -1084,12 +1119,17 @@ def main(argv=None) -> int:
             elif rest[i] == "--emit-c" and i + 1 < len(rest):
                 emit_c = rest[i + 1]
                 i += 2
+            elif rest[i] in ("-O0", "-O1", "-O2", "-O3"):
+                # برامج ضخمة (المنفّذ الذاتي) قد تقتل cc1 ذاكرةً عند
+                # -O2؛ -O1 أخف بناءً وبنفس السلوك.
+                opt = rest[i]
+                i += 1
             else:
                 print(f"خيار مجهول: {rest[i]}", file=sys.stderr)
                 return 2
         output = output or os.path.splitext(os.path.basename(source))[0]
         rc = build(source, output, static=static, emit_c=emit_c,
-                   compiler=compiler)
+                   compiler=compiler, opt=opt)
         if rc == 0:
             print(f"تم: {output} (ملف تنفيذي أصلي، بلا Python وقت التشغيل)")
         return rc

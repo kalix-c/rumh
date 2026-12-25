@@ -47,7 +47,10 @@ static int is_static_executable(void){
     if(got<52||eh[0]!=0x7f||eh[1]!='E'||eh[2]!='L'||eh[3]!='F'){
         fclose(f); return 0; }
     int is64=eh[4]==2;
-    unsigned long long phoff; unsigned phentsize,phnum;
+    /* التهيئة واجبة: memcpy يكتب بايتين فقط في unsigned،
+       وبقيته قمامة مكدس عند -O0 فتُكشف الثبات خطأً وتمنع
+       الواجهة والربط وجمع القمامة في ملف ديناميكي. */
+    unsigned long long phoff=0; unsigned phentsize=0,phnum=0;
     if(is64){ memcpy(&phoff,eh+32,8);
         memcpy(&phentsize,eh+54,2); memcpy(&phnum,eh+56,2); }
     else { unsigned int p32; memcpy(&p32,eh+28,4); phoff=p32;
@@ -1162,7 +1165,7 @@ static void rumh_class_apply_decorator(Env* e,int line,RumhClass* c,
         c->mgens[i]=wrapped.is_gen; c->mclosures[i]=wrapped.closure;
         return;
     }
-    rumh_error(line,"لم أجد الأسلوب باش نزخرفو.");
+    rumh_error(line,"لم أجد الأسلوب المطلوب للزخرفة.");
 }
 static void collect_fields(RumhClass* c,Map* m){
     if(c->parent)collect_fields(c->parent,m);
@@ -1532,7 +1535,7 @@ static Value rumh_task_start(Env* e,int line,const char* name,
     Value v={0}; v.type=12; v.task=t; return v;
 }
 static Value rumh_task_result(int line,Value v){
-    if(v.type!=12) rumh_error(line,"نتيجة مهمة تحتاج إلى مهمة بدات بـ«ابدأ مهمة».");
+    if(v.type!=12) rumh_error(line,"نتيجة مهمة تحتاج إلى مهمة بدأت بـ«ابدأ مهمة».");
     Task* t=v.task;
     if(t->has_result) return t->result;
     if(t->err) rumh_error(line,t->err);
@@ -1583,7 +1586,7 @@ static void gen_send(int fd,char kind,const char* payload){
 }
 static void rumh_yield(int line,Value v){
     if(gen_wfd<0)
-        rumh_error(line,"«أعط» تخدم غير داخل دالة مولدة.");
+        rumh_error(line,"«أعط» تعمل فقط داخل دالة مولدة.");
     if(!task_serializable(v))
         rumh_error(line,"قيمة «أعط» يجب أن تكون عدداً أو نصاً أو قائمة أو بطاقة، لا شيء من صنف أو دالة أو مولد.");
     char* j=value_to_string(rumh_to_json(v));
@@ -2871,7 +2874,7 @@ static Value db_run(int line,Value h,Value sql_v,int query,
         if(rc!=0||!st){ free(sql); if(st)p_sqlite3_finalize(st); db_fail(line,db); }
         if(first&&nparams) db_bind(line,st,params,nparams);
         else if(nparams&&!first){ p_sqlite3_finalize(st); free(sql);
-            rumh_error(line,"الوسائط المربوطة تخدم مع أمر SQL واحد فقط."); }
+            rumh_error(line,"الوسائط المربوطة تعمل مع أمر SQL واحد فقط."); }
         while(1){
             rc=p_sqlite3_step(st);
             if(rc==100){ /* صف */
@@ -4326,7 +4329,7 @@ static Value rumh_img_write(int line,Value img,Value path_v){
                 fputc(b,f); fputc(g,f); fputc(r,f); written+=3; }
             while(written++<stride) fputc(0,f); }
     }
-    if(fclose(f)!=0) rumh_error(line,"لم أستطع نكمل كتابة ملف الصورة.");
+    if(fclose(f)!=0) rumh_error(line,"لم أستطع إكمال كتابة ملف الصورة.");
     return v_nil();
 }
 static Value rumh_img_create(int line,Value w_v,Value h_v,Value color){
@@ -4437,7 +4440,7 @@ static Value img_read_png(int line,unsigned char* buf,size_t len){
         ?(depth==1||depth==2||depth==4||depth==8||depth==16)
         :(depth==8||depth==16));
     if(!depth_ok){ free(idat);
-        rumh_error(line,"نوع لون أو عمق PNG هادا غير مدعوم."); }
+        rumh_error(line,"نوع لون أو عمق PNG هذا غير مدعوم."); }
     if(ctype==3&&!palette_n){ free(idat);
         rumh_error(line,"PNG باللوحة ينقصه اللوحة (PLTE)."); }
     size_t row_bytes=((size_t)w*channels*depth+7)/8;
@@ -4700,7 +4703,7 @@ static Value rumh_audio_tone(int line,Value path_v,Value freq_v,
         if(v>32767)v=32767;
         if(v<-32768)v=-32768;
         aud_put_le16(f,(unsigned)(v&0xFFFF)); }
-    if(fclose(f)!=0) rumh_error(line,"لم أستطع نكمل كتابة ملف الصوت.");
+    if(fclose(f)!=0) rumh_error(line,"لم أستطع إكمال كتابة ملف الصوت.");
     return v_int(n);
 }
 static Value rumh_audio_info(int line,Value path_v){

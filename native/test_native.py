@@ -1715,7 +1715,9 @@ class TestNative(unittest.TestCase):
 
     def _run_all_layers(self, tmp, prog, expected, env_extra=None):
         """نفس البرنامج في المفسر والمترجمين والمنفّذ الذاتي."""
-        env = dict(os.environ, RUMH_CACHE=os.path.join(tmp, "cache"))
+        # كاش المترجم الذاتي مشترك بمفتاح بصمة مصادره، فلا عزل
+        # لكل اختبار: العزل كان يعيد بناءه في كل اختبار طبقات.
+        env = dict(os.environ)
         run = subprocess.run(
             [sys.executable,
              os.path.join(HERE, "..", "converter", "rumh_interpreter.py"),
@@ -1742,7 +1744,12 @@ class TestNative(unittest.TestCase):
         # بصمة مصادره حتى لا تعيد المجموعة بناءه في كل اختبار طبقات.
         import hashlib
         digest = hashlib.sha256()
-        for rel in (os.path.join("selfhost", "منفذ.rumh"), "rumhc.py",
+        # شجرة.rumh مستوردة في المنفّذ وruntime مضمّنة في بنائه:
+        # غيابهما عن البصمة أبقى منفّذاً قديماً يرفض «مبلغاً» و«هو»
+        # رغم إصلاح المصدر (تراجع كاش موثق عند Instinct).
+        for rel in (os.path.join("selfhost", "منفذ.rumh"),
+                    os.path.join("selfhost", "شجرة.rumh"),
+                    "rumhc.py", "rumh.py", "rumh_runtime.h",
                     os.path.join("..", "converter", "rumh_interpreter.py")):
             with open(os.path.join(HERE, rel), "rb") as fh:
                 digest.update(fh.read())
@@ -1754,7 +1761,7 @@ class TestNative(unittest.TestCase):
             build = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumh.py"), "build",
                  os.path.join(HERE, "selfhost", "منفذ.rumh"),
-                 "-o", munafidh + ".tmp", "--rumhc"],
+                 "-o", munafidh + ".tmp", "--rumhc", "-O1"],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=tmp, timeout=600)
             self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
             os.replace(munafidh + ".tmp", munafidh)
@@ -1766,6 +1773,48 @@ class TestNative(unittest.TestCase):
             timeout=120)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertEqual(run.stdout, expected, "evaluator")
+
+    def test_split_amount_zero_and_negative(self):
+        # رجوع Instinct: تقسيم الحصص بمبلغ صفري/سالب ورسالة خطئه
+        src = ("استورد ملف «نقود».\n"
+               "اطبع استدعِ تقسيم المبلغ إلى حصص عند 0 و 3.\n"
+               "حاول.\n"
+               "اطبع استدعِ تقسيم المبلغ إلى حصص عند (0 ناقص 5) و 2.\n"
+               "وإذا وقع خطأ.\n"
+               "اطبع «خطأ واضح».\n"
+               "نهاية المحاولة.\n"
+               "حاول.\n"
+               "اطبع استدعِ تقسيم المبلغ إلى حصص عند 10 و 0.\n"
+               "وإذا وقع خطأ.\n"
+               "اطبع «خطأ واضح».\n"
+               "نهاية المحاولة.\n")
+        expected = "[0.0, 0.0, 0.0]\nخطأ واضح\nخطأ واضح\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "حصص.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            # المنفّذ الذاتي داخل الاختبار: كان مستثنى لتراجع كاش
+            # «اسم غير معرّف: مبلغ» وبصمة الكاش صارت تشمل شجرة.
+            self._run_all_layers(
+                tmp, prog, expected,
+                env_extra={"RUMH_STDLIB": os.path.join(HERE, "stdlib")})
+
+    def test_selfhost_parser_huwa_anhi_diacritic_string(self):
+        # تباين محلل ذاتي عند Instinct: «الاسم هو» رموز زائدة،
+        # «أنهِ» اسم غير معرّف، وضمة «رُمح» تسقط من النص الحرفي.
+        src = ("الاسم هو «يوسف».\n"
+               "العدد هو 15.\n"
+               "اطبع «سلام من رُمح».\n"
+               "اطبع الاسم.\n"
+               "اطبع العدد.\n"
+               "أنهِ.\n"
+               "اطبع «بعد».\n")
+        expected = "سلام من رُمح\nيوسف\n15\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "تباين.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(tmp, prog, expected)
 
     def test_dates_library_all_layers(self):
         src = (
@@ -4473,6 +4522,73 @@ class TestNative(unittest.TestCase):
                 self.assertNotIn("مرحبا\n", r.stdout)
                 self.assertIn("«", r.stderr)
                 self.assertNotIn("أرجع إلى rumhc", r.stderr)
+
+    def test_tatweel_ba_and_literal_preserved_all_layers(self):
+        # تطويل «بـ» خارج النص يُطبَّع (الرمز «ب» واسم العقدة
+        # «اجمع ب») فيعمل اجمع/استبدل ذاتياً، وداخل النص الحرفي
+        # يبقى التطويل والتشكيل كما كُتبا: «رُمح بـ»
+        src = ("ضع قائمة فيها «أ» ثم «ب» في الحروف.\n"
+               "اطبع اجمع الحروف بـ«-».\n"
+               "اطبع «رُمح بـ».\n"
+               "اطبع استبدل «يوسف» بـ«رُمح» في «مرحباً يوسف».\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "تطويل.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(
+                tmp, prog, "أ-ب\nرُمح بـ\nمرحباً رُمح\n")
+
+    def test_cc_failure_never_silent(self):
+        # cc يفشل بلا stderr (كقتل cc1 ذاكرةً): خطأ عربي دائماً،
+        # لا rc=1 بسطر فارغ ولا ادعاء فشل المترجم الذاتي
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "سلام.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write("اطبع «سلام»\n")
+            env = dict(os.environ, CC="/bin/false")
+            for args in (["build", prog, "-o",
+                          os.path.join(tmp, "x"), "--rumhc"],
+                         ["build", prog, "-o",
+                          os.path.join(tmp, "y"), "--selfhost"]):
+                r = subprocess.run(
+                    [sys.executable, os.path.join(HERE, "rumh.py")]
+                    + args, capture_output=True, text=True,
+                    encoding="utf-8", errors="replace", timeout=300,
+                    env=env)
+                self.assertNotEqual(r.returncode, 0, args)
+                self.assertIn("مترجم C", r.stderr, args)
+                self.assertNotIn("فشل مترجم رُمح الذاتي دون رسالة",
+                                 r.stderr, args)
+
+    def test_gui_audio_o0_not_false_static(self):
+        # كشف الثبات كان يقرأ بايتات غير مهيأة عند -O0 (مسار
+        # rumh run) فيمنع الواجهة في ملف ديناميكي؛ dummy بلا شاشة
+        src = ("استعمل مكتبة الواجهة\n"
+               "استعمل مكتبة الصوت\n"
+               "ضع افتح من الواجهة عند «رُمح» و 320 و 240 في النافذة\n"
+               "اطبع حدث من الواجهة عند النافذة\n"
+               "ضع أغلق من الواجهة عند النافذة في مهمل\n"
+               "ضع نغمة من الصوت عند «نغمة.wav» و 440 و 0.05 في مهمل\n"
+               "اطبع شغّل من الصوت عند «نغمة.wav»\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "واجهة.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            exe = os.path.join(tmp, "واجهة")
+            build = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"),
+                 "build", prog, "-o", exe, "--rumhc", "-O0"],
+                capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=300)
+            self.assertEqual(build.returncode, 0,
+                             build.stdout + build.stderr)
+            env = dict(os.environ, SDL_VIDEODRIVER="dummy",
+                       SDL_AUDIODRIVER="dummy")
+            r = subprocess.run([exe], capture_output=True, text=True,
+                               encoding="utf-8", errors="replace",
+                               cwd=tmp, env=env, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(r.stdout, "لاشيء\n2205\n")
 
     def test_missing_cc_arabic_error_no_traceback(self):
         with tempfile.TemporaryDirectory() as tmp:

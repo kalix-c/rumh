@@ -185,8 +185,46 @@ def _tokenize(source: str) -> list[tokenize.TokenInfo]:
         ) from exc
 
 
+def _preprocess_arabic_literals(source: str) -> str:
+    """«نص» -> "نص"، و١٢٣٫٥ -> 123.5، و١٬٢٥٠ -> 1250.
+
+    خارج النصوص والتعليقات فقط؛ داخلها لا يُمسّ شيء.
+    """
+    out = []
+    i, n = 0, len(source)
+    while i < n:
+        c = source[i]
+        if c == "#":
+            j = source.find("\n", i)
+            j = n if j < 0 else j
+            out.append(source[i:j]); i = j; continue
+        if c in "\"'":
+            q = c * 3 if source.startswith(c * 3, i) else c
+            j = i + len(q)
+            while j < n:
+                if source[j] == "\\":
+                    j += 2; continue
+                if source.startswith(q, j):
+                    j += len(q); break
+                j += 1
+            out.append(source[i:j]); i = j; continue
+        if c == "«":
+            j = source.find("»", i + 1)
+            if j < 0:
+                out.append(c); i += 1; continue
+            out.append(repr(source[i + 1:j])); i = j + 1; continue
+        if c in "٫٬" and out and i + 1 < n \
+                and (out[-1][-1].isdigit() or out[-1][-1] in "٠١٢٣٤٥٦٧٨٩") \
+                and (source[i + 1].isdigit()
+                     or source[i + 1] in "٠١٢٣٤٥٦٧٨٩"):
+            out.append("." if c == "٫" else ""); i += 1; continue
+        out.append(c); i += 1
+    return "".join(out)
+
+
 def convert(source: str, *, check_syntax: bool = True) -> ConversionResult:
     """حوّل الكود العربي إلى Python، مع خريطة مواضع وتنبيهات تصحيح."""
+    source = _preprocess_arabic_literals(source)
     tokens = _tokenize(source)
     lines = source.splitlines(keepends=True)
     if not lines:

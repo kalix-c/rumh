@@ -776,7 +776,7 @@ def debug_command(rest) -> int:
         return 1
     except SystemExit as exc:
         return int(exc.code or 0)
-    print("كمل البرنامج.")
+    print("اكتمل البرنامج.")
     return 0
 
 

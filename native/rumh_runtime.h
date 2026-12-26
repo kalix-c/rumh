@@ -973,7 +973,7 @@ static Value rumh_now(void){ char buf[32]; time_t t=time(NULL);
 static void rumh_sleep(Value v){ if(is_num(v)&&as_double(v)>0) usleep((useconds_t)(as_double(v)*1000000)); }
 static void rumh_save_file(int line,Value v,const char* path,int append){
     FILE* f=fopen(path,append?"a":"w");
-    if(!f)rumh_error(line,"لم أستطع نفتح الملف.");
+    if(!f)rumh_error(line,"تعذّر فتح الملف.");
     char* s=value_to_string(v); fputs(s,f); free(s); fclose(f);
 }
 static Value rumh_read_file(int line,const char* path){
@@ -1061,7 +1061,7 @@ static Value rumh_call_args(Env* e,int line,const char* name,
         if(env_lookup_key(c,ikey,&fv)){
             if(fv.type==9){
                 if(fv.nparams!=nargs){
-                    char buf[512]; snprintf(buf,sizeof buf,"الدالة «%s» كتستقبل %d وسائط، ونتا عطيتيها %d.",
+                    char buf[512]; snprintf(buf,sizeof buf,"الدالة «%s» تستقبل %d وسائط، وقد أعطيتها %d.",
                         name,fv.nparams,nargs);
                     rumh_error(line,buf);
                 }
@@ -1074,7 +1074,7 @@ static Value rumh_call_args(Env* e,int line,const char* name,
     }
     for(int i=0;i<fn_count;i++) if(fn_registry[i].name==ikey){
         if(fn_registry[i].nparams!=nargs){
-            char buf[512]; snprintf(buf,sizeof buf,"الدالة «%s» كتستقبل %d وسائط، ونتا عطيتيها %d.",
+            char buf[512]; snprintf(buf,sizeof buf,"الدالة «%s» تستقبل %d وسائط، وقد أعطيتها %d.",
                 name,fn_registry[i].nparams,nargs);
             rumh_error(line,buf);
         }
@@ -1308,7 +1308,7 @@ static Value rumh_method_value(Env* e,int line,Value self,
     for(RumhClass* c=self.klass;c;c=c->parent)
         for(int i=0;i<c->nmethods;i++) if(!strcmp(c->mnames[i],method)){
             if(c->mparams[i]!=nargs){
-                char buf[512]; snprintf(buf,sizeof buf,"الدالة «%s» كتستقبل %d وسائط، ونتا عطيتيها %d.",
+                char buf[512]; snprintf(buf,sizeof buf,"الدالة «%s» تستقبل %d وسائط، وقد أعطيتها %d.",
                     method,c->mparams[i],nargs);
                 rumh_error(line,buf);
             }
@@ -1342,7 +1342,7 @@ static Value rumh_method(Env* e,int line,const char* obj,const char* method,int 
     for(RumhClass* c=self.klass;c;c=c->parent)
         for(int i=0;i<c->nmethods;i++) if(!strcmp(c->mnames[i],method)){
             if(c->mparams[i]!=nargs){
-                char buf[512]; snprintf(buf,sizeof buf,"الدالة «%s» كتستقبل %d وسائط، ونتا عطيتيها %d.",
+                char buf[512]; snprintf(buf,sizeof buf,"الدالة «%s» تستقبل %d وسائط، وقد أعطيتها %d.",
                     method,c->mparams[i],nargs);
                 rumh_error(line,buf);
             }
@@ -1549,7 +1549,7 @@ static Value rumh_task_result(int line,Value v){
         char msg[1400];
         if(len>1) snprintf(msg,sizeof msg,"المهمة وقع فيها خطأ: %s",buf+1);
         else snprintf(msg,sizeof msg,
-            "المهمة سالات بلا نتيجة (رمز الخروج %d).",
+            "المهمة انتهت بلا نتيجة (رمز الخروج %d).",
             WIFEXITED(status)?WEXITSTATUS(status):-1);
         t->err=xstrdup(msg); free(buf);
         rumh_error(line,t->err);
@@ -1865,7 +1865,7 @@ static Value rumh_sock_connect(int line,Value host_v,Value port_v){
     hints.ai_socktype=SOCK_STREAM; hints.ai_family=AF_UNSPEC;
     if(getaddrinfo(host,port,&hints,&res)!=0){
         char msg[512]; snprintf(msg,sizeof msg,
-            "لم أستطع نلقى المضيف «%s».",host); free(host);
+            "تعذّر العثور على المضيف «%s».",host); free(host);
         rumh_error(line,msg); }
     int fd=-1;
     for(ai=res;ai;ai=ai->ai_next){
@@ -1882,7 +1882,7 @@ static Value rumh_sock_connect(int line,Value host_v,Value port_v){
 static Value rumh_sock_listen(int line,Value port_v){
     int port=(int)as_double(port_v);
     int fd=socket(AF_INET,SOCK_STREAM,0);
-    if(fd<0)rumh_error(line,"لم أستطع نصاوب مقبس الخادم.");
+    if(fd<0)rumh_error(line,"تعذّر إنشاء مقبس الخادم.");
     int yes=1; setsockopt(fd,SOL_SOCKET,SO_REUSEADDR,&yes,sizeof yes);
     struct sockaddr_in addr={0};
     addr.sin_family=AF_INET; addr.sin_addr.s_addr=htonl(INADDR_ANY);
@@ -2370,7 +2370,7 @@ static int xml_name_char(unsigned char ch){
 static char* xml_read_name(XmlP* x){
     const char* start=x->p;
     while(xml_name_char((unsigned char)*x->p))x->p++;
-    if(x->p==start)rumh_error(x->line,"XML غير صحيح: كنتسنى اسم وسم.");
+    if(x->p==start)rumh_error(x->line,"XML غير صحيح: يُنتظر اسم وسم.");
     size_t n=(size_t)(x->p-start);
     char* name=malloc(n+1); memcpy(name,start,n); name[n]=0;
     return name;
@@ -2403,7 +2403,7 @@ static void xml_skip_misc(XmlP* x){
 }
 static Value xml_parse_element(XmlP* x,int depth){
     if(depth>256)rumh_error(x->line,"XML متداخل كثيراً (الحد 256).");
-    if(*x->p!='<')rumh_error(x->line,"XML غير صحيح: كنتسنى «<».");
+    if(*x->p!='<')rumh_error(x->line,"XML غير صحيح: يُنتظر «<».");
     x->p++;
     char* tag=xml_read_name(x);
     Value card={0}; card.type=6; card.map=calloc(1,sizeof(Map));
@@ -2590,7 +2590,7 @@ static Value rumh_ffi_open(int line,Value path_v){
     void* h=dlopen(path,RTLD_NOW|RTLD_GLOBAL);
     if(!h){ const char* e=dlerror();
         char msg[1024]; snprintf(msg,sizeof msg,
-            "لم أستطع نفتح المكتبة «%s»: %s",path,e?e:"سبب مجهول");
+            "تعذّر فتح المكتبة «%s»: %s",path,e?e:"سبب مجهول");
         free(path); rumh_error(line,msg); }
     free(path);
     for(int i=0;i<FFI_MAX;i++) if(!ffi_handles[i]){
@@ -2615,7 +2615,7 @@ static void* ffi_lookup(int line,Value handle_v,Value name_v){
 static Value rumh_ffi_call_double(int line,Value handle_v,Value name_v,
                                   int nargs,...){
     if(nargs<0||nargs>4)
-        rumh_error(line,"ناد_عشري كيستقبل حتى 4 وسائط عشرية.");
+        rumh_error(line,"ناد_عشري يستقبل حتى 4 وسائط عشرية.");
     double a[4]={0,0,0,0};
     va_list ap; va_start(ap,nargs);
     for(int i=0;i<nargs;i++)a[i]=as_double(va_arg(ap,Value));
@@ -2635,7 +2635,7 @@ static Value rumh_ffi_call_double(int line,Value handle_v,Value name_v,
 static Value rumh_ffi_call_int(int line,Value handle_v,Value name_v,
                                int nargs,...){
     if(nargs<0||nargs>4)
-        rumh_error(line,"ناد_صحيح كيستقبل حتى 4 وسائط صحيحة.");
+        rumh_error(line,"ناد_صحيح يستقبل حتى 4 وسائط صحيحة.");
     long long a[4]={0,0,0,0};
     va_list ap; va_start(ap,nargs);
     for(int i=0;i<nargs;i++)a[i]=(long long)as_double(va_arg(ap,Value));
@@ -2752,11 +2752,11 @@ static void kv_store(int line,const char* key,const char* val){
         free(ln); fclose(f); }
     map_set(&m,key,v_str(val));
     FILE* out=fopen("rumh.kv.tmp","w");
-    if(!out) rumh_error(line,"لم أستطع نكتب في ملف التخزين.");
+    if(!out) rumh_error(line,"تعذّرت كتابة في ملف التخزين.");
     for(int i=0;i<m.len;i++){ kv_escape(out,m.keys[i]); fputc('\t',out);
         kv_escape(out,m.vals[i].s); fputc('\n',out); }
     fclose(out);
-    if(rename("rumh.kv.tmp",path)!=0) rumh_error(line,"لم أستطع نحفظ التخزين.");
+    if(rename("rumh.kv.tmp",path)!=0) rumh_error(line,"تعذّر حفظ التخزين.");
 }
 static Value kv_stored(const char* key){
     FILE* f=fopen("rumh.kv","r"); if(!f) return v_nil();
@@ -2774,7 +2774,7 @@ static void rumh_store(int line,const char* key,Value v){
     if(sqlite_load()){
         sqlite3* db=NULL;
         if(p_sqlite3_open(rumh_db_path(),&db)!=0||!db)
-            rumh_error(line,"لم أستطع نفتح قاعدة التخزين.");
+            rumh_error(line,"تعذّر فتح قاعدة التخزين.");
         sqlite3_stmt* st=NULL;
         p_sqlite3_prepare(db,"CREATE TABLE IF NOT EXISTS rumh (k TEXT PRIMARY KEY, v TEXT)",-1,&st,NULL);
         p_sqlite3_step(st); p_sqlite3_finalize(st);
@@ -2783,7 +2783,7 @@ static void rumh_store(int line,const char* key,Value v){
         p_sqlite3_bind_text(st,2,val,-1,(void(*)(void*))-1);
         int rc=p_sqlite3_step(st); p_sqlite3_finalize(st); p_sqlite3_close(db);
         free(val);
-        if(rc!=101&&rc!=100) rumh_error(line,"لم أستطع نخزّن القيمة.");
+        if(rc!=101&&rc!=100) rumh_error(line,"تعذّر تخزين القيمة.");
         return;
     }
     kv_store(line,key,val); free(val);
@@ -2837,7 +2837,7 @@ static Value rumh_db_open(int line,Value path_v){
     sqlite3* db=NULL;
     int rc=p_sqlite3_open(path,&db); free(path);
     if(rc!=0||!db){ if(db)p_sqlite3_close(db);
-        rumh_error(line,"لم أستطع نفتح قاعدة البيانات. تأكد من المسار."); }
+        rumh_error(line,"تعذّر فتح قاعدة البيانات. تأكد من المسار."); }
     for(int i=0;i<DB_MAX;i++) if(!db_handles[i]){
         db_handles[i]=db; return v_int(i+1); }
     p_sqlite3_close(db);
@@ -2857,7 +2857,7 @@ static void db_bind(int line,sqlite3_stmt* st,Value* params,int n){
         else { char* t=value_to_string(v);
             rc=p_sqlite3_bind_text(st,i+1,t,-1,(void(*)(void*))-1);
             free(t); }
-        if(rc!=0) rumh_error(line,"لم أستطع نربط وسيطاً في الاستعلام."); }
+        if(rc!=0) rumh_error(line,"تعذّر ربط وسيطاً في الاستعلام."); }
 }
 static Value db_run(int line,Value h,Value sql_v,int query,
                     Value* params,int nparams){
@@ -3022,7 +3022,7 @@ static size_t curl_header_cb(void* data,size_t size,size_t nmemb,void* user){
 static Value http_result(int line,long status,char* body,Value headers,
                          int full){
     if(!full&&status>=400){ free(body); char buf[256];
-        snprintf(buf,sizeof buf,"الخادم رجّع خطأ %ld.",status);
+        snprintf(buf,sizeof buf,"الخادم أعاد خطأً %ld.",status);
         rumh_error(line,buf); }
     if(!full) return v_str_own(body?body:xstrdup(""));
     Value card=rumh_card(line,0);
@@ -3034,7 +3034,7 @@ static Value http_result(int line,long status,char* body,Value headers,
 static Value http_via_curl(int line,const char* url,const char* post_data,
                            char** req_headers,int n_headers,int full){
     void* c=p_curl_easy_init();
-    if(!c) rumh_error(line,"لم أستطع نبدا الاتصال بالشبكة.");
+    if(!c) rumh_error(line,"تعذّر بدء الاتصال بالشبكة.");
     StrBuf b={0};
     HeaderSink sink; sink.headers=rumh_list(line,0);
     p_curl_easy_setopt(c,RUMH_CURLOPT_URL,url);
@@ -3060,7 +3060,7 @@ static Value http_via_curl(int line,const char* url,const char* post_data,
     if(slist) p_curl_slist_free_all(slist);
     p_curl_easy_cleanup(c);
     if(rc!=0){ free(b.buf);
-        rumh_error(line,"لم أستطع نتصل بالرابط. تأكد من الرابط والاتصال."); }
+        rumh_error(line,"تعذّر الاتصال بالرابط. تأكد من الرابط والاتصال."); }
     return http_result(line,status,b.buf,sink.headers,full);
 }
 static char* dechunk(const char* body){
@@ -3094,7 +3094,7 @@ static Value http_via_socket(int line,const char* url,const char* post_data,
     struct addrinfo hints={0},*res=NULL;
     hints.ai_family=AF_UNSPEC; hints.ai_socktype=SOCK_STREAM;
     if(getaddrinfo(host,port,&hints,&res)!=0||!res)
-        rumh_error(line,"لم أستطع نلقى الخادم. تأكد من الرابط.");
+        rumh_error(line,"تعذّر العثور على الخادم. تأكد من الرابط.");
     int sock=-1;
     for(struct addrinfo* ai=res;ai;ai=ai->ai_next){
         sock=socket(ai->ai_family,ai->ai_socktype,ai->ai_protocol);
@@ -3106,7 +3106,7 @@ static Value http_via_socket(int line,const char* url,const char* post_data,
         close(sock); sock=-1;
     }
     freeaddrinfo(res);
-    if(sock<0) rumh_error(line,"لم أستطع نتصل بالخادم.");
+    if(sock<0) rumh_error(line,"تعذّر الاتصال بالخادم.");
     StrBuf req={0};
     char head[4096];
     if(post_data)
@@ -3129,7 +3129,7 @@ static Value http_via_socket(int line,const char* url,const char* post_data,
     while(sent<req.len){
         ssize_t w=send(sock,req.buf+sent,req.len-sent,0);
         if(w<=0){ close(sock); free(req.buf);
-            rumh_error(line,"لم أستطع نصيفط الطلب."); }
+            rumh_error(line,"تعذّر إرسال الطلب."); }
         sent+=(size_t)w;
     }
     free(req.buf);
@@ -3514,7 +3514,7 @@ static Value rumh_list_dir(int line,Value path_v){
     char* path=value_to_string(path_v);
     DIR* dir=opendir(path[0]?path:".");
     if(!dir){ char buf[512];
-        snprintf(buf,sizeof buf,"لم أستطع نفتح المجلد «%s». تأكد من المسار.",path);
+        snprintf(buf,sizeof buf,"تعذّر فتح المجلد «%s». تأكد من المسار.",path);
         free(path); rumh_error(line,buf); }
     char** names=NULL; int len=0,cap=0;
     struct dirent* ent;
@@ -3708,7 +3708,7 @@ static void gui_require(int line){
         rumh_error(line,"مكتبة SDL2 في هذا الجهاز تحتاج إلى دوال الواجهة الرسومية.");
     if(p_SDL_Init(0x20)!=0){ /* SDL_INIT_VIDEO */
         char buf[1024]; snprintf(buf,sizeof buf,
-            "لم أستطع نبدا الواجهة الرسومية: %s",p_SDL_GetError());
+            "تعذّر بدء الواجهة الرسومية: %s",p_SDL_GetError());
         rumh_error(line,buf); }
     gui_state=1;
 }
@@ -3737,13 +3737,13 @@ static Value rumh_gui_open(int line,Value title,Value w_v,Value h_v){
     void* win=p_SDL_CreateWindow(t,0x2FFF0000,0x2FFF0000,w,h,4);
     free(t);
     if(!win){ char buf[1024]; snprintf(buf,sizeof buf,
-        "لم أستطع نفتح النافذة: %s",p_SDL_GetError());
+        "تعذّر فتح النافذة: %s",p_SDL_GetError());
         rumh_error(line,buf); }
     /* معجَّل أولاً، والبرمجي احتياط (يخدم بلا شاشة: dummy) */
     void* ren=p_SDL_CreateRenderer(win,-1,2); /* ACCELERATED */
     if(!ren) ren=p_SDL_CreateRenderer(win,-1,1); /* SOFTWARE */
     if(!ren){ char buf[1024]; snprintf(buf,sizeof buf,
-        "لم أستطع نجهّز رسم النافذة: %s",p_SDL_GetError());
+        "تعذّر تجهيز رسم النافذة: %s",p_SDL_GetError());
         p_SDL_DestroyWindow(win); rumh_error(line,buf); }
     gui_wins[slot].win=win; gui_wins[slot].ren=ren;
     return v_int(slot+1);
@@ -4085,7 +4085,7 @@ static void ft_require(int line){
     if(p_FT_Init_FreeType(&lib)!=0
        ||p_FT_New_Face(lib,ft_font_path,0,&ft_face)!=0
        ||p_FT_Set_Pixel_Sizes(ft_face,0,24)!=0)
-        rumh_error(line,"لم أستطع نفتح خط رسم النص.");
+        rumh_error(line,"تعذّر فتح خط رسم النص.");
     ft_state=1;
 }
 /* (x,y) هي الزاوية العليا اليسرى لكتلة النص، الحجم ~24px.
@@ -4303,7 +4303,7 @@ static Value rumh_img_write(int line,Value img,Value path_v){
     if(!ppm&&!bmp&&!png){ free(path);
         rumh_error(line,"امتداد ملف الصورة يجب أن يكون .ppm أو .bmp أو .png."); }
     FILE* f=fopen(path,"wb"); free(path);
-    if(!f) rumh_error(line,"لم أستطع نكتب ملف الصورة. تأكد من المسار.");
+    if(!f) rumh_error(line,"تعذّرت كتابة ملف الصورة. تأكد من المسار.");
     if(png){
         img_write_png(line,w,h,pixels,f);
     }else if(ppm){
@@ -4543,7 +4543,7 @@ static Value img_write_png(int line,int w,int h,Value pixels,FILE* f){
     int zr=p_z_compress2(comp,&comp_len,raw,(unsigned long)raw_len,6);
     free(raw);
     if(zr!=0){ free(comp);
-        rumh_error(line,"لم أستطع نضغط بيانات PNG."); }
+        rumh_error(line,"تعذّر ضغط بيانات PNG."); }
     png_write_chunk(line,f,"IDAT",comp,comp_len);
     free(comp);
     png_write_chunk(line,f,"IEND",NULL,0);
@@ -4686,7 +4686,7 @@ static Value rumh_audio_tone(int line,Value path_v,Value freq_v,
     if(n<1) n=1;
     char* path=value_to_string(path_v);
     FILE* f=fopen(path,"wb"); free(path);
-    if(!f) rumh_error(line,"لم أستطع نكتب ملف الصوت. تأكد من المسار.");
+    if(!f) rumh_error(line,"تعذّرت كتابة ملف الصوت. تأكد من المسار.");
     unsigned long data_size=(unsigned long)(n*2);
     fputs("RIFF",f); aud_put_le32(f,36+data_size); fputs("WAVE",f);
     fputs("fmt ",f); aud_put_le32(f,16); aud_put_le16(f,1); /* PCM */
@@ -4771,7 +4771,7 @@ static void aud_require(int line){
         rumh_error(line,"مكتبة SDL2 في هذا الجهاز تحتاج إلى دوال الصوت.");
     if(p_SDL_InitSubSystem(0x10)!=0){ /* SDL_INIT_AUDIO */
         char buf[1024]; snprintf(buf,sizeof buf,
-            "لم أستطع نبدا الصوت: %s",
+            "تعذّر بدء الصوت: %s",
             p_SDL_GetError?p_SDL_GetError():"؟");
         rumh_error(line,buf); }
     aud_state=1;
@@ -4787,13 +4787,13 @@ static Value aud_play_s16(int line,const short* samples,
     unsigned short chunk=4096; memcpy(spec+8,&chunk,2);
     unsigned dev=p_SDL_OpenAudioDevice(NULL,0,spec,NULL,0);
     if(!dev){ char buf[1024]; snprintf(buf,sizeof buf,
-        "لم أستطع نفتح جهاز الصوت: %s",
+        "تعذّر فتح جهاز الصوت: %s",
         p_SDL_GetError?p_SDL_GetError():"؟");
         rumh_error(line,buf); }
     unsigned bytes=(unsigned)(frames*channels*2);
     if(p_SDL_QueueAudio(dev,samples,bytes)!=0){
         p_SDL_CloseAudioDevice(dev);
-        rumh_error(line,"لم أستطع ندفع الصوت لطابور SDL."); }
+        rumh_error(line,"تعذّر دفع الصوت لطابور SDL."); }
     p_SDL_PauseAudioDevice(dev,0);
     double seconds=rate?(double)frames/rate:0;
     long long waited_ms=0;

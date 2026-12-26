@@ -5779,6 +5779,50 @@ def _shape_visual(text):
 # ---------------------------------------------------------------- الواجهة
 # SDL2 بـctypes مباشرة (بلا pygame). النوافذ مقبضات صحيحة كما في القاعدة.
 
+def _sdl_signatures(lib):
+    """توقيعات ctypes كاملة لكل دوال SDL المستعملة.
+
+    بلا argtypes يفترض ctypes أن كل وسيط عدد C صحيح (32 بت)،
+    فيُقتطع مؤشر النافذة/العارض على 64 بت وينهار SDL_CreateRenderer
+    بـSIGSEGV حين يكون العنوان مرتفعاً (رجوع Instinct من clone نظيف).
+    """
+    import ctypes
+    vp, cp, i, u = (ctypes.c_void_p, ctypes.c_char_p,
+                    ctypes.c_int, ctypes.c_uint)
+    sig = {
+        "SDL_Init": (i, [u]),
+        "SDL_InitSubSystem": (i, [u]),
+        "SDL_Quit": (None, []),
+        "SDL_GetError": (cp, []),
+        "SDL_Delay": (None, [u]),
+        "SDL_CreateWindow": (vp, [cp, i, i, i, i, u]),
+        "SDL_CreateRenderer": (vp, [vp, i, u]),
+        "SDL_DestroyWindow": (None, [vp]),
+        "SDL_DestroyRenderer": (None, [vp]),
+        "SDL_SetRenderDrawColor": (i, [vp, ctypes.c_uint8,
+                                       ctypes.c_uint8, ctypes.c_uint8,
+                                       ctypes.c_uint8]),
+        "SDL_RenderClear": (i, [vp]),
+        "SDL_RenderPresent": (None, [vp]),
+        "SDL_RenderFillRect": (i, [vp, vp]),
+        "SDL_RenderDrawRect": (i, [vp, vp]),
+        "SDL_RenderDrawLine": (i, [vp, i, i, i, i]),
+        "SDL_RenderDrawPoints": (i, [vp, vp, i]),
+        "SDL_PollEvent": (i, [vp]),
+        "SDL_GetKeyName": (cp, [i]),
+        "SDL_OpenAudioDevice": (u, [cp, i, cp, vp, i]),
+        "SDL_QueueAudio": (i, [u, cp, u]),
+        "SDL_PauseAudioDevice": (None, [u, i]),
+        "SDL_GetQueuedAudioSize": (u, [u]),
+        "SDL_CloseAudioDevice": (None, [u]),
+    }
+    for name, (restype, argtypes) in sig.items():
+        fn = getattr(lib, name)
+        fn.restype = restype
+        fn.argtypes = argtypes
+    return lib
+
+
 def _sdl_load(state):
     """حمّل SDL2 وهيّئه مرة واحدة؛ خطأ عربي واضح إن غابت المكتبة."""
     if state.get("sdl_ready"):
@@ -5801,12 +5845,8 @@ def _sdl_load(state):
             raise _RumhLibError(
                 "مكتبة SDL2 لم نجدها، وهي لازمة لمكتبة الواجهة. "
                 "ثبّتها مثل: sudo apt install libsdl2-2.0-0 "
-                "ثم عاود المحاولة.")
-        lib.SDL_CreateWindow.restype = ctypes.c_void_p
-        lib.SDL_CreateRenderer.restype = ctypes.c_void_p
-        lib.SDL_GetError.restype = ctypes.c_char_p
-        lib.SDL_GetKeyName.restype = ctypes.c_char_p
-        lib.SDL_GetKeyName.argtypes = [ctypes.c_int]
+                "ثم أعد المحاولة.")
+        _sdl_signatures(lib)
         state["sdl"] = lib
     if lib.SDL_Init(0x00000020) != 0:  # SDL_INIT_VIDEO
         raise _RumhLibError(
@@ -5904,6 +5944,19 @@ def _freetype_face(state):
             continue
     if lib is None:
         return None
+    # توقيعات كاملة: بلا argtypes تُقتطع مؤشرات FreeType على 64 بت
+    lib.FT_Init_FreeType.restype = ctypes.c_int
+    lib.FT_Init_FreeType.argtypes = [ctypes.POINTER(ctypes.c_void_p)]
+    lib.FT_New_Face.restype = ctypes.c_int
+    lib.FT_New_Face.argtypes = [ctypes.c_void_p, ctypes.c_char_p,
+                                ctypes.c_long,
+                                ctypes.POINTER(ctypes.c_void_p)]
+    lib.FT_Set_Pixel_Sizes.restype = ctypes.c_int
+    lib.FT_Set_Pixel_Sizes.argtypes = [ctypes.c_void_p, ctypes.c_uint,
+                                       ctypes.c_uint]
+    lib.FT_Load_Char.restype = ctypes.c_int
+    lib.FT_Load_Char.argtypes = [ctypes.c_void_p, ctypes.c_ulong,
+                                 ctypes.c_int32]
     fonts = []
     if os.environ.get("RUMH_FONT"):
         fonts.append(os.environ["RUMH_FONT"])
@@ -5949,21 +6002,21 @@ def _gui_call(state, method, args):
         width = _media_int(args[1], "عرض النافذة")
         height = _media_int(args[2], "ارتفاع النافذة")
         if not (1 <= width <= 10000 and 1 <= height <= 10000):
-            raise _RumhLibError("عرض النافذة وارتفاعها يجب أن يكونوا بين 1 و10000.")
+            raise _RumhLibError("عرض النافذة وارتفاعها يجب أن يكونا بين 1 و10000.")
         centered = 0x2FFF0000  # SDL_WINDOWPOS_CENTERED
         window = sdl.SDL_CreateWindow(
             str(args[0]).encode("utf-8"), centered, centered,
             width, height, 4)  # SDL_WINDOW_SHOWN
         if not window:
             raise _RumhLibError(
-                "لم أستطع نفتح النافذة: "
+                "تعذّر فتح النافذة: "
                 + (sdl.SDL_GetError() or b"").decode("utf-8", "replace"))
         renderer = (sdl.SDL_CreateRenderer(window, -1, 6)  # مسرّع + vsync
                     or sdl.SDL_CreateRenderer(window, -1, 0))
         if not renderer:
             sdl.SDL_DestroyWindow(window)
             raise _RumhLibError(
-                "لم أستطع نصاوب عارض النافذة: "
+                "تعذّر إنشاء عارض النافذة: "
                 + (sdl.SDL_GetError() or b"").decode("utf-8", "replace"))
         state.setdefault("windows", {})
         state["win_seq"] = state.get("win_seq", 0) + 1
@@ -6077,7 +6130,7 @@ def _image_check(image):
         raise _RumhLibError("أبعاد الصورة يجب أن تكون بين 1 و10000، وبحد أقصى 40 مليون نقطة.")
     if not isinstance(pixels, list) or len(pixels) != width * height:
         raise _RumhLibError(
-            f"نقاط الصورة يجب أن يكونوا {width * height} نقطة "
+            f"نقاط الصورة يجب أن تكون {width * height} نقطة "
             f"(العرض × الارتفاع)، ولقيت "
             f"{len(pixels) if isinstance(pixels, list) else 'شيئاً آخر'}.")
     clean = []
@@ -6087,7 +6140,7 @@ def _image_check(image):
         try:
             clean.append([max(0, min(255, int(c))) for c in px])
         except (TypeError, ValueError):
-            raise _RumhLibError("قيم نقطة الصورة يجب أن يكونوا أعداداً بين 0 و255.")
+            raise _RumhLibError("قيم نقطة الصورة يجب أن تكون أعداداً بين 0 و255.")
     return width, height, clean
 
 
@@ -6411,7 +6464,7 @@ def _image_call(method, args):
                     "امتداد الصورة يجب أن يكون .ppm أو .bmp أو .png مثل «خارج.png».")
         except OSError:
             raise _RumhLibError(
-                f"لم أستطع نكتب الصورة «{path}»: تأكد من المسار والصلاحيات.")
+                f"تعذّرت كتابة الصورة «{path}»: تأكد من المسار والصلاحيات.")
         return None
     if m == "انشي":  # أنشئ/انشئ بعد التطبيع (ئ ← ي)
         _media_need(args, 3, "أنشئ من الصورة عند 100 و 80 و «أزرق»")
@@ -6473,17 +6526,13 @@ def _sdl_audio_load(state):
             raise _RumhLibError(
                 "مكتبة SDL2 لم نجدها، وهي لازمة لتشغيل الصوت. "
                 "ثبّتها مثل: sudo apt install libsdl2-2.0-0 "
-                "ثم عاود المحاولة.")
-        lib.SDL_CreateWindow.restype = ctypes.c_void_p
-        lib.SDL_CreateRenderer.restype = ctypes.c_void_p
-        lib.SDL_GetError.restype = ctypes.c_char_p
-        lib.SDL_GetKeyName.restype = ctypes.c_char_p
-        lib.SDL_GetKeyName.argtypes = [ctypes.c_int]
+                "ثم أعد المحاولة.")
+        _sdl_signatures(lib)
         state["sdl"] = lib
     if not state.get("sdl_audio_ready"):
         if lib.SDL_InitSubSystem(0x00000010) != 0:  # SDL_INIT_AUDIO
             raise _RumhLibError(
-                "لم أستطع نهيّئ صوت SDL2: "
+                "تعذّرت تهيئة صوت SDL2: "
                 + (lib.SDL_GetError() or b"").decode("utf-8", "replace"))
         state["sdl_audio_ready"] = True
     return lib
@@ -6497,15 +6546,14 @@ def _audio_play_s16(state, samples, channels, rate):
     sdl = _sdl_audio_load(state)
     spec = struct.pack("<iHBBHHIQQ", rate, 0x8010, channels, 0,
                        4096, 0, 0, 0, 0)  # S16SYS
-    sdl.SDL_OpenAudioDevice.restype = ctypes.c_uint
     device = sdl.SDL_OpenAudioDevice(None, 0, spec, None, 0)
     if not device:
         raise _RumhLibError(
-            "لم أستطع نفتح جهاز الصوت: "
+            "تعذّر فتح جهاز الصوت: "
             + (sdl.SDL_GetError() or b"").decode("utf-8", "replace"))
     try:
         if sdl.SDL_QueueAudio(device, samples, len(samples)) != 0:
-            raise _RumhLibError("لم أستطع ندفع الصوت لطابور SDL.")
+            raise _RumhLibError("تعذّر دفع الصوت لطابور SDL.")
         sdl.SDL_PauseAudioDevice(device, 0)
         frames = len(samples) // (2 * channels)
         deadline = _time.time() + frames / rate + 10
@@ -6529,7 +6577,7 @@ def _audio_call(state, method, args):
             freq = float(args[1])
             seconds = float(args[2])
         except (TypeError, ValueError):
-            raise _RumhLibError("تردد النغمة ومدتها يجب أن يكونوا عددين.")
+            raise _RumhLibError("تردد النغمة ومدتها يجب أن يكونا عددين.")
         if not (1 <= freq <= 20000):
             raise _RumhLibError("تردد النغمة يجب أن يكون بين 1 و20000 هرتز.")
         if not (0 < seconds <= 600):
@@ -6555,7 +6603,7 @@ def _audio_call(state, method, args):
                 wav.writeframes(bytes(frames))
         except (OSError, wave.Error):
             raise _RumhLibError(
-                f"لم أستطع نكتب الصوت «{path}»: تأكد من المسار والصلاحيات.")
+                f"تعذّرت كتابة الصوت «{path}»: تأكد من المسار والصلاحيات.")
         return total
     if m == "معلومات":
         _media_need(args, 1, "معلومات من الصوت عند «نغمة.wav»")
@@ -6608,7 +6656,7 @@ def _audio_call(state, method, args):
             freq = float(args[0])
             seconds = float(args[1])
         except (TypeError, ValueError):
-            raise _RumhLibError("تردد النغمة ومدتها يجب أن يكونوا عددين.")
+            raise _RumhLibError("تردد النغمة ومدتها يجب أن يكونا عددين.")
         if not (1 <= freq <= 20000):
             raise _RumhLibError("تردد النغمة يجب أن يكون بين 1 و20000 هرتز.")
         if not (0 < seconds <= 600):
@@ -8065,13 +8113,13 @@ class Interpreter:
         except Exception as exc:
             raise RumhRuntimeError(
                 nd.line,
-                "لم أستطع نتصل بالرابط. تأكد من الرابط والاتصال.",
+                "تعذّر الاتصال بالرابط. تأكد من الرابط والاتصال.",
                 nd.raw) from exc
         if full:
             return {"الحالة": status, "النص": body, "الرؤوس": resp_headers}
         if status >= 400:
             raise RumhRuntimeError(
-                nd.line, f"الخادم رجّع خطأ {status}.", nd.raw)
+                nd.line, f"الخادم أعاد خطأً {status}.", nd.raw)
         return body
 
     def _library_call(self, nd, lib, method, args):
@@ -8101,7 +8149,7 @@ class Interpreter:
                 except Exception as exc:
                     raise RumhRuntimeError(
                         nd.line,
-                        "لم أستطع نفتح قاعدة البيانات. تأكد من المسار.",
+                        "تعذّر فتح قاعدة البيانات. تأكد من المسار.",
                         nd.raw) from exc
                 self._db_seq += 1
                 self._db_handles[self._db_seq] = conn
@@ -8498,7 +8546,7 @@ class Interpreter:
                 except OSError as exc:
                     raise RumhRuntimeError(
                         nd.line,
-                        f"لم أستطع نفتح المكتبة «{args[0]}»: {exc}",
+                        f"تعذّر فتح المكتبة «{args[0]}»: {exc}",
                         nd.raw) from exc
                 self._ffi_seq += 1
                 self._ffi_libs[self._ffi_seq] = handle

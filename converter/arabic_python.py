@@ -185,10 +185,17 @@ def _tokenize(source: str) -> list[tokenize.TokenInfo]:
         ) from exc
 
 
+_HINDI_TO_ASCII = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
+
+
 def _preprocess_arabic_literals(source: str) -> str:
     """«نص» -> "نص"، و١٢٣٫٥ -> 123.5، و١٬٢٥٠ -> 1250.
 
-    خارج النصوص والتعليقات فقط؛ داخلها لا يُمسّ شيء.
+    خارج النصوص والتعليقات فقط؛ داخلها لا يُمسّ شيء. ويُجرَّد
+    التشكيل والتطويل وتُحوَّل الأرقام العربية الهندية إلى
+    0123456789 قبل التحليل اللفظي، فلا يتوقف قبول «إذَا» و«١٢٣»
+    على اختلاف محلل Python بين الإصدارات (رجوع Instinct: المحوّل
+    90/93 عنده بينما 93/93 محلياً على Python 3.12).
     """
     out = []
     i, n = 0, len(source)
@@ -218,7 +225,9 @@ def _preprocess_arabic_literals(source: str) -> str:
                 and (source[i + 1].isdigit()
                      or source[i + 1] in "٠١٢٣٤٥٦٧٨٩"):
             out.append("." if c == "٫" else ""); i += 1; continue
-        out.append(c); i += 1
+        if _DIACRITICS.match(c):
+            i += 1; continue  # حركة/شدة/تطويل خارج النص: لا معنى لها
+        out.append(c.translate(_HINDI_TO_ASCII)); i += 1
     return "".join(out)
 
 

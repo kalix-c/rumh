@@ -1582,7 +1582,7 @@ class TestNative(unittest.TestCase):
             "ضع ابدأ مهمة خاطئة عند 0 في السيئة\n"
             "اطبع نتيجة مهمة السيئة\n"
             "وإذا وقع خطأ\n"
-            "اطبع «تلقط خطأ المهمة»\n"
+            "اطبع «التقط خطأ المهمة»\n"
             "نهاية المحاولة\n"
             "حاول\n"
             "اطبع نتيجة مهمة 5\n"
@@ -1590,7 +1590,7 @@ class TestNative(unittest.TestCase):
             "اطبع «ليس مهمة»\n"
             "نهاية المحاولة\n"
         )
-        expected = "42 20\n42\n11\n1\nتلقط خطأ المهمة\nليس مهمة\n"
+        expected = "42 20\n42\n11\n1\nالتقط خطأ المهمة\nليس مهمة\n"
         import time
         with tempfile.TemporaryDirectory() as tmp:
             prog = os.path.join(tmp, "مهام.rumh")
@@ -4882,8 +4882,8 @@ class TestRelease20(unittest.TestCase):
             self.assertEqual(session.returncode, 0, session.stderr)
             self.assertIn("توقّف عند السطر 3", session.stdout)
             self.assertIn("المجموع = 0", session.stdout)
-            self.assertIn("كمل البرنامج", session.stdout)
-            self.assertIn("مصحّح> 6\nكمل البرنامج.", session.stdout)
+            self.assertIn("اكتمل البرنامج", session.stdout)
+            self.assertIn("مصحّح> 6\nاكتمل البرنامج.", session.stdout)
         r = compile_and_run(
             source="ضع 1 في س\nنقطة توقف\nاطبع س\n")
         self.assertEqual(r.stdout, "1\n")

@@ -23,13 +23,15 @@
 ```sh
 git clone https://github.com/kalix-c/rumh.git
 cd rumh
-./native/install.sh --prefix ~/.local
+sh native/install.sh --prefix ~/.local
 ~/.local/bin/rumh version
 ~/.local/bin/rumh doctor
 ```
 
-إن ظهر `Permission denied` عند تشغيل المثبّت، شغّله عبر
-`sh` بدلاً من ذلك: `sh native/install.sh --prefix ~/.local`.
+نستعمل `sh` لأن وضع تنفيذ `install.sh` في Git ما يزال
+100644، فالتشغيل المباشر `./native/install.sh` قد يعطي
+`Permission denied` من clone جديد؛ هذا احتياط مؤقت حتى
+يُصلح وضع الملف في Git إلى 100755.
 
 إن لم يكن `~/.local/bin` في `PATH` لديك، استعمل المسار
 الكامل `~/.local/bin/rumh` كما في الأعلى، أو أضفه إلى `PATH`.

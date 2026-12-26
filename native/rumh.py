@@ -344,7 +344,7 @@ def _normalize_package_source(source: str):
     مجلد محلي بهذا المسار فعلاً (سلوك المجلدات القديم محفوظ)."""
     src = (source or "").strip()
     if not src:
-        raise ValueError("مصدر الحزمة خاوي.")
+        raise ValueError("مصدر الحزمة فارغ.")
     if src.startswith("-"):
         raise ValueError(
             f"مصدر الحزمة مرفوض: «{src}» يبدأ بـ«-» وقد يُقرأ خياراً.")

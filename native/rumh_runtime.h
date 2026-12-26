@@ -2523,7 +2523,7 @@ static void xml_write_into(int line,Value v,char** buf,
         rumh_error(line,"نص_XML يحتاج إلى بطاقة فيها الوسم.");
     char* tag=value_to_string(tag_v);
     if(!tag[0]){ free(tag);
-        rumh_error(line,"وسم XML خاوي."); }
+        rumh_error(line,"وسم XML فارغ."); }
     xml_buf_put(buf,len,cap,"<",1);
     xml_buf_put(buf,len,cap,tag,strlen(tag));
     Value attrs;

@@ -6400,7 +6400,7 @@ def _image_read_jpeg(data, path):
     except ImportError:
         raise _RumhLibError(
             "قراءة JPEG في المفسر تحتاج مكتبة Pillow، وهي غير "
-            "مثبتاش هنا. الملف التنفيذي الأصلي يقرأ JPEG بـlibjpeg "
+            "مثبتة هنا. الملف التنفيذي الأصلي يقرأ JPEG بـlibjpeg "
             "مباشرة، أو حوّل الصورة PNG/PPM.")
     import io
     try:
@@ -8652,8 +8652,8 @@ class Interpreter:
                     for k, v in value.items()}
         raise RumhRuntimeError(
             nd.line,
-            "نتيجة المهمة تحتاج تكون عدداً أو نصاً أو قائمة أو بطاقة، "
-            "ليس شيء من صنف أو دالة.", nd.raw)
+            "نتيجة المهمة يجب أن تكون عدداً أو نصاً أو قائمة أو بطاقة، "
+            "لا شيئاً من صنف أو دالة.", nd.raw)
 
     def _task_result(self, nd, task):
         if not isinstance(task, RumhTask):

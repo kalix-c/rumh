@@ -135,7 +135,7 @@ class TestNative(unittest.TestCase):
             self.assertEqual(r1.stdout, "50\n")
             r2 = compile_and_run(
                 source="اطبع قيمة مخزنة «نقط-يوسف»\n"
-                       "اطبع قيمة مخزنة «ما-كاينش»\n", cwd=tmp)
+                       "اطبع قيمة مخزنة «غير-موجود»\n", cwd=tmp)
             self.assertEqual(r2.stdout, "50\nلاشيء\n")
 
     def test_storage_kv_fallback(self):
@@ -329,7 +329,7 @@ class TestNative(unittest.TestCase):
                     "عنوان كبير «مرحباً من رُمح»\n"
                     "عند طلب «/api» أرجع حوّل بطاقة فيها الحالة «يعمل» "
                     "إلى نص\n"
-                    "وإلا أرجع «ما تلقاش»\n"
+                    "وإلا أرجع «غير موجود»\n"
                     "نهاية الخادم\n")
             exe = os.path.join(tmp, "web")
             build = subprocess.run(
@@ -376,7 +376,7 @@ class TestNative(unittest.TestCase):
                 "استورد ملف «نصوص» باسم نصوص\n"
                 "استورد ملف «ملفات» باسم ملفات\n"
                 "استورد ملف «وقت» باسم وقت\n"
-                "دالة عكس_النص تأخذ النص\nأرجع «ديالي»\nنهاية الدالة\n"
+                "دالة عكس_النص تأخذ النص\nأرجع «لي»\nنهاية الدالة\n"
                 "اطبع عكس_النص عند «abc» ثم "
                 "عكس_النص من نصوص عند «abc»\n"
                 f"كتابة_النص_في_ملف من ملفات عند «{path}» و «سلام»\n"
@@ -384,7 +384,7 @@ class TestNative(unittest.TestCase):
                 "اطبع معرفة_تاريخ_اليوم من وقت عند\n")
             r = compile_and_run(source=src)
             lines = r.stdout.splitlines()
-            self.assertEqual(lines[:2], ["ديالي cba", "سلام"])
+            self.assertEqual(lines[:2], ["لي cba", "سلام"])
             self.assertRegex(lines[2], r"^\d{4}-\d{2}-\d{2}$")
 
     def test_repl_piped(self):
@@ -411,7 +411,7 @@ class TestNative(unittest.TestCase):
                     "عند طلب «/مستخدم/:الاسم» أرجع «مرحباً » زائد الاسم\n"
                     "عند طلب «/صدى» أرجع الجسم\n"
                     "عند طلب «/بحث» أرجع الكلمة من الاستعلام\n"
-                    "وإلا أرجع «ما تلقاش»\nنهاية الخادم\n")
+                    "وإلا أرجع «غير موجود»\nنهاية الخادم\n")
             exe = os.path.join(tmp, "web")
             build = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumhc.py"), src, "-o", exe],
@@ -484,7 +484,7 @@ class TestNative(unittest.TestCase):
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self, *args): pass
             def do_GET(self):
-                body = '{"الحالة": "خدام"}'.encode()
+                body = '{"الحالة": "يعمل"}'.encode()
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers(); self.wfile.write(body)
@@ -507,7 +507,7 @@ class TestNative(unittest.TestCase):
             r = compile_and_run(source=src)
         finally:
             server.shutdown(); server.server_close()
-        self.assertEqual(r.stdout, "خدام\nصحيح\n18\n")
+        self.assertEqual(r.stdout, "يعمل\nصحيح\n18\n")
 
     def test_selfhost_parser_native(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -613,7 +613,7 @@ class TestNative(unittest.TestCase):
                     "أرجع «تمام»\nنهاية الدالة\n"
                     f"خادم على المنفذ {port}\n"
                     "عند طلب «/بطيء» أرجع بطيئة عند 0\n"
-                    "وإلا أرجع «ما تلقاش»\nنهاية الخادم\n")
+                    "وإلا أرجع «غير موجود»\nنهاية الخادم\n")
             exe = os.path.join(tmp, "web")
             build = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumhc.py"), src, "-o", exe],
@@ -858,15 +858,15 @@ class TestNative(unittest.TestCase):
             exe = self._selfhost_compile(
                 mutarjim, tmp, "collision",
                 "استورد ملف «نصوص» باسم نصوص\n"
-                "دالة عكس_النص تأخذ النص\nأرجع «ديالي»\nنهاية الدالة\n"
+                "دالة عكس_النص تأخذ النص\nأرجع «لي»\nنهاية الدالة\n"
                 "اطبع عكس_النص عند «abc» ثم "
                 "عكس_النص من نصوص عند «abc»\n")
             r = subprocess.run([exe], capture_output=True, text=True, encoding="utf-8", errors="replace",
                                env={}, cwd=tmp)
-            self.assertEqual(r.stdout, "ديالي cba\n")
+            self.assertEqual(r.stdout, "لي cba\n")
 
     def test_selfhost_web_server_curl(self):
-        # خادم ويب مترجم بمترجم رُمح الذاتي يخدم فعلياً
+        # خادم ويب مترجم بمترجم رُمح الذاتي يعمل فعلياً
         import time as _t
         with tempfile.TemporaryDirectory() as tmp:
             mutarjim = self._build_mutarjim(tmp)
@@ -881,7 +881,7 @@ class TestNative(unittest.TestCase):
                 "عنوان كبير «مرحباً من رُمح» ثم فقرة «خادم ذاتي»\n"
                 "عند طلب «/api» أرجع حوّل بطاقة فيها الحالة «يعمل» "
                 "إلى نص\n"
-                "وإلا أرجع «ما تلقاش»\nنهاية الخادم\n")
+                "وإلا أرجع «غير موجود»\nنهاية الخادم\n")
             proc = subprocess.Popen([exe], stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
                                     env={}, cwd=tmp)
@@ -2093,7 +2093,7 @@ class TestNative(unittest.TestCase):
             "ضع أغلق من المقابس_الحية عند الاتصال في المهمل\n"
             "حاول\n"
             "ضع اتصل من المقابس_الحية عند «wss://127.0.0.1/» في المشفر\n"
-            "اطبع «ما خاصوش يطبع»\n"
+            "اطبع «لا يجب أن يطبع»\n"
             "وإذا وقع خطأ\n"
             "اطبع «wss مرفوض»\n"
             "نهاية المحاولة\n"
@@ -2131,7 +2131,7 @@ class TestNative(unittest.TestCase):
             "اطبع نص_XML من البيانات عند بطاقة_يدوية\n"
             "حاول\n"
             "ضع حلّل_XML من البيانات عند «<أ><ب></أ>» في الخاطئ\n"
-            "اطبع «ما خاصوش يطبع»\n"
+            "اطبع «لا يجب أن يطبع»\n"
             "وإذا وقع خطأ\n"
             "اطبع «XML خاطئ تلتقط»\n"
             "نهاية المحاولة\n"
@@ -2315,7 +2315,7 @@ class TestNative(unittest.TestCase):
             "اطبع العنصر 1 من النقطة ثم العنصر 2 من النقطة ثم العنصر 3 من النقطة\n"
             "حاول\n"
             "ضع اقرأ من الصورة عند «فاسدة.jpg» في مهمل\n"
-            "اطبع «ما خاصوش»\n"
+            "اطبع «لا يجب»\n"
             "وإذا وقع خطأ\n"
             "اطبع «JPEG فاسد يلتقط»\n"
             "نهاية المحاولة\n"
@@ -2395,7 +2395,7 @@ class TestNative(unittest.TestCase):
             'اطبع مفاتيح التلميذ.\n'
             'حاول.\n'
             'احذف «المدينة» من التلميذ.\n'
-            'اطبع «ما خاصوش».\n'
+            'اطبع «لا يجب».\n'
             'وإذا وقع خطأ.\n'
             'اطبع «حذف مفقود يلتقط».\n'
             'نهاية المحاولة.\n'
@@ -2526,13 +2526,13 @@ class TestNative(unittest.TestCase):
             "استعمل مكتبة الصوت\n"
             "حاول\n"
             "ضع اقرأ من الصورة عند «لا-يوجد.ppm» في مهمل\n"
-            "اطبع «ما خاصوش»\n"
+            "اطبع «لا يجب»\n"
             "وإذا وقع خطأ\n"
             "اطبع «صورة مفقودة تلتقط»\n"
             "نهاية المحاولة\n"
             "حاول\n"
             "ضع معلومات من الصوت عند «لا-يوجد.wav» في مهمل\n"
-            "اطبع «ما خاصوش»\n"
+            "اطبع «لا يجب»\n"
             "وإذا وقع خطأ\n"
             "اطبع «صوت مفقود يلتقط»\n"
             "نهاية المحاولة\n"
@@ -2584,13 +2584,13 @@ class TestNative(unittest.TestCase):
             "اطبع عمر التلميذ\n"
             "اطبع خذ «مرحباً» أو «مجهول»\n"
             "اطبع استدعِ جمع الأعداد 20 و 22\n"
-            "ضع استدعِ قراءة النص في البطاقة «{\"الحالة\": \"خدام\"}» في الرد\n"
+            "ضع استدعِ قراءة النص في البطاقة «{\"الحالة\": \"يعمل\"}» في الرد\n"
             "اطبع حالة الرد\n"
             "استعمل مكتبة الرياضيات\n"
             "اطبع sqrt 144 من الرياضيات\n"
             "اطبع sqrt من الرياضيات عند 81\n"
         )
-        expected = "يوسف 15\n16\nمرحباً\n42\nخدام\n12.0\n9.0\n"
+        expected = "يوسف 15\n16\nمرحباً\n42\nيعمل\n12.0\n9.0\n"
         with tempfile.TemporaryDirectory() as tmp:
             prog = os.path.join(tmp, "جملة.rumh")
             with open(prog, "w", encoding="utf-8") as fh:
@@ -2801,7 +2801,7 @@ class TestNative(unittest.TestCase):
                 "حاول\n"
                 f"ضع اتصل من المقابس_الحية عند "
                 f"«wss://127.0.0.1:{port}/صدى» في المشفر\n"
-                "اطبع «ما خاصوش يطبع»\n"
+                "اطبع «لا يجب أن يطبع»\n"
                 "وإذا وقع خطأ\n"
                 "اطبع «رفض الشهادة الذاتية»\n"
                 "نهاية المحاولة\n"
@@ -3064,7 +3064,7 @@ class TestNative(unittest.TestCase):
             self._run_all_layers(tmp, prog, expected)
 
     def test_generators_lazy_native_layers(self):
-        # الكسل الحقيقي في المفسر والمترجمين: الجسم ما يخدمش قبل أول
+        # الكسل الحقيقي في المفسر والمترجمين: الجسم لا يعمل قبل أول
         # طلب، ومولد لا نهائي مع اخرج مبكر يسالي. المنفّذ الذاتي
         # يجمع فوراً فما يدخلش هنا (حد موثق)
         src = (
@@ -3152,7 +3152,7 @@ class TestNative(unittest.TestCase):
             "ضع العنصر 1 من العد في صف_العد\n"
             "اطبع العدد من صف_العد\n"
             "حاول\n"
-            "ضع نفّذ من القاعدة عند ق و «INSERT INTO ما_كاينش "
+            "ضع نفّذ من القاعدة عند ق و «INSERT INTO غير_موجود "
             "VALUES (1)» في مهمل\n"
             "وإذا وقع خطأ\n"
             "اطبع «خطأ قاعدة ملتقط»\n"
@@ -4683,8 +4683,8 @@ class TestRelease20(unittest.TestCase):
 
     def test_compatibility_1_2_and_1_6_styles(self):
         for name, expected in (
-                ("توافق_1_2.rumh", "يوسف 81\nخدام\n1\n2\n3\n"),
-                ("توافق_1_6.rumh", "سارة 16\nخدامة\n")):
+                ("توافق_1_2.rumh", "يوسف 81\nيعمل\n1\n2\n3\n"),
+                ("توافق_1_6.rumh", "سارة 16\nتعمل\n")):
             src = os.path.join(HERE, "توافق", name)
             with tempfile.TemporaryDirectory() as tmp:
                 exe = os.path.join(tmp, "prog")
@@ -4757,7 +4757,7 @@ class TestRelease20(unittest.TestCase):
                 fh.write(
                     f"خادم على المنفذ {port}\n"
                     "عند طلب «/ملف/:الاسم» أرجع «ملف:» زائد الاسم\n"
-                    "وإلا أرجع «ما تلقاش»\n"
+                    "وإلا أرجع «غير موجود»\n"
                     "نهاية الخادم\n")
             wexe = os.path.join(tmp, "web")
             build = subprocess.run(
@@ -4783,7 +4783,7 @@ class TestRelease20(unittest.TestCase):
                         body = exc.read().decode(); break
                     except OSError:
                         _t.sleep(0.1)
-                # إما 404 «ما تلقاش» أو اسم معامل حرفي — لا محتوى ملف
+                # إما 404 «غير موجود» أو اسم معامل حرفي — لا محتوى ملف
                 self.assertIsNotNone(body)
                 self.assertNotIn("root:", body)
             finally:
@@ -4817,7 +4817,7 @@ class TestRelease20(unittest.TestCase):
                     f"خادم آمن على المنفذ {port} بشهادة «{cert}» "
                     f"ومفتاح «{key}»\n"
                     "عند طلب «/» أرجع «مرحباً آمناً»\n"
-                    "وإلا أرجع «ما تلقاش»\nنهاية الخادم\n")
+                    "وإلا أرجع «غير موجود»\nنهاية الخادم\n")
             exe = os.path.join(tmp, "آمن")
             build = subprocess.run(
                 [sys.executable, os.path.join(HERE, "rumhc.py"),

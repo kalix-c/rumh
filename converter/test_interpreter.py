@@ -109,7 +109,7 @@ class TestCore(unittest.TestCase):
             "اطبع طول النقط ثم مجموع النقط\n"
             "اطبع أكبر قيمة في النقط ثم أصغر قيمة في النقط\n"
             "اطبع العنصر 1 من النقط\n"
-            "ضع قائمة فارغة في خاوية\nاطبع طول خاوية\n"
+            "ضع قائمة فارغة في خالية\nاطبع طول خالية\n"
         )
         self.assertEqual(run(src), "3 40\n17 9\n14\n0\n")
 
@@ -328,9 +328,9 @@ class TestServerNamespaceStdlib(unittest.TestCase):
     def test_namespace_collision(self):
         result = run_rumh(
             "استورد ملف «نصوص» باسم نصوص\n"
-            "دالة عكس_النص تأخذ النص\nأرجع «ديالي»\nنهاية الدالة\n"
+            "دالة عكس_النص تأخذ النص\nأرجع «لي»\nنهاية الدالة\n"
             "اطبع عكس_النص عند «abc» ثم عكس_النص من نصوص عند «abc»\n")
-        self.assertEqual(result.stdout, "ديالي cba\n")
+        self.assertEqual(result.stdout, "لي cba\n")
 
     def test_stdlib_files_and_time(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -361,7 +361,7 @@ class TestServerNamespaceStdlib(unittest.TestCase):
             "عند طلب «/» أرجع صفحة عنوانها «موقعي» فيها "
             "عنوان كبير «مرحباً»\n"
             "عند طلب «/api» أرجع حوّل بطاقة فيها الحالة «يعمل» إلى نص\n"
-            "وإلا أرجع «ما تلقاش»\n"
+            "وإلا أرجع «غير موجود»\n"
             "نهاية الخادم\n")
         thread = threading.Thread(target=interp.run, args=(src,),
                                   daemon=True)
@@ -402,7 +402,7 @@ class TestServerNamespaceStdlib(unittest.TestCase):
                "عند طلب «/مستخدم/:الاسم» أرجع «مرحباً » زائد الاسم\n"
                "عند طلب «/صدى» أرجع الجسم\n"
                "عند طلب «/بحث» أرجع الكلمة من الاستعلام\n"
-               "وإلا أرجع «ما تلقاش»\nنهاية الخادم\n")
+               "وإلا أرجع «غير موجود»\nنهاية الخادم\n")
         threading.Thread(target=interp.run, args=(src,), daemon=True).start()
         try:
             def get(path, data=None):

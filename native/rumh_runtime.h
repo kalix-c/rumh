@@ -38,7 +38,7 @@ static void* (*p_gc_base)(void*);
 static int gc_state; /*0 لم تُفحص 1 تعمل 2 معطلة*/
 /* ملف تنفيذي ثابت (-static) ينهار إن فتح libgc بـdlopen (Boehm لا
    يجد مقطع بياناته)؛ نكتشفه بغياب PT_INTERP في ترويسة ELF ونتخطى
-   جمع القمامة فيه — التخصيص العادي يخدم. */
+   جمع القمامة فيه — التخصيص العادي يعمل. */
 static int is_static_executable(void){
     FILE* f=fopen("/proc/self/exe","rb");
     if(!f) return 0;
@@ -143,7 +143,7 @@ struct Task { long pid; int fd; int done; int has_result;
                       Value result; char* err; };
 /* مولد كسول: عملية فرعية (fork) تنفذ جسم الدالة المولدة وتتوقف عند
    كل «أعط» منتظرة طلب «التالي» عبر أنبوبين؛ الجسم لا يبدأ أصلاً قبل
-   أول طلب، فمولد لا نهائي يخدم ما دمت تأخذ منه قيماً محدودة.
+   أول طلب، فمولد لا نهائي يعمل ما دمت تأخذ منه قيماً محدودة.
    القيم تُمرَّر JSON كما في المهام (أعداد/نصوص/قوائم/بطاقات). */
 struct Gen { long pid; int rfd; int wfd; int done; };
 /* بيئة: أول اسمين داخل البنية نفسها (الوسائط والمحليات القليلة هي
@@ -1914,7 +1914,7 @@ static Value rumh_sock_recv(int line,Value sock,Value limit){
     ssize_t r=recv((int)sock.i,buf,(size_t)cap,0);
     if(r<0){ free(buf);
         if(errno==EAGAIN||errno==EWOULDBLOCK)
-            rumh_error(line,"سالا وقت انتظار المقبس (10 ثوانٍ) بلا معطيات.");
+            rumh_error(line,"انتهى وقت انتظار المقبس (10 ثوانٍ) بلا معطيات.");
         rumh_error(line,"فشل استقبال المعطيات من المقبس."); }
     buf[r]=0;
     return v_str_own(buf); /* فارغ عند إغلاق الطرف الآخر */
@@ -3080,7 +3080,7 @@ static Value http_via_socket(int line,const char* url,const char* post_data,
     if(!strncmp(url,"https://",8))
         rumh_error(line,"HTTPS يحتاج إلى مكتبة libcurl ولم نجدها في هذا الجهاز. HTTP يعمل.");
     if(strncmp(url,"http://",7))
-        rumh_error(line,"الرابط يحتاج إلى يبدا بـhttp:// أو https://.");
+        rumh_error(line,"الرابط يجب أن يبدأ بـhttp:// أو https://.");
     const char* rest=url+7;
     const char* slash=strchr(rest,'/');
     char hostport[512]; const char* path=slash?slash:"/";
@@ -3739,7 +3739,7 @@ static Value rumh_gui_open(int line,Value title,Value w_v,Value h_v){
     if(!win){ char buf[1024]; snprintf(buf,sizeof buf,
         "تعذّر فتح النافذة: %s",p_SDL_GetError());
         rumh_error(line,buf); }
-    /* معجَّل أولاً، والبرمجي احتياط (يخدم بلا شاشة: dummy) */
+    /* معجَّل أولاً، والبرمجي احتياط (يعمل بلا شاشة: dummy) */
     void* ren=p_SDL_CreateRenderer(win,-1,2); /* ACCELERATED */
     if(!ren) ren=p_SDL_CreateRenderer(win,-1,1); /* SOFTWARE */
     if(!ren){ char buf[1024]; snprintf(buf,sizeof buf,

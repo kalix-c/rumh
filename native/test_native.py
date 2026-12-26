@@ -1816,6 +1816,41 @@ class TestNative(unittest.TestCase):
                 fh.write(src)
             self._run_all_layers(tmp, prog, expected)
 
+    def test_arabic_decimal_comma_all_layers(self):
+        # الفاصلة العشرية العربية ٫ وفاصلة الآلاف ٬ في الجمل:
+        # كانت تعمل في المحوّل وحده وتفشل في المفسر وrumhc وselfhost.
+        src = "اطبع ١٢٣٫٥.\nاطبع ١٬٢٥٠٫٥.\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "عشرية.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(tmp, prog, "123.5\n1250.5\n")
+
+    def test_end_line_trailing_anhi_rejected(self):
+        # «نهاية الشرط أنهِ...» كانت تُتجاهل في المفسر وrumhc
+        # وتُرفض في selfhost؛ الآن تُرفض في الكل بخطأ عربي.
+        src = ("إذا صحيح إذن\nاطبع «قبل».\n"
+               "نهاية الشرط أنهِ برمز 3.\nاطبع «بعد».\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "ذيل.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            interp = subprocess.run(
+                [sys.executable,
+                 os.path.join(HERE, "..", "converter",
+                              "rumh_interpreter.py"), prog],
+                capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=120)
+            self.assertNotEqual(interp.returncode, 0)
+            self.assertIn("لم أفهم بقية السطر", interp.stderr)
+            for flag in ("--rumhc", "--selfhost"):
+                build = subprocess.run(
+                    [sys.executable, os.path.join(HERE, "rumh.py"),
+                     "build", prog, "-o", os.path.join(tmp, "x"), flag],
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=300)
+                self.assertNotEqual(build.returncode, 0, flag)
+
     def test_dates_library_all_layers(self):
         src = (
             "استعمل مكتبة التاريخ\n"

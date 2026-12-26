@@ -39,7 +39,7 @@ __version__ = "0.2.0"
 _TOKEN_RE = re.compile(
     r"«[^»]*»"  # نص عربي
     r"|\"[^\"]*\""  # نص بعلامتي تنصيص
-    r"|\d+(?:\.\d+)?"  # رقم
+    r"|[0-9٠-٩]+(?:٬[0-9٠-٩]+)*(?:[٫.][0-9٠-٩]+)?"  # رقم
     r"|[A-Za-z_\u0600-\u06FF][\w\u0600-\u06FFً-ٰٟـ]*"  # كلمة
     r"|>=|<=|==|!=|."  # رمز متبقٍّ
 )
@@ -92,6 +92,8 @@ def _tokenize_line(number: int, raw: str) -> list[Token]:
             continue
         if _HINDI.search(text) and not text.startswith(("«", '"')):
             text = text.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩","0123456789"))
+        if text[:1].isdigit() and ("٫" in text or "٬" in text):
+            text = text.replace("٬", "").replace("٫", ".")
         tokens.append(Token(text, normalize(text), number))
     out = []
     for i, tok in enumerate(tokens):
@@ -484,6 +486,11 @@ class FullParser:
                 opener,
                 f"نسيتَ «نهاية {kind}» لإغلاق هذه الكتلة.",
             )
+        rest = [t.text for t in line.tokens[2:]
+                if t.text not in (".", "،", "؛", "؟", "!")]
+        if rest:
+            raise self.error(
+                line, "لم أفهم بقية السطر: «" + " ".join(rest) + "».")
         self.emit(line, 0, f"# نهاية {kind}")
         self.pos += 1
 

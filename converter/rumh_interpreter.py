@@ -44,7 +44,7 @@ _HINDI = re.compile(r"[٠-٩]")
 _TOKEN_RE = re.compile(
     r"«(?:\\.|[^»\\])*»"
     r"|\"[^\"]*\""
-    r"|\d+(?:\.\d+)?"
+    r"|[0-9٠-٩]+(?:٬[0-9٠-٩]+)*(?:[٫.][0-9٠-٩]+)?"
     r"|[A-Za-z_؀-ۿ][\w؀-ۿً-ٰٟـ]*"
     r"|>=|<=|==|!=|."
 )
@@ -2975,6 +2975,9 @@ def _tokenize_line(number: int, raw: str) -> list:
         # النقطة تبقى رمزاً: قد تكون خاتمة جملة (وضع الجمل في Parser)
         if _HINDI.search(text) and not text.startswith(("«", '"')):
             text = text.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
+        if text[:1].isdigit() and ("٫" in text or "٬" in text):
+            # الفاصلة العشرية العربية ٫ وفاصلة الآلاف ٬ داخل العدد
+            text = text.replace("٬", "").replace("٫", ".")
         # ،؛؟ ملتصقة بكلمة (الكمبيوتر،) تُفصل عنها وتُهمل
         if not text.startswith(("«", '"')) and any(
                 ch in text for ch in "،؛؟"):
@@ -4621,12 +4624,24 @@ class Parser:
                 return body
             body.append(self.parse_statement())
 
+    def _check_end_line(self, line):
+        # «نهاية الشرط أنهِ...» لا تُبتلع بصمت: الذيل خطأ صياغة
+        # كما في المترجم الذاتي، لا تعليمة تُتجاهل.
+        rest = [t.text for t in line.tokens[2:]
+                if t.text not in (".", "،", "؛", "؟", "!")]
+        if rest:
+            raise self.error(
+                line, "لم أفهم بقية السطر: «" + " ".join(rest) +
+                "». كل تعليمة في سطرها، وفي أسلوب الرسالة "
+                "كل جملة تنتهي بنقطة.")
+
     def expect_end(self, kind, opener):
         line = self.current()
         if line is None:
             return  # نهاية الكتلة تُستنتج من نهاية الملف (2.9.0)
         if not line.head("نهاية", kind):
             raise self.error(opener, f"نسيتَ «نهاية {kind}» لإغلاق هذه الكتلة.")
+        self._check_end_line(line)
         self.pos += 1
 
     def _try_library_statement(self, line):
@@ -4673,6 +4688,7 @@ class Parser:
             if nxt is None:
                 raise self.error(line, "نسيتَ «نهاية البطاقة».")
             if nxt.head("نهاية", "البطاقة"):
+                self._check_end_line(nxt)
                 self.pos += 1
                 break
             fp = self._expr(nxt)
@@ -4696,6 +4712,7 @@ class Parser:
             if nxt is None:
                 raise self.error(line, "نسيتَ «نهاية الطلب».")
             if nxt.head("نهاية", "الطلب"):
+                self._check_end_line(nxt)
                 self.pos += 1
                 break
             bp = self._expr(nxt)
@@ -5203,6 +5220,7 @@ class Parser:
             self.expect_end("الشرط", opener)
         elif self.current() is not None \
                 and self.current().head("نهاية", "الشرط"):
+            self._check_end_line(self.current())
             self.pos += 1  # خاتمة اختيارية بعد صيغة السطر الواحد
         return node("if", opener, branches=branches)
 
@@ -5358,6 +5376,7 @@ class Parser:
                 raise self.error(
                     opener, "نسيتَ «نهاية المطابقة» لإغلاق هذه الكتلة.")
             if line.head("نهاية", "المطابقة"):
+                self._check_end_line(line)
                 if not cases:
                     raise self.error(
                         opener, "المطابقة تحتاج حالة «عندما» واحدة على الأقل.")

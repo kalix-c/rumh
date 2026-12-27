@@ -30,7 +30,7 @@ def main():
             (["أضف", "اشتري الخبز"], "المجموع 1"),
             (["أضف", "راجع الدرس"], "المجموع 2"),
             (["اعرض"], "راجع الدرس"),
-            (["احذف", "اشتري الخبز"], "بقى 1"),
+            (["احذف", "اشتري الخبز"], "الباقي 1"),
         ]:
             r = run(RUMH + ["run", str(cli)] + args, td)
             assert r.returncode == 0, r.stderr
@@ -223,7 +223,7 @@ def main():
                     break
                 except Exception:
                     time.sleep(0.5)
-            assert body and "تخزنت" in body, body
+            assert body and "حُفظت" in body, body
             got = urllib.request.urlopen(
                 "http://localhost:8765/" + urllib.parse.quote("رسائل"), timeout=5).read().decode()
             assert "رسالة اختبار" in got, got

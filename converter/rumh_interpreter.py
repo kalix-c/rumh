@@ -4451,6 +4451,75 @@ def _letter_tokens(tokens):
     return _fronted_object(split_tokens)
 
 
+# أسماء مدمجة تقبل صيغة عبارة بمسافة بدل الشرطة السفلية
+_BUILTIN_PHRASES = {
+    (normalize("وسائط"), normalize("البرنامج")): "وسائط_البرنامج",
+    (normalize("آخر"), normalize("قيمة")): "آخر_قيمة",
+    (normalize("آخر"), normalize("اسم")): "آخر_اسم",
+}
+_PHRASE_STOP = {normalize(w) for w in (
+    "هو هي يساوي أكبر أصغر مختلف زائد ناقص مضروب مقسوم باقي في من "
+    "إلى على عند ثم و أو إذن نهاية بقيمة").split()}
+
+
+def _merge_declared_phrases(chunks):
+    """أسماء متغيرات عبارات كاملة: «أضف متغير باسم العدد الأول.»
+    تُسجّل العبارة، وكل ورود لها في البرنامج يُدمج رمزاً واحداً
+    (العدد_الأول داخلياً) قبل التحليل، بمطابقة الأطول أولاً.
+    النصوص والأعداد لا تُمس. يشمل «استخرج ... باسم العبارة»
+    والصيغ المدمجة مثل «وسائط البرنامج»."""
+    phrases = dict(_BUILTIN_PHRASES)
+    for chunk in chunks:
+        norms = [t.norm for t in chunk]
+        name = None
+        if (len(chunk) >= 5 and norms[0] in {
+                normalize(w) for w in "أضف أنشئ عرّف عرف".split()}
+                and norms[1] in {normalize(w) for w in
+                                 "متغير متغيراً متغيرا قائمة نص عدد"
+                                 .split()}
+                and norms[2] in {normalize(w) for w in
+                                 "باسم اسمه اسمها".split()}):
+            name = chunk[3:]
+        elif (len(chunk) >= 4
+              and norms[0] == normalize("استخرج")
+              and normalize("باسم") in norms):
+            name = chunk[norms.index(normalize("باسم")) + 1:]
+        if name and len(name) >= 2 and all(
+                not t.is_string and not t.is_number
+                and t.norm not in _PHRASE_STOP
+                and t.norm not in _STATEMENT_STARTERS
+                and t.text not in ("،", ":", "-", "(", ")")
+                for t in name):
+            phrases[tuple(t.norm for t in name)] = "_".join(
+                t.text for t in name)
+    if not phrases:
+        return chunks
+    ordered = sorted(phrases, key=len, reverse=True)
+    out_chunks = []
+    for chunk in chunks:
+        out, i = [], 0
+        while i < len(chunk):
+            hit = None
+            for phrase in ordered:
+                seg = chunk[i:i + len(phrase)]
+                if (len(seg) == len(phrase)
+                        and tuple(t.norm for t in seg) == phrase
+                        and not any(t.is_string or t.is_number
+                                    for t in seg)):
+                    hit = phrase
+                    break
+            if hit:
+                merged = phrases[hit]
+                out.append(Token(merged, normalize(merged),
+                                 chunk[i].line))
+                i += len(hit)
+            else:
+                out.append(chunk[i])
+                i += 1
+        out_chunks.append(out)
+    return out_chunks
+
+
 # ---------------------------------------------------------------- محلّل التعليمات
 class Parser:
     """يحوّل أسطر رُمح إلى قائمة تعليمات AST متداخلة بالكتل."""
@@ -4485,14 +4554,18 @@ class Parser:
                     else:
                         chunk.append(tok)
             chunks.append(chunk)
-            for chunk in chunks:
+            for chunk in _merge_declared_phrases(chunks):
+                if not chunk:
+                    continue
                 tokens = _letter_tokens(chunk)
                 if tokens:
                     raw = " ".join(t.text for t in chunk)
                     self.lines.append(
                         LogicalLine(chunk[0].line, raw, tokens))
         else:
-            for i, raw, toks in tokenized:
+            merged = _merge_declared_phrases(
+                [toks for _i, _r, toks in tokenized])
+            for (i, raw, _toks), toks in zip(tokenized, merged):
                 tokens = _letter_tokens(toks)
                 if tokens:
                     self.lines.append(LogicalLine(i, raw, tokens))

@@ -469,5 +469,30 @@ class TestServerNamespaceStdlib(unittest.TestCase):
         self.assertEqual("".join(out), "سارة {قوس} {} {1}\n")
 
 
+class TestMultiWordNames(unittest.TestCase):
+    def test_declared_phrase_variable(self):
+        out = run(
+            "إلى الكمبيوتر.\n"
+            "أضف متغير باسم العدد الأول.\n"
+            "أضف متغير باسم العدد الثاني.\n"
+            "العدد الأول هو 12.\n"
+            "العدد الثاني هو 5.\n"
+            "اطبع العدد الأول زائد العدد الثاني.\n"
+            "وشكراً.\n")
+        self.assertEqual(out, "17\n")
+
+    def test_builtin_phrase_alias(self):
+        out = run("اطبع طول وسائط البرنامج\n")
+        self.assertEqual(out, "0\n")
+
+    def test_phrase_not_merged_inside_string(self):
+        out = run(
+            "أضف متغير باسم العدد الأول.\n"
+            "العدد الأول هو 3.\n"
+            "اطبع «العدد الأول».\n"
+            "اطبع العدد الأول.\n")
+        self.assertEqual(out, "العدد الأول\n3\n")
+
+
 if __name__ == "__main__":
     unittest.main()

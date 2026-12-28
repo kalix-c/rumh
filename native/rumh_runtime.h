@@ -649,7 +649,12 @@ typedef struct Gen Gen;
 typedef struct Rope { void* l; void* r; char* flat;
                       long bytes; long cp; long base; int depth;
                       unsigned char lk, rk; } Rope;
-typedef struct { char** keys; Value* vals; int len, cap; } Map;
+/* index: فهرس تجزئة كسول للخرائط الكبيرة (موضع+1، وصفر خانة
+   فارغة)؛ index_cap قوة للعدد 2 عند الصلاحية، وسالبٌ بمقدار
+   السعة عند الإبطال (التخصيص يبقى لإعادة الاستعمال)، وصفر قبل
+   أول بناء. كل إنشاءات Map مصفّرة (calloc أو {0}) فتبدأ بلا فهرس. */
+typedef struct { char** keys; Value* vals; int len, cap;
+                 int* index; int index_cap; } Map;
 
 struct Value {
     int type; /*0 nil 1 bool 2 int 3 double 4 string 5 list 6 card 7 object 8 class 9 function 10 undef 11 rope 12 task 13 generator*/
@@ -815,17 +820,73 @@ static const char* intern_cached(const char* s,int create){
     }
     return create?intern_name(s):intern_find(s);
 }
+/* فهرس تجزئة للخرائط الكبيرة: بحث البيئة/البطاقات بالاسم كان
+   خطياً بمقارنة مؤشرات مداخلة، وهو أغلب زمن المترجم الذاتي
+   (بيئة عامة وبطاقات بمئات الأسماء). keys/vals وترتيبهما
+   الظاهر لا يتغيران؛ الفهرس جانباً فقط ويُبنى كسولاً عند
+   بلوغ العتبة، ويُبطَل عند أي تعديل يتجاوز map_set. */
+#define MAP_INDEX_MIN 24
+static unsigned map_key_hash(const char* key){
+    /* المفتاح مؤشر مداخل محاذى؛ خلط ضربي يوزّع العناوين
+       المتتابعة من المخصّص على الخانات بانتظام */
+    uintptr_t x=(uintptr_t)key>>4;
+    x*=(uintptr_t)0x9E3779B97F4A7C15ull; x^=x>>29;
+    return (unsigned)x;
+}
+static void map_index_invalidate(Map* m){
+    if(m->index_cap>0) m->index_cap=-m->index_cap;
+}
+static void map_index_put(Map* m,int pos){
+    unsigned mask=(unsigned)m->index_cap-1;
+    unsigned i=map_key_hash(m->keys[pos])&mask;
+    while(m->index[i]) i=(i+1)&mask;
+    m->index[i]=pos+1;
+}
+static void map_index_rebuild(Map* m,int want_cap){
+    int cap=64;
+    while(cap<want_cap||m->len*10>cap*7) cap*=2;
+    if(cap!=(m->index_cap<0?-m->index_cap:m->index_cap)){
+        free(m->index); m->index=calloc(cap,sizeof(int));
+    } else memset(m->index,0,(size_t)cap*sizeof(int));
+    m->index_cap=cap;
+    for(int i=0;i<m->len;i++) map_index_put(m,i);
+}
+/* موضع المفتاح المداخل أو -1؛ يبني الفهرس كسولاً عند الحاجة */
+static int map_find_pos(Map* m,const char* key){
+    if(m->index_cap<=0&&m->len>=MAP_INDEX_MIN)
+        map_index_rebuild(m,-m->index_cap);
+    if(m->index_cap>0){
+        unsigned mask=(unsigned)m->index_cap-1;
+        unsigned i=map_key_hash(key)&mask;
+        while(m->index[i]){
+            int pos=m->index[i]-1;
+            if(m->keys[pos]==key) return pos;
+            i=(i+1)&mask;
+        }
+        return -1;
+    }
+    for(int i=0;i<m->len;i++) if(m->keys[i]==key) return i;
+    return -1;
+}
 static void map_set(Map* m,const char* k,Value v){
     const char* key=intern_cached(k,1);
-    for(int i=0;i<m->len;i++) if(m->keys[i]==key){ m->vals[i]=v; return; }
+    int pos=map_find_pos(m,key);
+    if(pos>=0){ m->vals[pos]=v; return; }
     if(m->len>=m->cap){ m->cap=m->cap?m->cap*2:8;
         m->keys=realloc(m->keys,m->cap*sizeof(char*));
         m->vals=realloc(m->vals,m->cap*sizeof(Value)); }
     m->keys[m->len]=(char*)key; m->vals[m->len]=v; m->len++;
+    if(m->index_cap>0){
+        if(m->len*10>m->index_cap*7)
+            map_index_rebuild(m,m->index_cap*2);
+        else map_index_put(m,m->len-1);
+    } else if(m->len>=MAP_INDEX_MIN)
+        map_index_rebuild(m,-m->index_cap);
 }
 static int map_get_key(Map* m,const char* key,Value* out){
-    for(int i=0;i<m->len;i++) if(m->keys[i]==key){ *out=m->vals[i]; return 1; }
-    return 0;
+    int pos=map_find_pos(m,key);
+    if(pos<0) return 0;
+    *out=m->vals[pos]; return 1;
 }
 static int map_get(Map* m,const char* k,Value* out){
     const char* key=intern_cached(k,0);
@@ -841,12 +902,14 @@ static Env* env_new(Env* parent){
     if(e){ env_free_list=e->parent; }
     else { e=malloc(sizeof(Env)); e->overflow=NULL; }
     e->parent=parent; e->nvars=0; e->captured=0;
-    if(e->overflow) e->overflow->len=0;
+    if(e->overflow){ e->overflow->len=0;
+        map_index_invalidate(e->overflow); }
     memset(e->ikeys,0,sizeof e->ikeys); return e; }
 static void env_capture(Env* e){ for(;e;e=e->parent) e->captured=1; }
 static void env_release(Env* e){
     if(!e||e==global_env||e->captured) return;
-    e->nvars=0; if(e->overflow) e->overflow->len=0;
+    e->nvars=0; if(e->overflow){ e->overflow->len=0;
+        map_index_invalidate(e->overflow); }
     memset(e->ikeys,0,sizeof e->ikeys);
     e->parent=env_free_list; env_free_list=e; }
 /* بحث في بيئة واحدة فقط (بلا آباء)؛ key مداخل */
@@ -876,8 +939,8 @@ static Value env_get(Env* e,const char* name,int line){
 }
 static Value* env_slot_ptr(Env* e,const char* key){
     for(int i=0;i<e->nvars;i++) if(e->ikeys[i]==key) return &e->ivals[i];
-    if(e->overflow) for(int i=0;i<e->overflow->len;i++)
-        if(e->overflow->keys[i]==key) return &e->overflow->vals[i];
+    if(e->overflow){ int pos=map_find_pos(e->overflow,key);
+        if(pos>=0) return &e->overflow->vals[pos]; }
     return NULL;
 }
 static void env_define_key(Env* e,const char* key,Value v){
@@ -988,7 +1051,8 @@ static void rumh_env_restore(Env* e,const char* name,int existed,Value v){
             for(int j=i;j<e->overflow->len-1;j++){
                 e->overflow->keys[j]=e->overflow->keys[j+1];
                 e->overflow->vals[j]=e->overflow->vals[j+1]; }
-            e->overflow->len--; return; }
+            e->overflow->len--;
+            map_index_invalidate(e->overflow); return; }
 }
 /* نسّق: {} بالترتيب، {1} برقم الوسيط (من 1)، {{ و}} قوسان حرفيان.
    قيمة مفقودة أو قوس وحيد خطأ عربي؛ وسائط زائدة تُتجاهل. */
@@ -1770,7 +1834,7 @@ static int rumh_map_delete_field(Map* m,const char* field){
         for(int i=0;i<m->len;i++) if(m->keys[i]==key){
             memmove(&m->keys[i],&m->keys[i+1],(m->len-i-1)*sizeof(char*));
             memmove(&m->vals[i],&m->vals[i+1],(m->len-i-1)*sizeof(Value));
-            m->len--; done=1; break; }
+            m->len--; map_index_invalidate(m); done=1; break; }
     }
     free(alt); return done;
 }
@@ -2121,6 +2185,7 @@ static Value rumh_task_result(int line,Value v){
                 ge->overflow->keys[i]=saved_okeys[i];
                 ge->overflow->vals[i]=saved_ovals[i];
             }
+            map_index_invalidate(ge->overflow);
         }
         free(saved_okeys); free(saved_ovals);
         if(task_failed) rumh_error(task_err_line,task_err);

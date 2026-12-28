@@ -549,6 +549,31 @@ class TestNative(unittest.TestCase):
                          "CAFÉ ŒUVRE ΑΒΓ ПРИВЕТ STRASSE\n"
                          "café œuvre αβγ привет\n18\nسلام\n")
 
+    def test_large_card_delete_readd_order(self):
+        # بطاقة تتجاوز عتبة فهرس التجزئة في runtime (24): بحث
+        # وحذف وبحث غائب وإعادة إضافة في النهاية وترتيب مفاتيح
+        src = ("ضع بطاقة فارغة في البطاقة\n"
+               "لكل رقم من 1 إلى 60\n"
+               "ضع «حقل» زائد رقم في المفتاح\n"
+               "ضع رقم زائد رقم في القيمة\n"
+               "ضع القيمة في البطاقة عند المفتاح\n"
+               "نهاية التكرار\n"
+               "اطبع قيمة «حقل1» من البطاقة ثم قيمة «حقل60» من البطاقة"
+               " ثم طول مفاتيح البطاقة\n"
+               "احذف «حقل30» من البطاقة\n"
+               "حاول\n"
+               "اطبع قيمة «حقل30» من البطاقة\n"
+               "وإذا وقع خطأ\n"
+               "اطبع «غائب»\n"
+               "نهاية المحاولة\n"
+               "ضع 999 في البطاقة عند «حقل30»\n"
+               "اطبع قيمة «حقل30» من البطاقة ثم طول مفاتيح البطاقة\n"
+               "اطبع العنصر 60 من مفاتيح البطاقة\n"
+               "اطبع العنصر 1 من مفاتيح البطاقة\n")
+        r = compile_and_run(source=src)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, "2 120 60\nغائب\n999 60\nحقل30\nحقل1\n")
+
     def test_selfhost_lexer_native(self):
         with tempfile.TemporaryDirectory() as tmp:
             sample = os.path.join(tmp, "sample.rumh")

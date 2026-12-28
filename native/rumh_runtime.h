@@ -696,16 +696,30 @@ static _Thread_local jmp_buf* try_stack[256];
 static _Thread_local int try_depth;
 
 static char* xstrdup(const char* s){ size_t n=strlen(s)+1; char* p=rumh_malloc_atomic(n); memcpy(p,s,n); return p; }
-static Value v_nil(void){ Value v={0}; v.type=0; return v; }
-static Value v_bool(int b){ Value v={0}; v.type=1; v.i=!!b; return v; }
-static Value v_int(long long i){ Value v={0}; v.type=2; v.i=i; return v; }
-static Value v_double(double d){ Value v={0}; v.type=3; v.d=d; return v; }
-static Value v_str(const char* s){ Value v={0}; v.type=4;
+/* منشئات القيم لا تُضمَّن (noinline) عمداً: تضمينها عند clang -O1
+   فأعلى يجعل المترجم يفكك Value إلى حقول في السجلات (SROA)،
+   فتختفي مؤشرات حية عن جذور جامع القمامة المحافظ Boehm أثناء
+   التخصيصات، فيجمع كائنات ما تزال مستعملة وينكسر التنفيذ
+   (المنفّذ الذاتي المبني بـclang -O1/-O2 أخطأ في برنامج تعلم
+   آلي ودالة طويلة، ونجح بـgcc وclang -O0 وبلا جمع قمامة؛
+   قيس وحُسم في 2026-12-28). منع التضمين يجبر القيمة على
+   التجسيد كاملة في ذاكرة المكدس الممسوحة عند ولادتها، وهو
+   أرخص من تعطيل جمع القمامة أو التضمين كله. */
+#if defined(__GNUC__) || defined(__clang__)
+#define RUMH_NOINLINE __attribute__((noinline))
+#else
+#define RUMH_NOINLINE
+#endif
+static RUMH_NOINLINE Value v_nil(void){ Value v={0}; v.type=0; return v; }
+static RUMH_NOINLINE Value v_bool(int b){ Value v={0}; v.type=1; v.i=!!b; return v; }
+static RUMH_NOINLINE Value v_int(long long i){ Value v={0}; v.type=2; v.i=i; return v; }
+static RUMH_NOINLINE Value v_double(double d){ Value v={0}; v.type=3; v.d=d; return v; }
+static RUMH_NOINLINE Value v_str(const char* s){ Value v={0}; v.type=4;
     v.s=(s&&rumh_in_image(s))?(char*)s:xstrdup(s?s:""); return v; }
-static Value v_str_own(char* s){ Value v={0}; v.type=4; v.s=s; return v; }
+static RUMH_NOINLINE Value v_str_own(char* s){ Value v={0}; v.type=4; v.s=s; return v; }
 /* قيمة «غير معرّفة بعد» لمحليات المؤشرات في المترجم: قراءتها ترجع
    لبحث البيئة (الخارجي أو خطأ عربي) كما قبل التحسين تماماً. */
-static Value v_undef(void){ Value v={0}; v.type=10; return v; }
+static RUMH_NOINLINE Value v_undef(void){ Value v={0}; v.type=10; return v; }
 static int utf8_len(const char* s);
 static int is_str(Value v){ return v.type==4||v.type==11; }
 static long str_bytes(Value v){
@@ -733,7 +747,7 @@ static long str_cp(Value v){
             v.rope->cp=utf8_len(rope_flatten(v.rope));
         return v.rope->cp; }
     return utf8_len(v.s); }
-static Value v_rope(Value a,Value b){
+static RUMH_NOINLINE Value v_rope(Value a,Value b){
     if(str_bytes(a)==0) return b;
     if(str_bytes(b)==0) return a;
     Rope* r=malloc(sizeof(Rope)); r->flat=NULL; r->cp=-1;
@@ -1144,7 +1158,7 @@ static Value rumh_binop(int line,const char* op,Value a,Value b){
         return v_rope(x,y);
     }
     if(!strcmp(op,"+")&&a.type==5&&b.type==5){
-        Value r; r.type=5; r.list=calloc(1,sizeof(List));
+        Value r={0}; r.type=5; r.list=calloc(1,sizeof(List));
         for(int i=0;i<a.list->len;i++){ if(r.list->len>=r.list->cap){r.list->cap=r.list->cap?r.list->cap*2:8;r.list->items=realloc(r.list->items,r.list->cap*sizeof(Value));} r.list->items[r.list->len++]=a.list->items[i]; }
         for(int i=0;i<b.list->len;i++){ if(r.list->len>=r.list->cap){r.list->cap=r.list->cap?r.list->cap*2:8;r.list->items=realloc(r.list->items,r.list->cap*sizeof(Value));} r.list->items[r.list->len++]=b.list->items[i]; }
         return r;
@@ -1761,7 +1775,7 @@ static void collect_fields(RumhClass* c,Map* m){
     if(c->parent)collect_fields(c->parent,m);
     for(int i=0;i<c->nfields;i++){ Value t; if(!map_get(m,c->fields[i],&t))map_set(m,c->fields[i],v_nil()); }
 }
-static Value v_class(RumhClass* c){ Value v={0}; v.type=8; v.klass=c; return v; }
+static RUMH_NOINLINE Value v_class(RumhClass* c){ Value v={0}; v.type=8; v.klass=c; return v; }
 static void rumh_map_set_field(Map* m,const char* field,Value val);
 static Value rumh_new(Env* e,int line,const char* class_name,int n,...){
     RumhClass* c=NULL; Value cv;

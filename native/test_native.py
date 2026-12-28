@@ -4791,8 +4791,8 @@ class TestNative(unittest.TestCase):
             rumh_cli.shutil.which = lambda c: "/usr/bin/" + c
             self.assertEqual(rumh_cli._cc_candidates("-O0"),
                              ["clang", "cc", "gcc"])
-            # -O1 فأعلى بالترتيب القديم: clang -O1 كسر المنفّذ
-            # الذاتي تنفيذياً في برنامج تعلم آلي (2026-12-28)
+            # -O1 فأعلى بالترتيب القديم حتى قياس تعميم التفضيل؛
+            # كسر clang -O1 للمنفّذ حُسم بمنشئات noinline أدناه
             for opt in ("-O1", "-O2", "-O3"):
                 self.assertEqual(rumh_cli._cc_candidates(opt),
                                  ["cc", "gcc", "clang"])
@@ -4839,6 +4839,57 @@ class TestNative(unittest.TestCase):
                 os.environ["CC"] = orig_cc
             else:
                 os.environ.pop("CC", None)
+
+    def test_executor_clang_o1_gc_value_constructors(self):
+        # تراجع 2026-12-28: المنفّذ الذاتي المبني بـclang -O1
+        # أخطأ تنفيذياً («اسم غير معرّف»/«وقع خطأ») في دالة
+        # طويلة وبرنامج تعلم آلي مع جمع قمامة Boehm، ونجح
+        # بـgcc وclang -O0 وبلا جمع قمامة. السبب تضمين منشئات
+        # القيم وتفكيك Value في السجلات فتختفي مؤشرات حية عن
+        # جذور الجامع المحافظ؛ المنشئات noinline في runtime.
+        import shutil
+        if os.name == "nt" or not shutil.which("clang"):
+            self.skipTest("يحتاج clang خارج Windows")
+        long_src = ("دالة طويلة تأخذ س\n"
+                    + "".join(f"ضع {i} في متغير_{i}\n"
+                              for i in range(100))
+                    + "أرجع س\nنهاية الدالة\nاطبع طويلة عند 7\n")
+        ml_src = ("استورد ملف «تعلم_آلي»\n"
+                  "ضع قائمة فارغة في النقاط\n"
+                  "ضع قائمة فيها 0 ثم 0 في نقطة\n"
+                  "أضف نقطة إلى النقاط\n"
+                  "ضع قائمة فيها 10 ثم 10 في نقطة\n"
+                  "أضف نقطة إلى النقاط\n"
+                  "ضع استدعِ تجميع النقاط في مجموعات النقاط و 2 "
+                  "في النتيجة\n"
+                  "اطبع التكرارات من النتيجة\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = os.path.join(tmp, "منفذ")
+            build = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"),
+                 "build", os.path.join(HERE, "selfhost", "منفذ.rumh"),
+                 "-o", exe, "--rumhc", "-O1"],
+                capture_output=True, text=True, encoding="utf-8",
+                errors="replace", cwd=tmp,
+                env=dict(os.environ, CC="clang"), timeout=600)
+            self.assertEqual(build.returncode, 0,
+                             build.stdout + build.stderr)
+            for name, src, expected in (
+                    ("طويلة.rumh", long_src, "7\n"),
+                    ("تعلم.rumh", ml_src, "2\n")):
+                prog = os.path.join(tmp, name)
+                with open(prog, "w", encoding="utf-8") as fh:
+                    fh.write(src)
+                run = subprocess.run(
+                    [exe, prog], capture_output=True, text=True,
+                    encoding="utf-8", errors="replace", cwd=tmp,
+                    env=dict(os.environ,
+                             RUMH_STDLIB=os.path.join(HERE, "stdlib"),
+                             GC_FREE_SPACE_DIVISOR="1"),
+                    timeout=120)
+                self.assertEqual(run.returncode, 0,
+                                 run.stdout + run.stderr)
+                self.assertEqual(run.stdout, expected, name)
 
     def test_gui_audio_o0_not_false_static(self):
         # كشف الثبات كان يقرأ بايتات غير مهيأة عند -O0 (مسار

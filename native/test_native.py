@@ -1640,7 +1640,7 @@ class TestNative(unittest.TestCase):
             self.assertEqual(run.stdout, expected, "evaluator")
 
     def test_release_tarball_install_and_run(self):
-        # make release ينتج rumh-2.13.0.tar.gz؛ استخراج وتثبيت في
+        # make release ينتج rumh-2.14.0.tar.gz؛ استخراج وتثبيت في
         # PREFIX مؤقت وبناء مثال بالمثبّت نفسه (مترجم ذاتي افتراضياً)
         with tempfile.TemporaryDirectory() as tmp:
             dist = os.path.join(tmp, "dist")
@@ -1649,7 +1649,7 @@ class TestNative(unittest.TestCase):
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
             self.assertEqual(make.returncode, 0,
                              make.stdout + make.stderr)
-            tarball = os.path.join(dist, "rumh-2.13.0.tar.gz")
+            tarball = os.path.join(dist, "rumh-2.14.0.tar.gz")
             self.assertTrue(os.path.isfile(tarball))
             extract = os.path.join(tmp, "extract")
             os.makedirs(extract)
@@ -1658,11 +1658,11 @@ class TestNative(unittest.TestCase):
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
             self.assertEqual(untar.returncode, 0, untar.stderr)
             self.assertTrue(os.access(
-                os.path.join(extract, "rumh-2.13.0", "install.sh"),
+                os.path.join(extract, "rumh-2.14.0", "install.sh"),
                 os.X_OK), "install.sh in tarball must be executable")
             prefix = os.path.join(tmp, "prefix")
             install = subprocess.run(
-                [os.path.join(extract, "rumh-2.13.0", "install.sh"),
+                [os.path.join(extract, "rumh-2.14.0", "install.sh"),
                  "--prefix", prefix],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
             self.assertEqual(install.returncode, 0,
@@ -1671,7 +1671,7 @@ class TestNative(unittest.TestCase):
             version = subprocess.run([rumh, "version"],
                                      capture_output=True, text=True, encoding="utf-8", errors="replace",
                                      timeout=60)
-            self.assertEqual(version.stdout.strip(), "رُمح RUMH 2.13.0")
+            self.assertEqual(version.stdout.strip(), "رُمح RUMH 2.14.0")
             src = os.path.join(tmp, "hello.rumh")
             with open(src, "w", encoding="utf-8") as fh:
                 fh.write("دالة مربع تأخذ العدد\n"
@@ -3712,6 +3712,61 @@ class TestNative(unittest.TestCase):
                 tmp, prog, expected,
                 env_extra={"RUMH_STDLIB": os.path.join(
                     HERE, "stdlib")})
+
+    def test_gaps_2_14_all_layers(self):
+        # 2.14.0: اسم عبارة في القالب، تصريح بقيمة، إسناد حقل
+        # بالصورة الطبيعية داخل صنف وخارجه — في الطبقات الأربع
+        src = ("إلى الكمبيوتر.\n"
+               "أضف متغير باسم العدد الأول بقيمة 12.\n"
+               "أضف متغير باسم العمر القادم.\n"
+               "العمر القادم هو العدد الأول زائد 4.\n"
+               "اطبع «العمر القادم هو {العمر القادم}».\n"
+               "صنف لاعب.\n"
+               "عنده الاسم ثم النقط.\n"
+               "دالة العب تأخذ الزيادة.\n"
+               "النقط من نفسه هي النقط من نفسه زائد الزيادة.\n"
+               "أرجع النقط من نفسه.\n"
+               "نهاية الدالة.\n"
+               "نهاية الصنف.\n"
+               "أضف متغير باسم البطل.\n"
+               "البطل هو لاعب جديد الاسم «يوسف» ثم النقط 10.\n"
+               "اطبع العب من البطل عند 5.\n"
+               "اجعل النقط من البطل 20.\n"
+               "اطبع «النقط الآن {النقط من البطل}».\n"
+               "وشكراً.\n")
+        expected = "العمر القادم هو 16\n15\nالنقط الآن 20\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "فجوات214.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(tmp, prog, expected)
+
+    def test_template_expression_error_2_14(self):
+        # 2.14.0: قالب فيه تعبير خطأ عربي واضح في المفسر
+        # والمترجم الذاتي، لا طباعة حرفية بلا خطأ
+        src = ("إلى الكمبيوتر.\nاجعل العمر 15.\n"
+               "اطبع «العمر القادم {العمر زائد 1}».\nوشكراً.\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "قالب214.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            run = subprocess.run(
+                [sys.executable,
+                 os.path.join(HERE, "..", "converter",
+                              "rumh_interpreter.py"), prog],
+                capture_output=True, text=True, encoding="utf-8",
+                errors="replace", cwd=tmp, timeout=120)
+            self.assertNotEqual(run.returncode, 0)
+            self.assertIn("لا يحسب تعبيراً", run.stdout + run.stderr)
+            build = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"),
+                 "build", prog, "-o", os.path.join(tmp, "prog"),
+                 "--selfhost"],
+                capture_output=True, text=True, encoding="utf-8",
+                errors="replace", cwd=tmp, timeout=300)
+            self.assertNotEqual(build.returncode, 0)
+            self.assertIn("لا يحسب تعبيراً",
+                          build.stdout + build.stderr)
 
     def test_physics_kitchen_element_2_12_2_all_layers(self):
         # 2.12.2: فيزياء + مطبخ + أول/آخر عنصر من القائمة

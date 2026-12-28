@@ -289,6 +289,92 @@ class TestNative(unittest.TestCase):
                 capture_output=True, text=True, encoding="utf-8", errors="replace")
             self.assertIn("رُمح RUMH", ver.stdout)
 
+    def test_rumh_run_program_cache(self):
+        # rumh run يخزّن الملف التنفيذي بمفتاح محتوى: التشغيل
+        # الثاني بلا تغيير يشغّل المخزّن نفسه (نفس الملف بلا
+        # إعادة كتابة)، وتعديل المصدر أو وحدة مستوردة نسبياً
+        # يبطل المخبأ، وخطأ الصياغة لا يُخزَّن أبداً،
+        # وRUMH_NO_CACHE=1 يعطّل المخبأ.
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = os.path.join(tmp, "cache")
+            run_cache = os.path.join(cache, "run")
+            env = dict(os.environ, RUMH_CACHE=cache)
+
+            def rumh_run(src, extra_env=None, args=()):
+                e = dict(env, **(extra_env or {}))
+                return subprocess.run(
+                    [sys.executable, os.path.join(HERE, "rumh.py"),
+                     "run", src] + list(args),
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", env=e, cwd=tmp, timeout=300)
+
+            def cached_files():
+                if not os.path.isdir(run_cache):
+                    return []
+                return sorted(os.listdir(run_cache))
+
+            src = os.path.join(tmp, "p.rumh")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write("اطبع «الأول» ثم وسائط_البرنامج\n")
+            r1 = rumh_run(src, args=["أ"])
+            self.assertEqual(r1.returncode, 0, r1.stderr)
+            self.assertEqual(r1.stdout, "الأول ['أ']\n")
+            files1 = cached_files()
+            self.assertEqual(len(files1), 1, files1)
+            cached_path = os.path.join(run_cache, files1[0])
+            with open(cached_path, "rb") as fh:
+                digest1 = hashlib.sha256(fh.read()).hexdigest()
+            mtime1 = os.stat(cached_path).st_mtime_ns
+            # تشغيل ثانٍ: إصابة مخبأ (نفس الملف، بلا إعادة كتابة)
+            # والوسائط تمرّ كما هي
+            r2 = rumh_run(src, args=["ب"])
+            self.assertEqual(r2.returncode, 0, r2.stderr)
+            self.assertEqual(r2.stdout, "الأول ['ب']\n")
+            self.assertEqual(cached_files(), files1)
+            self.assertEqual(os.stat(cached_path).st_mtime_ns, mtime1)
+            with open(cached_path, "rb") as fh:
+                self.assertEqual(
+                    hashlib.sha256(fh.read()).hexdigest(), digest1)
+            # تعديل المصدر يبطل المخبأ ويعطي ناتجاً جديداً
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write("اطبع «الثاني»\n")
+            r3 = rumh_run(src)
+            self.assertEqual(r3.stdout, "الثاني\n", r3.stderr)
+            self.assertEqual(len(cached_files()), 2)
+            # تعديل وحدة مستوردة نسبياً يبطل المخبأ
+            os.mkdir(os.path.join(tmp, "sub"))
+            helper = os.path.join(tmp, "sub", "helpers.rumh")
+            with open(helper, "w", encoding="utf-8") as fh:
+                fh.write("دالة ضعف تأخذ العدد\n"
+                         "أرجع العدد مضروب في 2\nنهاية الدالة\n")
+            main = os.path.join(tmp, "main.rumh")
+            with open(main, "w", encoding="utf-8") as fh:
+                fh.write("استورد ملف «sub/helpers.rumh»\n"
+                         "اطبع ضعف عند 21\n")
+            r4 = rumh_run(main)
+            self.assertEqual(r4.stdout, "42\n", r4.stderr)
+            with open(helper, "w", encoding="utf-8") as fh:
+                fh.write("دالة ضعف تأخذ العدد\n"
+                         "أرجع العدد مضروب في 3\nنهاية الدالة\n")
+            r5 = rumh_run(main)
+            self.assertEqual(r5.stdout, "63\n", r5.stderr)
+            # خطأ صياغة: رسالة عربية، ولا شيء يُخزَّن
+            before = cached_files()
+            bad = os.path.join(tmp, "bad.rumh")
+            with open(bad, "w", encoding="utf-8") as fh:
+                fh.write("اطبع \"سلام\"\n")
+            r6 = rumh_run(bad)
+            self.assertNotEqual(r6.returncode, 0)
+            self.assertIn("خطأ في السطر 1", r6.stderr)
+            self.assertEqual(cached_files(), before)
+            # RUMH_NO_CACHE=1: بناء مؤقت بلا تخزين
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write("اطبع «بلا مخبأ»\n")
+            r7 = rumh_run(src, extra_env={"RUMH_NO_CACHE": "1"})
+            self.assertEqual(r7.stdout, "بلا مخبأ\n", r7.stderr)
+            self.assertEqual(cached_files(), before)
+
     def test_bot_example_compiles_and_needs_token(self):
         with tempfile.TemporaryDirectory() as tmp:
             exe = os.path.join(tmp, "bot")
@@ -3418,6 +3504,21 @@ class TestNative(unittest.TestCase):
                     fh.write(src)
                 self._run_all_layers(
                     tmp, prog, "مرحبا يوسف\n1\n2\n3\n")
+
+    def test_farigh_variable_name_all_layers(self):
+        # «فارغ» اسم متغير صالح: كان يصطدم بمفتاح البطاقة الفارغة
+        # الوهمي في فهرس أنماط المترجم الذاتي فينهار بخطأ داخلي
+        src = ("أضف متغير باسم فارغ.\n"
+               "أضف متغير باسم المجموع.\n"
+               "فارغ هي 7.\n"
+               "المجموع هي فارغ زائد 3.\n"
+               "اطبع «المجموع هو {المجموع} وفارغ هو {فارغ}».\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "فارغ.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(
+                tmp, prog, "المجموع هو 10 وفارغ هو 7\n")
 
     def test_negation_fronted_2_9_all_layers(self):
         # 2.9.0: نفي لم/لن/لا/ما، تقديم المفعول، اسم فاعل بعد

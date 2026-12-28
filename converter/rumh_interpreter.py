@@ -33,7 +33,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
-__version__ = "2.13.0"
+__version__ = "2.14.0"
 COLORS = {"أسود":30,"أحمر":31,"أخضر":32,"أصفر":33,"أزرق":34,"بنفسجي":35,"سماوي":36,"أبيض":37,"رمادي":90,"وردي":95,"برتقالي":33,"بني":33}
 COLOR_FORMS = {"بالأسود":"أسود","بالأحمر":"أحمر","بالأخضر":"أخضر","بالأصفر":"أصفر","بالأزرق":"أزرق","بالبنفسجي":"بنفسجي","بالسماوي":"سماوي","بالأبيض":"أبيض","بالرمادي":"رمادي","بالوردي":"وردي","بالبرتقالي":"برتقالي","بالبني":"بني"}
 
@@ -2906,6 +2906,13 @@ def _template_parts(value):
             return False
         if len(words) == 1:
             return True
+        # معلومة بصيغة من: النقط من نفسه، العمر من التلميذ
+        if (len(words) == 3 and normalize(words[1]) == normalize("من")
+                and (words[2].startswith("ال") or words[2] == "نفسه")):
+            return True
+        # اسم عبارة معرّفة: العدد الأول، العمر القادم (متغير مصرح به)
+        if all(w.startswith("ال") for w in words):
+            return True
         # إضافة: عمر التلميذ، اسم أخ التلميذة — أولها نكرة وآخرها معرّف
         return (not words[0].startswith("ال")
                 and (words[-1].startswith("ال") or words[-1] == "نفسه")
@@ -2927,6 +2934,31 @@ def _template_parts(value):
     if buf:
         parts.append("".join(buf))
     return parts
+
+
+_TEMPLATE_OP_WORDS = {normalize(w) for w in (
+    "زائد ناقص مضروب مقسوم باقي أس أكبر أصغر يساوي مختلف يحتوي "
+    "هو هي").split()}
+
+
+def _template_expression(value):
+    """داخل قالب فيه تعبير ({العمر زائد 1} أو {العمر + 1}) أو None.
+    القالب لا يحسب تعبيراً؛ الصمت هنا كان يطبع التعبير حرفياً،
+    فصار خطأً عربياً واضحاً بدل ناتج خاطئ بلا تنبيه. {{...}}
+    و{} و{1} ونصوص فيها اقتباس/نقطتان (JSON) تبقى حرفية."""
+    for m in re.finditer(r"(?<!\{)\{([^{}]*)\}(?!\})", value):
+        inner = m.group(1).strip()
+        if not inner or inner[0].isdigit():
+            continue
+        if any(c in inner for c in '«»":;()'):
+            continue
+        words = inner.split()
+        if any(normalize(w) in _TEMPLATE_OP_WORDS for w in words):
+            return inner
+        if (any(c in inner for c in "+-*/%=<>")
+                and "\u0600" <= inner[0] <= "\u06ff"):
+            return inner
+    return None
 
 
 @dataclass
@@ -3418,6 +3450,12 @@ class ExprParser:
         if tok.is_string:
             self.pos += 1
             value = _unescape(tok.text[1:-1])
+            expr_inner = _template_expression(value)
+            if expr_inner is not None:
+                raise self.error(
+                    "قالب النص {" + expr_inner + "} لا يحسب تعبيراً: "
+                    "احسب القيمة أولاً في متغير ثم اكتب {المتغير}، "
+                    "أو اكتب {{...}} إن أردت القوسين حرفيين.")
             parts = _template_parts(value)
             if parts is None:
                 return self.n("literal", value=value)
@@ -3428,6 +3466,13 @@ class ExprParser:
                     words = part[1].split()
                     if len(words) == 1:
                         piece = self.n("name", name=words[0])
+                    elif (len(words) == 3
+                          and normalize(words[1]) == normalize("من")):
+                        piece = self.n("field", field=words[0],
+                                       obj=words[2])
+                    elif words[0].startswith("ال"):
+                        # اسم عبارة مصرح به: {العدد الأول} = العدد_الأول
+                        piece = self.n("name", name="_".join(words))
                     else:
                         piece = words[-1]
                         for field_name in reversed(words[:-1]):
@@ -4176,6 +4221,20 @@ def _grammar_2_10(tokens):
                    "نص": [Token("«»", normalize("«»"), line)],
                    "عدد": [Token("0", "0", line)]}.get(
                        kind, [mk("لاشيء")])
+        rest = tokens[4:]
+        if rest and rest[0].norm == normalize("بقيمة"):
+            # أضف متغير باسم العمر القادم بقيمة 16
+            if len(rest) == 1:
+                raise RumhSyntaxError(
+                    line, "اكتب قيمة بعد «بقيمة» في التصريح، أو احذفها.")
+            return [mk("اجعل"), tokens[3]] + rest[1:]
+        if rest:
+            # لا تجاهل صامت لبقية التصريح (كان يبتلع «بقيمة 15»)
+            raise RumhSyntaxError(
+                line, "لم أفهم بقية التصريح: «"
+                + " ".join(t.text for t in rest)
+                + "». اكتب: أضف متغير باسم الاسم. "
+                "أو: أضف متغير باسم الاسم بقيمة القيمة.")
         return [mk("اجعل"), tokens[3]] + default
     # قم بإنشاء/بطباعة/بحساب...
     if len(tokens) >= 2 and norms[0] == normalize("قم"):
@@ -4457,6 +4516,50 @@ _BUILTIN_PHRASES = {
     (normalize("آخر"), normalize("قيمة")): "آخر_قيمة",
     (normalize("آخر"), normalize("اسم")): "آخر_اسم",
 }
+# أسماء دوال مكتبات بشرطة سفلية داخلياً، تُعلَّم وتُكتب عبارة بمسافة:
+# «استبدل بنمط من الأنماط عند ...». الدمج مشروط بسياق نداء مكتبة حتى
+# لا تُبتلع عبارات عادية مثل «نص جدول» أو «يوم الأسبوع» كلاماً:
+# follow = يتبعها «من» أو «عند»، follow_min = يتبعها «من» فقط
+# (عكس النص دالة عبارة في مكتبة نصوص، ونداؤها العاري يبقى كما هو)،
+# prev_lib = تسبقها «من» أو «مكتبة» أو «استورد» (اسم مكتبة)،
+# prev_decorator = تسبقها «مزخرفة». الصيغة بشرطة سفلية تبقى للتوافق.
+_LIBRARY_PHRASES = {
+    (normalize("استبدل"), normalize("بنمط")):
+        ("استبدل_بنمط", "follow"),
+    (normalize("قسّم"), normalize("بنمط")): ("قسّم_بنمط", "follow"),
+    (normalize("اقرأ"), normalize("جدول")): ("اقرأ_جدول", "follow"),
+    (normalize("نص"), normalize("جدول")): ("نص_جدول", "follow"),
+    (normalize("حلّل"), normalize("XML")): ("حلّل_XML", "follow"),
+    (normalize("نص"), normalize("XML")): ("نص_XML", "follow"),
+    (normalize("ناد"), normalize("عشري")): ("ناد_عشري", "follow"),
+    (normalize("ناد"), normalize("صحيح")): ("ناد_صحيح", "follow"),
+    (normalize("ناد"), normalize("نصي")): ("ناد_نصي", "follow"),
+    (normalize("اجلب"), normalize("كامل")): ("اجلب_كامل", "follow"),
+    (normalize("أرسل"), normalize("كامل")): ("أرسل_كامل", "follow"),
+    (normalize("اجلب"), normalize("برؤوس")):
+        ("اجلب_برؤوس", "follow"),
+    (normalize("أرسل"), normalize("برؤوس")):
+        ("أرسل_برؤوس", "follow"),
+    (normalize("ارسم"), normalize("مستطيل")):
+        ("ارسم_مستطيل", "follow"),
+    (normalize("ارسم"), normalize("خط")): ("ارسم_خط", "follow"),
+    (normalize("ارسم"), normalize("نص")): ("ارسم_نص", "follow"),
+    (normalize("فرق"), normalize("أيام")): ("فرق_أيام", "follow"),
+    (normalize("أضف"), normalize("أيام")): ("أضف_أيام", "follow"),
+    (normalize("يوم"), normalize("الأسبوع")):
+        ("يوم_الأسبوع", "follow"),
+    (normalize("وقت"), normalize("الآن")): ("وقت_الآن", "follow"),
+    (normalize("تاريخ"), normalize("اليوم")):
+        ("تاريخ_اليوم", "follow"),
+    (normalize("قيّس"), normalize("الوقت")):
+        ("قيّس_الوقت", "follow"),
+    (normalize("عكس"), normalize("النص")):
+        ("عكس_النص", "follow_min"),
+    (normalize("المقابس"), normalize("الحية")):
+        ("المقابس_الحية", "prev_lib"),
+    (normalize("بـقيّس"), normalize("الوقت")):
+        ("بـقيّس_الوقت", "prev_decorator"),
+}
 _PHRASE_STOP = {normalize(w) for w in (
     "هو هي يساوي أكبر أصغر مختلف زائد ناقص مضروب مقسوم باقي في من "
     "إلى على عند ثم و أو إذن نهاية بقيمة").split()}
@@ -4480,6 +4583,10 @@ def _merge_declared_phrases(chunks):
                 and norms[2] in {normalize(w) for w in
                                  "باسم اسمه اسمها".split()}):
             name = chunk[3:]
+            for cut, t in enumerate(name):
+                if t.norm == normalize("بقيمة"):
+                    name = name[:cut]
+                    break
         elif (len(chunk) >= 4
               and norms[0] == normalize("استخرج")
               and normalize("باسم") in norms):
@@ -4492,24 +4599,43 @@ def _merge_declared_phrases(chunks):
                 for t in name):
             phrases[tuple(t.norm for t in name)] = "_".join(
                 t.text for t in name)
-    if not phrases:
-        return chunks
-    ordered = sorted(phrases, key=len, reverse=True)
+    # عبارات مكتبات مشروطة بالسياق؛ تصريح المستخدم بنفس العبارة
+    # (متغير باسمها) يسبقها فيبقى الدمج بلا شرط وبنفس الاسم الداخلي
+    guarded = {k: v for k, v in _LIBRARY_PHRASES.items()
+               if k not in phrases}
+    ordered = sorted(list(phrases) + list(guarded),
+                     key=len, reverse=True)
+    _min, _inda = normalize("من"), normalize("عند")
+    _prev_lib = {normalize(w) for w in "من مكتبة استورد".split()}
+    _decorator = normalize("مزخرفة")
     out_chunks = []
     for chunk in chunks:
         out, i = [], 0
         while i < len(chunk):
             hit = None
+            merged = None
             for phrase in ordered:
                 seg = chunk[i:i + len(phrase)]
-                if (len(seg) == len(phrase)
+                if not (len(seg) == len(phrase)
                         and tuple(t.norm for t in seg) == phrase
                         and not any(t.is_string or t.is_number
                                     for t in seg)):
-                    hit = phrase
+                    continue
+                if phrase in phrases:
+                    hit, merged = phrase, phrases[phrase]
+                    break
+                name, guard = guarded[phrase]
+                nxt = (chunk[i + len(phrase)].norm
+                       if i + len(phrase) < len(chunk) else None)
+                prv = chunk[i - 1].norm if i else None
+                if ((guard == "follow" and nxt in (_min, _inda))
+                        or (guard == "follow_min" and nxt == _min)
+                        or (guard == "prev_lib" and prv in _prev_lib)
+                        or (guard == "prev_decorator"
+                            and prv == _decorator)):
+                    hit, merged = phrase, name
                     break
             if hit:
-                merged = phrases[hit]
                 out.append(Token(merged, normalize(merged),
                                  chunk[i].line))
                 i += len(hit)
@@ -4912,6 +5038,13 @@ class Parser:
         if p.accept("اجعل"):
             name = p.expect_name("الهدف بعد «اجعل»")
             chain = p._idafa_chain(name)
+            if chain is None and p.accept("من"):
+                # اجعل النقط من نفسه القيمة / اجعل العمر من التلميذ 16
+                obj = p.expect_name("اسم الشيء بعد «من»")
+                p.accept("هو") or p.accept("هي")
+                value = p.parse()
+                p.ensure_end()
+                return n("set_field", field=name, obj=obj, value=value)
             if chain is None:
                 p.accept("هو") or p.accept("هي")
             value = p.parse()
@@ -5138,6 +5271,18 @@ class Parser:
             value = p.parse()
             p.ensure_end()
             return n("assign", name=name, value=value)
+        if len(line.tokens) > 4 and line.tokens[1].norm == \
+                normalize("من") and line.tokens[3].norm in {
+                normalize("هو"), normalize("هي")} \
+                and line.tokens[0].norm not in _STATEMENT_STARTERS:
+            # النقط من نفسه هي القيمة / العمر من التلميذ هو 16
+            field = p.expect_name("اسم الحقل")
+            p.expect("من")
+            obj = p.expect_name("اسم الشيء بعد «من»")
+            p.pos += 1  # هو/هي
+            value = p.parse()
+            p.ensure_end()
+            return n("set_field", field=field, obj=obj, value=value)
         if len(line.tokens) > 3 and line.tokens[2].norm in {
                 normalize("هو"), normalize("هي")} \
                 and line.tokens[0].norm not in _STATEMENT_STARTERS:

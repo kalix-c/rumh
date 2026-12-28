@@ -1,0 +1,9 @@
+# ما لا تحتاجه صورة رُمح: يصغّر سياق البناء ويسرّعه.
+.git
+.github
+native/dist
+**/__pycache__
+*.pyc
+*.db
+*.kv
+.DS_Store

@@ -1,0 +1,92 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "RUMH",
+  "scopeName": "source.rumh",
+  "fileTypes": [
+    "rumh"
+  ],
+  "patterns": [
+    {
+      "include": "#comment"
+    },
+    {
+      "include": "#string"
+    },
+    {
+      "include": "#number"
+    },
+    {
+      "include": "#constant"
+    },
+    {
+      "include": "#keyword"
+    },
+    {
+      "include": "#verb"
+    },
+    {
+      "include": "#connect"
+    },
+    {
+      "include": "#punct"
+    },
+    {
+      "include": "#name"
+    }
+  ],
+  "repository": {
+    "comment": {
+      "name": "comment.line.rumh",
+      "match": "ملاحظة:.*$"
+    },
+    "string": {
+      "name": "string.quoted.guillemet.rumh",
+      "begin": "«",
+      "end": "»",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.begin.rumh"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.end.rumh"
+        }
+      },
+      "patterns": [
+        {
+          "name": "variable.other.interpolation.rumh",
+          "match": "\\{[^{}]*\\}"
+        }
+      ]
+    },
+    "number": {
+      "name": "constant.numeric.rumh",
+      "match": "(?<![\\p{L}\\p{N}\\p{M}_])[0-9٠-٩]+(?:\\.[0-9٠-٩]+)?(?![\\p{L}\\p{N}\\p{M}_])"
+    },
+    "constant": {
+      "name": "constant.language.rumh",
+      "match": "(?<![\\p{L}\\p{N}\\p{M}_])(?:لاشيء|صحيح|خطأ)(?![\\p{L}\\p{N}\\p{M}_])"
+    },
+    "keyword": {
+      "name": "keyword.control.rumh",
+      "match": "(?<![\\p{L}\\p{N}\\p{M}_])(?:الكمبيوتر|استورد|استعمل|وشكراً|ملاحظة|طالما|نهاية|عندما|مكتبة|لولا|دالة|فإذن|وإلا|حاول|وإذا|طابق|أرجع|اخرج|تابع|أريد|إذا|لكل|دام|كرر|صنف|إذن|وقع|ملف|إلى|إن|لو|كل|ما|أن)(?![\\p{L}\\p{N}\\p{M}_])"
+    },
+    "verb": {
+      "name": "support.function.builtin.rumh",
+      "match": "(?<![\\p{L}\\p{N}\\p{M}_])(?:استدعِ|استبدل|استخرج|استدع|انتظر|اطبع|اجعل|احذف|اسأل|اعكس|احفظ|خزّن|اقرأ|اكتب|أرسل|اجلب|حلّل|حوّل|قسّم|اجمع|أنشئ|أنهِ|أخطئ|عرّف|أضف|ناد|نقص|رتب|أعط|ضع|زد|قم)(?![\\p{L}\\p{N}\\p{M}_])"
+    },
+    "connect": {
+      "name": "keyword.operator.rumh",
+      "match": "(?<![\\p{L}\\p{N}\\p{M}_])(?:الأكثر|أخيراً|بقيمة|الأقل|مضروب|مقسوم|يساوي|مختلف|يحتوي|أولاً|باسم|لأجل|زائد|ناقص|أكبر|أصغر|فضلك|على|عند|إلا|لكن|بين|بعد|ذلك|في|من|عن|ثم|أو|هي|هو|بل|لي|و)(?![\\p{L}\\p{N}\\p{M}_])"
+    },
+    "punct": {
+      "name": "punctuation.rumh",
+      "match": "[.،:؛؟!(){}\\[\\]«»\\-+*/=<>]"
+    },
+    "name": {
+      "name": "variable.other.rumh",
+      "match": "[\\p{L}\\p{M}_][\\p{L}\\p{N}\\p{M}_]*"
+    }
+  }
+}

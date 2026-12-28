@@ -1,0 +1,16 @@
+pkgbase = rumh
+	pkgdesc = Arabic programming language: write code as Arabic sentences, compile to native binaries
+	pkgver = 2.14.0
+	pkgrel = 1
+	url = https://github.com/kalix-c/rumh
+	arch = any
+	license = MIT
+	depends = python
+	depends = gcc
+	optdepends = sdl2: for the GUI library (واجهة)
+	optdepends = freetype2: for Arabic text rendering in the GUI library
+	optdepends = git: for rumh package install from git URLs
+	source = rumh-2.14.0.tar.gz::https://github.com/kalix-c/rumh/releases/download/v2.14.0/rumh-2.14.0.tar.gz
+	sha256sums = 2cbfea4f8f60972eee31164af775fc6619859861fa50c64268b4f24b68989581
+
+pkgname = rumh

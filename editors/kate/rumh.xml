@@ -1,0 +1,158 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE language SYSTEM "language.dtd">
+<!-- تلوين صياغة رُمح RUMH لـ Kate/KWrite — مولّد آلياً، لا تحرّره يدوياً.
+     المصدر: editors/generate.py من قواعد native/rumh.py -->
+<language name="RUMH" version="1" kateversion="5.0" section="Scripts"
+          extensions="*.rumh" mimetype="text/x-rumh" author="RUMH"
+          license="MIT">
+  <highlighting>
+    <list name="keywords">
+        <item>إذا</item>
+        <item>إن</item>
+        <item>لو</item>
+        <item>لولا</item>
+        <item>لكل</item>
+        <item>كل</item>
+        <item>طالما</item>
+        <item>ما</item>
+        <item>دام</item>
+        <item>كرر</item>
+        <item>دالة</item>
+        <item>صنف</item>
+        <item>نهاية</item>
+        <item>إذن</item>
+        <item>فإذن</item>
+        <item>وإلا</item>
+        <item>حاول</item>
+        <item>وإذا</item>
+        <item>وقع</item>
+        <item>طابق</item>
+        <item>عندما</item>
+        <item>أرجع</item>
+        <item>اخرج</item>
+        <item>تابع</item>
+        <item>استورد</item>
+        <item>استعمل</item>
+        <item>مكتبة</item>
+        <item>ملف</item>
+        <item>إلى</item>
+        <item>الكمبيوتر</item>
+        <item>وشكراً</item>
+        <item>ملاحظة</item>
+        <item>أريد</item>
+        <item>أن</item>
+    </list>
+    <list name="constants">
+        <item>خطأ</item>
+        <item>صحيح</item>
+        <item>لاشيء</item>
+    </list>
+    <list name="verbs">
+        <item>اطبع</item>
+        <item>اجعل</item>
+        <item>ضع</item>
+        <item>أضف</item>
+        <item>احذف</item>
+        <item>استدعِ</item>
+        <item>استدع</item>
+        <item>ناد</item>
+        <item>اسأل</item>
+        <item>زد</item>
+        <item>نقص</item>
+        <item>رتب</item>
+        <item>اعكس</item>
+        <item>احفظ</item>
+        <item>خزّن</item>
+        <item>اقرأ</item>
+        <item>اكتب</item>
+        <item>أرسل</item>
+        <item>اجلب</item>
+        <item>حلّل</item>
+        <item>حوّل</item>
+        <item>قسّم</item>
+        <item>اجمع</item>
+        <item>استبدل</item>
+        <item>أنشئ</item>
+        <item>استخرج</item>
+        <item>انتظر</item>
+        <item>أنهِ</item>
+        <item>أعط</item>
+        <item>قم</item>
+        <item>أخطئ</item>
+        <item>عرّف</item>
+    </list>
+    <list name="connect">
+        <item>في</item>
+        <item>من</item>
+        <item>على</item>
+        <item>عن</item>
+        <item>ثم</item>
+        <item>و</item>
+        <item>أو</item>
+        <item>هي</item>
+        <item>هو</item>
+        <item>باسم</item>
+        <item>بقيمة</item>
+        <item>عند</item>
+        <item>لأجل</item>
+        <item>إلا</item>
+        <item>بل</item>
+        <item>لكن</item>
+        <item>بين</item>
+        <item>الأقل</item>
+        <item>الأكثر</item>
+        <item>زائد</item>
+        <item>ناقص</item>
+        <item>مضروب</item>
+        <item>مقسوم</item>
+        <item>أكبر</item>
+        <item>أصغر</item>
+        <item>يساوي</item>
+        <item>مختلف</item>
+        <item>يحتوي</item>
+        <item>لي</item>
+        <item>فضلك</item>
+        <item>أولاً</item>
+        <item>أخيراً</item>
+        <item>بعد</item>
+        <item>ذلك</item>
+    </list>
+    <contexts>
+      <context name="Normal" attribute="Name" lineEndContext="#stay">
+        <RegExpr String="ملاحظة:.*$" attribute="Comment"/>
+        <DetectChar char="«" context="String" attribute="String"/>
+        <RegExpr String="[0-9٠-٩]+(?:\.[0-9٠-٩]+)?" attribute="Number"/>
+        <keyword String="constants" attribute="Constant"/>
+        <keyword String="keywords" attribute="Keyword"/>
+        <keyword String="verbs" attribute="Verb"/>
+        <keyword String="connect" attribute="Connect"/>
+        <RegExpr String="[.،:؛؟!(){}\[\]«»\-+*/=&lt;&gt;]" attribute="Punct"/>
+        <RegExpr String="[^\s.،:؛؟!(){}\[\]«»\-+*/=&lt;&gt;]+"
+                 attribute="Name"/>
+      </context>
+      <context name="String" attribute="String" lineEndContext="#pop">
+        <DetectChar char="»" context="#pop" attribute="String"/>
+        <RegExpr String="\{[^{}]*\}" attribute="Template"/>
+      </context>
+    </contexts>
+    <itemDatas>
+      <itemData name="Keyword" defStyleNum="dsKeyword" color="#c792ea" selColor="#c792ea" bold="1"/>
+      <itemData name="Constant" defStyleNum="dsBuiltIn" color="#c792ea" selColor="#c792ea"/>
+      <itemData name="Verb" defStyleNum="dsFunction" color="#82aaff" selColor="#82aaff"/>
+      <itemData name="Connect" defStyleNum="dsOperator" color="#f07178" selColor="#f07178"/>
+      <itemData name="Name" defStyleNum="dsVariable" color="#7fdbca" selColor="#7fdbca"/>
+      <itemData name="Number" defStyleNum="dsDecVal" color="#ffcb6b" selColor="#ffcb6b"/>
+      <itemData name="String" defStyleNum="dsString" color="#c3e88d" selColor="#c3e88d"/>
+      <itemData name="Template" defStyleNum="dsVariable" color="#ffeb95" selColor="#ffeb95" bold="1"/>
+      <itemData name="Punct" defStyleNum="dsOperator" color="#546e7a" selColor="#546e7a"/>
+      <itemData name="Comment" defStyleNum="dsComment" color="#546e7a" selColor="#546e7a" italic="1"/>
+    </itemDatas>
+  </highlighting>
+  <general>
+    <comments>
+      <comment name="singleLine" start="ملاحظة:"/>
+    </comments>
+    <keywords casesensitive="1" weakDeliminator=""
+              additionalDeliminator=".،:؛؟!()[]{}«»-+*/=&lt;&gt;"/>
+  </general>
+</language>

@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>رُمح RUMH — لغة برمجة عربية</title>
+<meta name="description" content="رُمح RUMH لغة برمجة عربية بحتة: تُكتب من اليمين كجمل عربية، بلا رموز برمجية تقريباً. الإصدار 2.14.0، 300 مكتبة قياسية، دروس حتى 136، ترخيص MIT.">
+<link rel="icon" type="image/png" href="https://raw.githubusercontent.com/kalix-c/rumh/main/logo/rumh-logo.png">
+<style>
+:root{
+  --bg:#0d1117; --panel:#161b22; --panel2:#1c2129; --border:#30363d;
+  --text:#e6edf3; --muted:#9da7b3; --accent:#c792ea; --accent2:#82aaff;
+  --ok:#c3e88d; --warn:#ffcb6b; --bad:#f07178;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);
+  font-family:"Segoe UI",Tahoma,"Noto Kufi Arabic","Noto Sans Arabic",Arial,sans-serif;
+  line-height:1.9;font-size:17px}
+a{color:var(--accent2);text-decoration:none}
+a:hover{text-decoration:underline}
+.wrap{max-width:960px;margin:0 auto;padding:0 20px}
+header{padding:56px 0 8px;text-align:center}
+header img{width:150px;height:150px;object-fit:contain}
+h1{font-size:2.6rem;margin:.2em 0 .1em;line-height:1.4}
+.tagline{font-size:1.25rem;color:var(--muted);margin:.2em auto;max-width:640px}
+.slogan{font-size:1.1rem;color:var(--accent);font-weight:700}
+.badges{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin:22px 0 6px}
+.badge{background:var(--panel);border:1px solid var(--border);border-radius:999px;
+  padding:4px 16px;font-size:.95rem;color:var(--muted)}
+.badge b{color:var(--text)}
+section{margin:44px 0}
+h2{font-size:1.55rem;border-bottom:1px solid var(--border);padding-bottom:8px;margin-bottom:18px}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:20px 22px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
+.grid .card h3{margin-top:0;font-size:1.12rem}
+.grid .card p{color:var(--muted);margin-bottom:0}
+pre{background:#010409;border:1px solid var(--border);border-radius:12px;
+  padding:18px 20px;overflow-x:auto;font-size:1.02rem;line-height:2;
+  font-family:"DejaVu Sans Mono",Consolas,monospace}
+pre.code{direction:rtl;text-align:right}
+pre.shell{direction:ltr;text-align:left;line-height:1.8}
+.output{color:var(--ok);font-weight:700}
+.legend{font-size:.9rem;color:var(--muted);margin-top:10px}
+.legend span{margin-inline-end:14px;white-space:nowrap}
+/* ألوان تلوين رُمح نفسها من native/rumh.py (_HL_CSS) */
+.rumh-keyword{color:#c792ea}.rumh-verb{color:#82aaff}.rumh-name{color:#7fdbca}
+.rumh-number{color:#ffcb6b}.rumh-string{color:#c3e88d}.rumh-punct{color:#546e7a}
+.rumh-comment{color:#546e7a}.rumh-connect{color:#f07178}.rumh-template{color:#ffeb95}
+.install{position:relative}
+.copy-btn{position:absolute;top:12px;inset-inline-end:12px;background:var(--panel2);
+  color:var(--text);border:1px solid var(--border);border-radius:8px;
+  padding:5px 14px;font:inherit;font-size:.9rem;cursor:pointer}
+.copy-btn:hover{border-color:var(--accent2)}
+.copy-btn.done{color:var(--ok);border-color:var(--ok)}
+table{width:100%;border-collapse:collapse;background:var(--panel);
+  border:1px solid var(--border);border-radius:12px;overflow:hidden}
+th,td{padding:12px 16px;text-align:right;border-bottom:1px solid var(--border)}
+tr:last-child td{border-bottom:none}
+th{background:var(--panel2)}
+.ok{color:var(--ok);font-weight:700}.warn{color:var(--warn);font-weight:700}
+.bad{color:var(--bad);font-weight:700}
+.mission{border-color:var(--accent)}
+.mission ol{margin:0;padding-inline-start:1.4em}
+.mission li{margin:10px 0}
+.links{display:flex;flex-wrap:wrap;gap:12px}
+.links a{background:var(--panel);border:1px solid var(--border);border-radius:10px;
+  padding:10px 20px;color:var(--text)}
+.links a:hover{border-color:var(--accent2);text-decoration:none}
+footer{border-top:1px solid var(--border);margin-top:56px;padding:26px 0 40px;
+  text-align:center;color:var(--muted);font-size:.95rem}
+@media (max-width:600px){
+  body{font-size:16px}
+  h1{font-size:2rem}
+  header{padding-top:36px}
+  header img{width:110px;height:110px}
+  pre{font-size:.92rem;padding:14px}
+  th,td{padding:9px 10px}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <img src="https://raw.githubusercontent.com/kalix-c/rumh/main/logo/rumh-logo.png" alt="شعار رُمح RUMH">
+  <h1>رُمح RUMH</h1>
+  <p class="tagline">لغة برمجة عربية بحتة: تُكتب من اليمين كجمل عربية،
+  بلا رموز برمجية تقريباً، ويفهمها المبتدئ من النظرة الأولى.</p>
+  <p class="slogan">اكتب بالعربية. صِب الهدف.</p>
+  <div class="badges">
+    <span class="badge">الإصدار <b>2.14.0</b></span>
+    <span class="badge"><b>300</b> مكتبة قياسية</span>
+    <span class="badge">دروس حتى <b>136</b></span>
+    <span class="badge"><b>153</b> مشروع إثبات</span>
+    <span class="badge">ترخيص <b>MIT</b></span>
+  </div>
+</header>
+
+<section id="example">
+  <h2>برنامج رُمح كما يُكتب فعلاً</h2>
+  <p>الأسلوب الموصى به: صرّح بالمتغير أولاً، ثم اكتب جملاً عربية بسيطة
+  تنتهي بنقطة، كما في رسالة إلى الكمبيوتر:</p>
+<pre class="code"><span class="rumh-verb">أضف</span> <span class="rumh-name">متغير</span> <span class="rumh-connect">باسم</span> <span class="rumh-name">المجموع</span><span class="rumh-punct">.</span>
+<span class="rumh-verb">أضف</span> <span class="rumh-name">متغير</span> <span class="rumh-connect">باسم</span> <span class="rumh-name">النقط</span><span class="rumh-punct">.</span>
+<span class="rumh-name">النقط</span> <span class="rumh-connect">هي</span><span class="rumh-punct">:</span> <span class="rumh-number">12</span><span class="rumh-punct">-</span><span class="rumh-number">14</span><span class="rumh-punct">-</span><span class="rumh-number">28</span><span class="rumh-punct">-</span><span class="rumh-number">60</span><span class="rumh-punct">.</span>
+<span class="rumh-keyword">أريد</span> <span class="rumh-keyword">أن</span> <span class="rumh-name">تحسب</span> <span class="rumh-connect">لي</span> <span class="rumh-name">مجموع</span> <span class="rumh-name">النقط</span><span class="rumh-punct">،</span> <span class="rumh-name">وتحفظه</span> <span class="rumh-connect">في</span> <span class="rumh-name">المجموع</span><span class="rumh-punct">.</span>
+<span class="rumh-connect">ثم</span> <span class="rumh-verb">اطبع</span> <span class="rumh-string">«المجموع هو </span><span class="rumh-template">{المجموع}</span><span class="rumh-string">»</span><span class="rumh-punct">.</span></pre>
+  <p>الناتج: <span class="output">المجموع هو 114</span></p>
+  <p class="legend">
+    <span><span class="rumh-keyword">■</span> كلمات مفتاحية</span>
+    <span><span class="rumh-verb">■</span> أفعال وأوامر</span>
+    <span><span class="rumh-name">■</span> أسماء</span>
+    <span><span class="rumh-number">■</span> أعداد</span>
+    <span><span class="rumh-string">■</span> نصوص</span>
+    <span><span class="rumh-connect">■</span> روابط وحروف</span>
+    <span><span class="rumh-template">■</span> قالب داخل نص</span>
+  </p>
+  <p>الشرطات في «النقط هي: 12-14-28-60.» فواصل بين قيم القائمة لا علامات طرح،
+  و<code>{المجموع}</code> داخل النص يعني: ضع هنا قيمة المتغير.
+  هذا المثال ودليل المبتدئ والدروس كلها حتى الدرس 136 تستعمل الأسلوب الموصى به،
+  والصيغ القديمة ما تزال تعمل للتوافق.</p>
+</section>
+
+<section id="install">
+  <h2>التثبيت</h2>
+  <p>تحتاج <code>git</code> وPython 3 لبناء المترجم أول مرة ومترجم C مثل
+  <code>cc</code>. البرامج المنتجة بعد ذلك أصلية وتعمل بلا Python وقت التشغيل.</p>
+  <div class="install">
+    <button class="copy-btn" type="button" data-copy="install-cmd">انسخ</button>
+<pre class="shell" id="install-cmd">git clone https://github.com/kalix-c/rumh.git
+cd rumh
+sh native/install.sh --prefix ~/.local
+~/.local/bin/rumh version</pre>
+  </div>
+  <p>الناتج المتوقع من أمر الإصدار: <span class="output">رُمح RUMH 2.14.0</span></p>
+  <p>استعمل <code>sh</code> كما هو مكتوب؛ التشغيل المباشر لملف التثبيت من نسخة
+  جديدة قد لا يعمل بعد. وإن لم يكن <code>~/.local/bin</code> في
+  <code>PATH</code> لديك، استعمل المسار الكامل <code>~/.local/bin/rumh</code>.
+  أول تشغيل يبني مترجم رُمح الذاتي مرة واحدة وقد يستغرق نحو دقيقة
+  (وقد يصل إلى بضع دقائق على جهاز بطيء)، مع رسالة عربية بذلك،
+  ثم يُخزَّن للمرات التالية. جرّب أيضاً <code>~/.local/bin/rumh doctor</code>
+  لفحص سلامة التثبيت.</p>
+</section>
+
+<section id="platforms">
+  <h2>المنصات بصراحة</h2>
+  <table>
+    <tr><th>المنصة</th><th>الحالة</th></tr>
+    <tr><td>Linux</td><td><span class="ok">مختبرة</span> — هي المنصة الأساسية المدعومة اليوم.</td></tr>
+    <tr><td>macOS</td><td><span class="warn">غير مختبرة فعلياً بعد</span> — قد تعمل، لكن لا وعد قبل تجربة حقيقية.</td></tr>
+    <tr><td>Windows</td><td><span class="bad">غير مدعومة بعد</span> — العمل عليها مطلوب من المجتمع (انظر المهمة أسفل).</td></tr>
+  </table>
+  <p>حدود أخرى صريحة: قالب النص <code>{الاسم}</code> لا يحسب تعبيراً
+  (<code>{العمر زائد 1}</code> خطأ عربي واضح، فاحسب أولاً في متغير)،
+  وبوت تلغرام مختبر بخادم وهمي محلي لا برمز حقيقي ضد تلغرام الحي،
+  وبعض البرامج قد ترجع إلى <code>rumhc</code> برسالة عربية معلنة.</p>
+</section>
+
+<section id="features">
+  <h2>ماذا تستطيع رُمح اليوم؟</h2>
+  <div class="grid">
+    <div class="card"><h3>لغة كاملة بجمل عربية</h3>
+      <p>شروط وتكرار ودوال وقوائم وبطاقات وأصناف، وأسماء متغيرات عبارات
+      كاملة بلا شرطة سفلية، وأخطاء عربية برقم السطر.</p></div>
+    <div class="card"><h3>300 مكتبة قياسية</h3>
+      <p>مكتبات مكتوبة برُمح نفسها: ملفات وشبكة وقاعدة بيانات وخادم ويب
+      وواجهة وصوت وغيرها، و153 مشروع إثبات.</p></div>
+    <div class="card"><h3>مترجم ذاتي وبرامج أصلية</h3>
+      <p>مترجم رُمح مكتوب برُمح ويترجم نفسه بنقطة ثبات بعد الإقلاع الأول،
+      والبرامج المنتجة ملفات تنفيذية أصلية تعمل بلا Python وقت التشغيل.</p></div>
+    <div class="card"><h3>دروس حتى 136</h3>
+      <p>دروس بأمثلة وناتج متوقع، كلها بالأسلوب الموصى به، ودليل مبتدئ
+      يأخذك في أول عشر دقائق خطوة خطوة.</p></div>
+  </div>
+</section>
+
+<section id="learn">
+  <h2>تعلّم وشارك</h2>
+  <div class="links">
+    <a href="للمبتدئ.md">دليل المبتدئ — أول عشر دقائق</a>
+    <a href="دروس.md">الدروس حتى 136</a>
+    <a href="مرجع.md">مرجع اللغة</a>
+    <a href="أسلوب.md">دستور الأسلوب</a>
+    <a href="سجل_التغييرات.md">سجل التغييرات</a>
+    <a href="https://github.com/kalix-c/rumh/tree/main/examples">المشاريع النموذجية</a>
+    <a href="https://github.com/kalix-c/rumh/blob/main/CONTRIBUTING.md">المساهمة</a>
+    <a href="https://github.com/kalix-c/rumh/discussions">مناقشات المجتمع</a>
+    <a href="https://github.com/kalix-c/rumh/issues">البلاغات والاقتراحات</a>
+    <a href="https://github.com/kalix-c/rumh">المستودع على GitHub</a>
+  </div>
+</section>
+
+<section id="mission">
+  <h2>مهمتك إن أحببت رُمح</h2>
+  <div class="card mission">
+    <ol>
+      <li><b>جرّبها:</b> ثبّتها بالأمر أعلاه، واكتب أول برنامج من
+        <a href="للمبتدئ.md">دليل المبتدئ</a>، وأخبرنا أين تعثّرت بالضبط
+        في <a href="https://github.com/kalix-c/rumh/discussions">المناقشات</a>
+        أو <a href="https://github.com/kalix-c/rumh/issues">بلاغ</a>.</li>
+      <li><b>شاركها:</b> انشر برنامجك الأول أو مشروعك برُمح، وعلّم بها
+        صديقاً واحداً على الأقل؛ العربية تستحق أن تُبرمَج بها.</li>
+      <li><b>طالب بها في محرّرك ومنصّتك:</b> افتح طلباً أو صوّت في محرّرك
+        المفضل (VS Code وغيره) ومنصّتك (Windows وmacOS ومتاجر الحزم)
+        لدعم رُمح وملفات <code>.rumh</code>، وشارك رابط الطلب في
+        المناقشات ليصوّت معك غيرك. كل طلب حقيقي من مستخدم حقيقي
+        يقرّب رُمح من أن تصبح موجودة أينما برمج العرب.</li>
+    </ol>
+  </div>
+</section>
+
+<footer>
+  <p>رُمح RUMH 2.14.0 — لغة برمجة عربية، ترخيص
+  <a href="https://github.com/kalix-c/rumh/blob/main/LICENSE">MIT</a>.
+  اكتب بالعربية. صِب الهدف.</p>
+</footer>
+
+</div>
+<script>
+(function () {
+  var btn = document.querySelector("[data-copy]");
+  if (!btn) return;
+  btn.addEventListener("click", function () {
+    var el = document.getElementById(btn.getAttribute("data-copy"));
+    var text = el ? el.innerText.trim() : "";
+    function done() {
+      btn.textContent = "نُسخ ✓";
+      btn.classList.add("done");
+      setTimeout(function () {
+        btn.textContent = "انسخ";
+        btn.classList.remove("done");
+      }, 2000);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, function () { fallback(); });
+    } else {
+      fallback();
+    }
+    function fallback() {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); done(); } catch (e) { /* يبقى النص قابلاً للنسخ يدوياً */ }
+      document.body.removeChild(ta);
+    }
+  });
+})();
+</script>
+</body>
+</html>

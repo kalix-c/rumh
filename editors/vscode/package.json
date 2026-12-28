@@ -1,0 +1,229 @@
+{
+  "activationEvents": [
+    "onLanguage:rumh"
+  ],
+  "bugs": {
+    "url": "https://github.com/kalix-c/rumh/issues"
+  },
+  "categories": [
+    "Programming Languages",
+    "Snippets",
+    "Linters",
+    "Formatters"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "category": "رُمح",
+        "command": "rumh.run",
+        "title": "تشغيل برنامج رُمح"
+      },
+      {
+        "category": "رُمح",
+        "command": "rumh.build",
+        "title": "بناء برنامج رُمح"
+      },
+      {
+        "category": "رُمح",
+        "command": "rumh.check",
+        "title": "فحص برنامج رُمح"
+      },
+      {
+        "category": "رُمح",
+        "command": "rumh.format",
+        "title": "تنسيق برنامج رُمح"
+      },
+      {
+        "category": "رُمح",
+        "command": "rumh.doctor",
+        "title": "فحص سلامة رُمح (doctor)"
+      }
+    ],
+    "configuration": {
+      "properties": {
+        "rumh.checkOnSave": {
+          "default": true,
+          "description": "فحص برنامج رُمح تلقائياً عند الحفظ وعرض الأخطاء العربية في لوحة المشكلات.",
+          "type": "boolean"
+        },
+        "rumh.executablePath": {
+          "default": "rumh",
+          "description": "مسار أمر rumh أو اسمه إن كان في PATH. مثال: /home/user/.local/bin/rumh",
+          "type": "string"
+        }
+      },
+      "title": "رُمح RUMH"
+    },
+    "configurationDefaults": {
+      "editor.tokenColorCustomizations": {
+        "textMateRules": [
+          {
+            "scope": [
+              "keyword.control.rumh",
+              "constant.language.rumh"
+            ],
+            "settings": {
+              "foreground": "#c792ea"
+            }
+          },
+          {
+            "scope": [
+              "support.function.builtin.rumh"
+            ],
+            "settings": {
+              "foreground": "#82aaff"
+            }
+          },
+          {
+            "scope": [
+              "keyword.operator.rumh"
+            ],
+            "settings": {
+              "foreground": "#f07178"
+            }
+          },
+          {
+            "scope": [
+              "variable.other.rumh"
+            ],
+            "settings": {
+              "foreground": "#7fdbca"
+            }
+          },
+          {
+            "scope": [
+              "constant.numeric.rumh"
+            ],
+            "settings": {
+              "foreground": "#ffcb6b"
+            }
+          },
+          {
+            "scope": [
+              "string.quoted.guillemet.rumh"
+            ],
+            "settings": {
+              "foreground": "#c3e88d"
+            }
+          },
+          {
+            "scope": [
+              "variable.other.interpolation.rumh"
+            ],
+            "settings": {
+              "foreground": "#ffeb95"
+            }
+          },
+          {
+            "scope": [
+              "punctuation.rumh"
+            ],
+            "settings": {
+              "foreground": "#546e7a"
+            }
+          },
+          {
+            "scope": [
+              "comment.line.rumh"
+            ],
+            "settings": {
+              "foreground": "#546e7a",
+              "fontStyle": "italic"
+            }
+          }
+        ]
+      }
+    },
+    "grammars": [
+      {
+        "language": "rumh",
+        "path": "./syntaxes/rumh.tmLanguage.json",
+        "scopeName": "source.rumh"
+      }
+    ],
+    "languages": [
+      {
+        "aliases": [
+          "رُمح",
+          "RUMH",
+          "rumh"
+        ],
+        "configuration": "./language-configuration.json",
+        "extensions": [
+          ".rumh"
+        ],
+        "id": "rumh"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "rumh.run",
+          "group": "rumh",
+          "when": "editorLangId == rumh"
+        },
+        {
+          "command": "rumh.build",
+          "group": "rumh",
+          "when": "editorLangId == rumh"
+        },
+        {
+          "command": "rumh.check",
+          "group": "rumh",
+          "when": "editorLangId == rumh"
+        },
+        {
+          "command": "rumh.format",
+          "group": "rumh",
+          "when": "editorLangId == rumh"
+        },
+        {
+          "command": "rumh.doctor",
+          "group": "rumh",
+          "when": "editorLangId == rumh"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "rumh.run",
+          "group": "navigation",
+          "when": "editorLangId == rumh"
+        },
+        {
+          "command": "rumh.check",
+          "group": "navigation",
+          "when": "editorLangId == rumh"
+        }
+      ]
+    },
+    "snippets": [
+      {
+        "language": "rumh",
+        "path": "./snippets/rumh.json"
+      }
+    ]
+  },
+  "description": "دعم لغة البرمجة العربية رُمح RUMH في VS Code: تلوين صياغة ومقتطفات عربية وأوامر تشغيل وبناء وفحص وتنسيق وفحص سلامة، وأخطاء عربية في لوحة المشكلات.",
+  "displayName": "رُمح RUMH",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "homepage": "https://github.com/kalix-c/rumh",
+  "icon": "images/icon.png",
+  "keywords": [
+    "rumh",
+    "رُمح",
+    "arabic",
+    "عربي",
+    "programming language"
+  ],
+  "license": "MIT",
+  "main": "./extension.js",
+  "name": "rumh",
+  "publisher": "kalix-c",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kalix-c/rumh.git"
+  },
+  "version": "0.1.0"
+}

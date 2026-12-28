@@ -1,0 +1,37 @@
+# Maintainer: kalix-c <https://github.com/kalix-c>
+# حزمة رُمح RUMH لآرتش لينكس (AUR).
+# المصدر: أرشيف الإصدار rumh-2.14.0.tar.gz المرفوع إلى
+# GitHub Releases في مستودع kalix-c/rumh (وسم v2.14.0).
+# إن أُعيد بناء الأرشيف محلياً تغيّرت بصمته؛ حدّث sha256sums
+# و.SRCINFO معاً قبل أي رفع إلى AUR.
+
+pkgname=rumh
+pkgver=2.14.0
+pkgrel=1
+pkgdesc="Arabic programming language: write code as Arabic sentences, compile to native binaries"
+arch=('any')
+url="https://github.com/kalix-c/rumh"
+license=('MIT')
+# python: لبناء المترجم الذاتي أول مرة ولتشغيل أمر rumh.
+# gcc: يوفّر cc لترجمة برامج رُمح إلى ملفات أصلية.
+depends=('python' 'gcc')
+optdepends=('sdl2: for the GUI library (واجهة)'
+            'freetype2: for Arabic text rendering in the GUI library'
+            'git: for rumh package install from git URLs')
+source=("$pkgname-$pkgver.tar.gz::https://github.com/kalix-c/rumh/releases/download/v$pkgver/rumh-$pkgver.tar.gz")
+sha256sums=('2cbfea4f8f60972eee31164af775fc6619859861fa50c64268b4f24b68989581')
+
+package() {
+    cd "$srcdir/$pkgname-$pkgver"
+
+    # install.sh يثبّت bin/rumh وlib/rumh تحت البادئة المعطاة،
+    # والغلاف يجد مكتبته نسبة لموقعه فلا ينكسر بنقل البادئة.
+    # نستدعيه بـsh لأن وضع تنفيذه في Git ‏100644.
+    sh install.sh --prefix "$pkgdir/usr"
+
+    install -Dm644 LICENSE \
+        "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm644 README.md \
+        "$pkgdir/usr/share/doc/$pkgname/README.md"
+    cp -r docs "$pkgdir/usr/share/doc/$pkgname/"
+}

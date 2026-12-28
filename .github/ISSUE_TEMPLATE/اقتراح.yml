@@ -1,0 +1,48 @@
+name: اقتراح ميزة أو تحسين
+description: فكرة تجعل رُمح أسهل أو أقوى؟ اقترحها هنا بمثال عربي.
+title: "اقتراح: "
+labels: ["اقتراح"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        رُمح تُصمَّم عربية لكل العرب: جملة بسيطة مفهومة قبل أي ميزة.
+        اقتراحك أقوى ما يكون حين تكتبه بمثال كما تتمنى أن يُكتب.
+  - type: textarea
+    id: idea
+    attributes:
+      label: ما تقترح
+      description: اشرح الفكرة بجمل بسيطة، وما المشكلة التي تحلّها لك.
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: مثال كما تتمنى أن يُكتب
+      description: اكتب برنامج رُمح كما تتمنى أن يبدو لو قُبل اقتراحك، مع الناتج المتوقع.
+      placeholder: |
+        أضف متغير باسم ...
+        ثم اطبع «...».
+        الناتج المتوقع: ...
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: كيف تفعل ذلك اليوم؟
+      description: الحل الحالي إن وجد، ولماذا لا يكفيك.
+    validations:
+      required: false
+  - type: dropdown
+    id: area
+    attributes:
+      label: أين يقع اقتراحك؟
+      options:
+        - لغة رُمح نفسها (جمل وصيغ)
+        - مكتبة قياسية جديدة أو تحسين مكتبة
+        - دروس ووثائق
+        - تثبيت ومنصات (Windows / macOS / محررات)
+        - شيء آخر
+    validations:
+      required: false

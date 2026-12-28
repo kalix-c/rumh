@@ -1,0 +1,75 @@
+name: بلاغ عن مشكلة
+description: شيء في رُمح لم يعمل كما توقعت؟ أخبرنا بما كتبت وما ظهر لك.
+title: "بلاغ: "
+labels: ["بلاغ"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        شكراً لبلاغك. كلما كان البلاغ أدقّ، كان الإصلاح أسرع.
+        انسخ برنامجك كما هو، وانسخ رسالة الخطأ حرفياً إن ظهرت.
+  - type: textarea
+    id: code
+    attributes:
+      label: ما كتبت
+      description: برنامج رُمح أو الأمر الذي شغّلته، كما هو بالضبط.
+      placeholder: |
+        أضف متغير باسم المجموع.
+        ...
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: ما ظهر
+      description: الناتج أو رسالة الخطأ التي ظهرت لك، حرفياً إن أمكن.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: ما توقعت
+      description: ما الذي كنت تتوقع أن يحدث بدل ذلك؟
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: إصدار رُمح
+      description: "ناتج الأمر `~/.local/bin/rumh version` (مثال: رُمح RUMH 2.14.0)."
+      placeholder: "رُمح RUMH 2.14.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: المنصة
+      description: Linux هي المنصة المختبرة؛ macOS غير مختبرة فعلياً بعد وWindows غير مدعومة بعد، لكن بلاغك عنهما مفيد أيضاً.
+      options:
+        - Linux
+        - macOS
+        - Windows
+        - أخرى
+    validations:
+      required: true
+  - type: input
+    id: platform-detail
+    attributes:
+      label: تفاصيل المنصة
+      description: "التوزيعة وإصدارها إن عرفت (مثال: Ubuntu 24.04)، وأي شيء آخر يفيد."
+      placeholder: "Ubuntu 24.04"
+    validations:
+      required: false
+  - type: dropdown
+    id: command
+    attributes:
+      label: كيف شغّلت البرنامج؟
+      options:
+        - rumh run (تشغيل مباشر)
+        - rumh build (بناء ملف تنفيذي)
+        - rumh repl (وضع تفاعلي)
+        - أمر آخر (اذكره في «ما كتبت»)
+    validations:
+      required: false

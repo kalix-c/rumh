@@ -4936,6 +4936,27 @@ class TestNative(unittest.TestCase):
             self.assertNotIn("Traceback", r.stderr)
 
 
+    def test_bare_pattern_auto_import_and_longest_match_all_layers(self):
+        # تراجع سرعة بناء أنماط المكتبة: النداء العاري بلا استيراد
+        # صريح ما يزال يستورد مكتبته، وأطول عبارة بنفس البداية
+        # («حساب») تفوز، وبرنامج بلا أنماط لا يتأثر، في الطبقات كلها
+        src = ("المعدل هو استدعاء حساب معدل النقط عند "
+               "قائمة فيها 10 ثم 12.\n"
+               "اطبع المعدل.\n"
+               "اطبع استدعاء حساب نسبة النقط فوق عشرة عند "
+               "قائمة فيها 5 ثم 15.\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "عارٍ.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            self._run_all_layers(
+                tmp, prog, "11.0\n50.0\n",
+                env_extra={"RUMH_STDLIB": os.path.join(HERE, "stdlib")})
+            plain = os.path.join(tmp, "بسيط.rumh")
+            with open(plain, "w", encoding="utf-8") as fh:
+                fh.write("اطبع 1.\n")
+            self._run_all_layers(tmp, plain, "1\n")
+
 class TestExamplesAndFuzz(unittest.TestCase):
     def test_example_projects(self):
         script = os.path.join(os.path.dirname(HERE), "examples",

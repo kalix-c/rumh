@@ -4776,6 +4776,70 @@ class TestNative(unittest.TestCase):
                 self.assertNotIn("فشل مترجم رُمح الذاتي دون رسالة",
                                  r.stderr, args)
 
+    def test_cc_prefers_clang_with_gcc_fallback(self):
+        # خارج Windows: clang أولاً لسرعته، وإن فشل جرّب التالي
+        # حتى لا ينكسر جهاز كان يعمل بـgcc؛ CC معيّن وحده بلا
+        # بديل، والفشل بإشارة لا يُعاد، و-pipe للمعروف فقط
+        sys.path.insert(0, HERE)
+        import rumh as rumh_cli
+        if rumh_cli.IS_WINDOWS:
+            self.skipTest("تفضيل clang خارج Windows فقط")
+        orig_candidates = rumh_cli._cc_candidates
+        orig_which = rumh_cli.shutil.which
+        orig_cc = os.environ.pop("CC", None)
+        try:
+            rumh_cli.shutil.which = lambda c: "/usr/bin/" + c
+            self.assertEqual(rumh_cli._cc_candidates("-O0"),
+                             ["clang", "cc", "gcc"])
+            # -O1 فأعلى بالترتيب القديم: clang -O1 كسر المنفّذ
+            # الذاتي تنفيذياً في برنامج تعلم آلي (2026-12-28)
+            for opt in ("-O1", "-O2", "-O3"):
+                self.assertEqual(rumh_cli._cc_candidates(opt),
+                                 ["cc", "gcc", "clang"])
+            os.environ["CC"] = "/opt/my-cc"
+            self.assertEqual(rumh_cli._cc_candidates("-O0"),
+                             ["/opt/my-cc"])
+            del os.environ["CC"]
+            rumh_cli.shutil.which = orig_which
+            self.assertIn("-pipe", rumh_cli._cc_cmd(
+                "clang", "x.c", "x", False, "-O0"))
+            self.assertIn("-pipe", rumh_cli._cc_cmd(
+                "/usr/bin/x86_64-linux-gnu-gcc", "x.c", "x",
+                False, "-O0"))
+            self.assertNotIn("-pipe", rumh_cli._cc_cmd(
+                "tcc", "x.c", "x", False, "-O0"))
+            with tempfile.TemporaryDirectory() as tmp:
+                log = os.path.join(tmp, "log")
+                def fake(name, body):
+                    path = os.path.join(tmp, name)
+                    with open(path, "w", encoding="utf-8") as fh:
+                        fh.write("#!/bin/sh\n"
+                                 f"echo {name} >> {log}\n" + body)
+                    os.chmod(path, 0o755)
+                    return path
+                bad = fake("badclang", "echo broken >&2\nexit 1\n")
+                good = fake("goodgcc", "exit 0\n")
+                rumh_cli._cc_candidates = lambda opt="-O0": [bad, good]
+                self.assertEqual(rumh_cli._cc(
+                    "x.c", os.path.join(tmp, "x"), opt="-O0"), 0)
+                with open(log, encoding="utf-8") as fh:
+                    self.assertEqual(fh.read().split(),
+                                     ["badclang", "goodgcc"])
+                os.unlink(log)
+                segv = fake("segvclang", "kill -SEGV $$\n")
+                rumh_cli._cc_candidates = lambda opt="-O0": [segv, good]
+                self.assertEqual(rumh_cli._cc(
+                    "x.c", os.path.join(tmp, "y"), opt="-O0"), 1)
+                with open(log, encoding="utf-8") as fh:
+                    self.assertEqual(fh.read().split(), ["segvclang"])
+        finally:
+            rumh_cli._cc_candidates = orig_candidates
+            rumh_cli.shutil.which = orig_which
+            if orig_cc is not None:
+                os.environ["CC"] = orig_cc
+            else:
+                os.environ.pop("CC", None)
+
     def test_gui_audio_o0_not_false_static(self):
         # كشف الثبات كان يقرأ بايتات غير مهيأة عند -O0 (مسار
         # rumh run) فيمنع الواجهة في ملف ديناميكي؛ dummy بلا شاشة

@@ -26,15 +26,33 @@ IS_WINDOWS = os.name == "nt"
 EXE_SUFFIX = ".exe" if IS_WINDOWS else ""
 
 
-def _find_cc() -> str:
-    """مترجم C: CC إن عُيّن، وإلا أول موجود من المرشحين."""
+def _cc_candidates(opt: str = "-O0") -> list:
+    """مرشحو مترجم C بالترتيب: CC إن عُيّن وحده بلا بديل، وإلا
+    الموجودون فعلاً. خارج Windows وعند -O0 فقط يُفضَّل clang:
+    بناء برنامج مكتبة عند -O0 قيس 0.40 ثانية مقابل 1.28 لـgcc
+    على جهاز القياس (2026-12-28)، وأول تشغيل كامل من مخبأ نظيف
+    9.1 مقابل 22.8 ثانية، والناتج التنفيذي مطابق؛ و-O0 هو مسار
+    rumh run وبناء المترجم الذاتي والأدوات. عند -O1 فأعلى يبقى
+    الترتيب القديم (cc ثم gcc ثم clang): المنفّذ الذاتي المبني
+    بـclang -O1 أخطأ تنفيذياً في برنامج تعلم آلي بينما نجح
+    clang -O0 و-O2 وgcc -O1، فلا يُعمَّم التفضيل قبل حسم سببه.
+    على Windows يبقى الترتيب القديم حرفياً في كل المستويات
+    لأنه غير مختبر هناك بهذا التفضيل. إن لم يوجد أي مرشح أعد
+    الاسم الافتراضي القديم لرسالة الخطأ العربية كما هي."""
     env_cc = os.environ.get("CC")
     if env_cc:
-        return env_cc
-    for cand in ("cc", "gcc", "clang"):
-        if shutil.which(cand):
-            return cand
-    return "gcc" if IS_WINDOWS else "cc"
+        return [env_cc]
+    if IS_WINDOWS or opt != "-O0":
+        order = ("cc", "gcc", "clang")
+    else:
+        order = ("clang", "cc", "gcc")
+    found = [cand for cand in order if shutil.which(cand)]
+    return found or ["gcc" if IS_WINDOWS else "cc"]
+
+
+def _find_cc() -> str:
+    """مترجم C المفضّل لمسار -O0 (rumh run وdoctor ومفتاح مخبأه)."""
+    return _cc_candidates("-O0")[0]
 
 
 def _cache_dir() -> str:
@@ -47,9 +65,21 @@ def _cache_dir() -> str:
     return os.path.join(os.path.expanduser("~"), ".cache", "rumh")
 
 
-def _cc(c_path: str, output: str, static: bool = False,
-        opt: str = "-O2") -> int:
-    cmd = [_find_cc(), opt, "-std=gnu11"]
+def _cc_cmd(compiler: str, c_path: str, output: str,
+            static: bool, opt: str) -> list:
+    cmd = [compiler, opt, "-std=gnu11"]
+    if not IS_WINDOWS:
+        # -pipe: بلا ملفات مؤقتة بين مراحل المترجم؛ قيس توفير
+        # نحو 0.1 ثانية عند gcc و0.01 عند clang (2026-12-28).
+        # للمترجمات المعروفة فقط حتى لا يكسر CC غريباً لا يعرفه،
+        # ولا على Windows حيث لم يُختبر.
+        base = os.path.basename(compiler).lower()
+        if base.endswith(".exe"):
+            base = base[:-4]
+        if base in ("cc", "gcc", "clang") \
+                or base.startswith(("gcc-", "clang-")) \
+                or base.endswith(("-gcc", "-clang")):
+            cmd.append("-pipe")
     if static:
         cmd.append("-static")
     cmd += ["-o", output, c_path]
@@ -58,21 +88,48 @@ def _cc(c_path: str, output: str, static: bool = False,
         cmd += ["-lws2_32", "-lshell32", "-Wl,--stack,536870912"]
     else:
         cmd += ["-lm", "-ldl", "-pthread"]
-    try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    except OSError:
-        print("خطأ: لم أجد مترجم C في هذا الجهاز "
-              f"(أريد «{cmd[0]}»). رُمح تحتاج إليه لصنع "
-              "الملف التنفيذي الأصلي.\n"
-              "ثبّته: في Debian/Ubuntu اكتب "
-              "sudo apt install gcc، وفي Fedora اكتب "
-              "sudo dnf install gcc، وفي macOS اكتب "
-              "xcode-select --install، وفي Windows ثبّت "
-              "MSYS2 ثم حزمة mingw-w64-x86_64-gcc "
-              "(أو عيّن CC لمسار gcc.exe).\n"
-              "أو عيّن متغير CC لمترجم آخر موجود لديك.",
-              file=sys.stderr)
-        return 127
+    return cmd
+
+
+def _cc(c_path: str, output: str, static: bool = False,
+        opt: str = "-O2") -> int:
+    # خارج Windows وبلا CC معيّن: إن فشل المفضّل (clang ناقص
+    # التثبيت مثلاً) جرّب المرشح التالي قبل إعلان الفشل، حتى لا
+    # يكسر تفضيل clang جهازاً كان يعمل بـgcc. الفشل بإشارة
+    # (قتل ذاكرة غالباً) لا يُعاد بمترجم آخر أثقل. على Windows
+    # ومع CC معيّن محاولة واحدة كما قبل حرفياً.
+    candidates = _cc_candidates(opt)
+    if IS_WINDOWS:
+        candidates = candidates[:1]
+    proc = None
+    for idx, compiler in enumerate(candidates):
+        cmd = _cc_cmd(compiler, c_path, output, static, opt)
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        except OSError:
+            proc = None
+            if idx + 1 < len(candidates):
+                continue
+            print("خطأ: لم أجد مترجم C في هذا الجهاز "
+                  f"(أريد «{cmd[0]}»). رُمح تحتاج إليه لصنع "
+                  "الملف التنفيذي الأصلي.\n"
+                  "ثبّته: في Debian/Ubuntu اكتب "
+                  "sudo apt install gcc، وفي Fedora اكتب "
+                  "sudo dnf install gcc، وفي macOS اكتب "
+                  "xcode-select --install، وفي Windows ثبّت "
+                  "MSYS2 ثم حزمة mingw-w64-x86_64-gcc "
+                  "(أو عيّن CC لمسار gcc.exe).\n"
+                  "أو عيّن متغير CC لمترجم آخر موجود لديك.",
+                  file=sys.stderr)
+            return 127
+        if proc.returncode == 0:
+            if idx:
+                print(f"تنبيه: فشل مترجم C ‏({candidates[0]}) "
+                      f"ونجح البديل ({compiler}).",
+                      file=sys.stderr)
+            return 0
+        if proc.returncode < 0 or idx + 1 == len(candidates):
+            break
     if proc.returncode != 0:
         # لا فشل صامت أبداً: cc1 المقتول ذاكرةً يخرج بلا stderr،
         # فكان البناء يرجع rc=1 بسطر فارغ (عند Instinct).

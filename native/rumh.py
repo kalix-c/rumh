@@ -22,13 +22,42 @@ from rumhc import Compiler  # noqa: E402
 from rumh_interpreter import (DebugQuit, Interpreter, Parser, RumhError,
                               __version__, format_value)  # noqa: E402
 
+IS_WINDOWS = os.name == "nt"
+EXE_SUFFIX = ".exe" if IS_WINDOWS else ""
+
+
+def _find_cc() -> str:
+    """مترجم C: CC إن عُيّن، وإلا أول موجود من المرشحين."""
+    env_cc = os.environ.get("CC")
+    if env_cc:
+        return env_cc
+    for cand in ("cc", "gcc", "clang"):
+        if shutil.which(cand):
+            return cand
+    return "gcc" if IS_WINDOWS else "cc"
+
+
+def _cache_dir() -> str:
+    env = os.environ.get("RUMH_CACHE")
+    if env:
+        return env
+    if IS_WINDOWS:
+        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+        return os.path.join(base, "rumh", "cache")
+    return os.path.join(os.path.expanduser("~"), ".cache", "rumh")
+
 
 def _cc(c_path: str, output: str, static: bool = False,
         opt: str = "-O2") -> int:
-    cmd = [os.environ.get("CC", "cc"), opt, "-std=gnu11"]
+    cmd = [_find_cc(), opt, "-std=gnu11"]
     if static:
         cmd.append("-static")
-    cmd += ["-o", output, c_path, "-lm", "-ldl", "-pthread"]
+    cmd += ["-o", output, c_path]
+    if IS_WINDOWS:
+        # Winsock وCommandLineToArgvW ومكدس رئيسي كبير احتياطاً
+        cmd += ["-lws2_32", "-lshell32", "-Wl,--stack,536870912"]
+    else:
+        cmd += ["-lm", "-ldl", "-pthread"]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     except OSError:
@@ -38,7 +67,9 @@ def _cc(c_path: str, output: str, static: bool = False,
               "ثبّته: في Debian/Ubuntu اكتب "
               "sudo apt install gcc، وفي Fedora اكتب "
               "sudo dnf install gcc، وفي macOS اكتب "
-              "xcode-select --install.\n"
+              "xcode-select --install، وفي Windows ثبّت "
+              "MSYS2 ثم حزمة mingw-w64-x86_64-gcc "
+              "(أو عيّن CC لمسار gcc.exe).\n"
               "أو عيّن متغير CC لمترجم آخر موجود لديك.",
               file=sys.stderr)
         return 127
@@ -109,11 +140,10 @@ def _selfhost_compiler() -> str:
     for path in sources:
         with open(path, "rb") as fh:
             digest.update(fh.read())
-    cache = os.environ.get(
-        "RUMH_CACHE",
-        os.path.join(os.path.expanduser("~"), ".cache", "rumh"))
+    cache = _cache_dir()
     os.makedirs(cache, exist_ok=True)
-    exe = os.path.join(cache, "mutarjim-" + digest.hexdigest()[:16])
+    exe = os.path.join(cache, "mutarjim-" + digest.hexdigest()[:16]
+                       + EXE_SUFFIX)
     if os.path.isfile(exe) and os.access(exe, os.X_OK):
         return exe
     print("أبني مترجم رُمح الذاتي أول مرة؛ قد يستغرق هذا بضع دقائق، "
@@ -126,7 +156,13 @@ def _selfhost_compiler() -> str:
     with open(c_path, "w", encoding="utf-8") as fh:
         fh.write(c_code)
     tmp_exe = _unique_path(exe, ".tmp")
-    if _cc(c_path, tmp_exe, opt="-O1") != 0:
+    # -O0 لا -O1: أول تشغيل هو انطباع المبتدئ الأول، وبناء cc
+    # على ملف C نفسه قيس بنحو النصف عند -O0 (64–73 ثانية مقابل
+    # 128–149 عند -O1 على جهاز القياس)، بينما ترجمة المترجم
+    # الذاتي لبرنامج لاحق لم تبطأ ملموساً بالتناوب بينهما.
+    # المقايضة: ملف مترجم مخزّن أكبر قليلاً (نحو 4.9 مقابل
+    # 3.4 ميغابايت) مقابل انتظار أول أقصر بكثير؛ والسلوك واحد.
+    if _cc(c_path, tmp_exe, opt="-O0") != 0:
         _unlink_quiet(c_path)
         _unlink_quiet(tmp_exe)
         return ""
@@ -146,11 +182,10 @@ def _rumh_tool(name: str, source_rel: str) -> str:
     for path in sources:
         with open(path, "rb") as fh:
             digest.update(fh.read())
-    cache = os.environ.get(
-        "RUMH_CACHE",
-        os.path.join(os.path.expanduser("~"), ".cache", "rumh"))
+    cache = _cache_dir()
     os.makedirs(cache, exist_ok=True)
-    exe = os.path.join(cache, name + "-" + digest.hexdigest()[:16])
+    exe = os.path.join(cache, name + "-" + digest.hexdigest()[:16]
+                       + EXE_SUFFIX)
     if os.path.isfile(exe) and os.access(exe, os.X_OK):
         return exe
     print("أبني أداة رُمح أول مرة؛ قد يستغرق هذا قليلاً، "
@@ -228,7 +263,8 @@ def _build_selfhost(source_path: str, c_path: str) -> bool:
          os.path.join(HERE, "rumh_runtime.h")],
         capture_output=True, text=True, encoding="utf-8", errors="replace", env=env,
         cwd=os.path.dirname(os.path.abspath(source_path)) or ".",
-        preexec_fn=_raise_stack_limit)
+        **({} if IS_WINDOWS
+           else {"preexec_fn": _raise_stack_limit}))
     if proc.returncode != 0 or "خطأ" in proc.stdout:
         detail = "\n".join(
             t.strip() for t in (proc.stdout, proc.stderr) if t.strip())
@@ -255,18 +291,24 @@ def build(source_path: str, output: str, static: bool = False,
           opt: str = "-O2") -> int:
     compiler = compiler or os.environ.get("RUMH_COMPILER", "selfhost")
     c_path = emit_c or _unique_path(output, ".c")
+
+    def _done(rc):
+        # ملف C المؤقت لا يبقى بعد البناء نجاحاً أو فشلاً (كان
+        # يبقى عند الفشل، وصار يلوّث مجلد مخبأ rumh run)
+        if not emit_c:
+            _unlink_quiet(c_path)
+        return rc
+
     if compiler != "rumhc":
         if _build_selfhost(source_path, c_path):
             rc = _cc(c_path, output, static, opt=opt)
             if rc == 0:
-                if not emit_c:
-                    _unlink_quiet(c_path)
-                return 0
+                return _done(0)
             # المترجم الذاتي نجح وفشل cc وحده (رسالته العربية
             # طُبعت في _cc): لا ندّعي فشل المترجم الذاتي،
             # والرجوع إلى rumhc يعيد cc نفسه على C مشابه.
             if compiler == "selfhost-only":
-                return rc
+                return _done(rc)
             print("تنبيه: فشل مترجم C على كود المترجم الذاتي؛ "
                   "أجرّب rumhc مرة واحدة.", file=sys.stderr)
         else:
@@ -275,13 +317,13 @@ def build(source_path: str, output: str, static: bool = False,
                 print(last_error or
                       "خطأ: فشل مترجم رُمح الذاتي دون رسالة.",
                       file=sys.stderr)
-                return 1
+                return _done(1)
             if last_error.startswith("خطأ في السطر"):
                 # خطأ صياغة في برنامج المستخدم يوقف البناء:
                 # الرجوع إلى rumhc يخفي تباين المحللين وقد
                 # يقبل صياغة مرفوضة (علامات اقتباس إنجليزية).
                 print(last_error, file=sys.stderr)
-                return 1
+                return _done(1)
             print("تنبيه: مترجم رُمح الذاتي لم يستطع ترجمة هذا "
                   "البرنامج؛ أرجع إلى rumhc الآن. السبب:",
                   file=sys.stderr)
@@ -293,7 +335,7 @@ def build(source_path: str, output: str, static: bool = False,
             source = fh.read()
     except OSError as exc:
         print(f"لم أستطع قراءة الملف: {exc}", file=sys.stderr)
-        return 1
+        return _done(1)
     try:
         c_code = Compiler().compile(
             source,
@@ -302,13 +344,177 @@ def build(source_path: str, output: str, static: bool = False,
         print(f"خطأ في السطر {exc.line}: {exc.message}", file=sys.stderr)
         if exc.source_line:
             print(f"  {exc.source_line}", file=sys.stderr)
-        return 1
+        return _done(1)
     with open(c_path, "w", encoding="utf-8") as fh:
         fh.write(c_code)
     rc = _cc(c_path, output, static, opt=opt)
-    if rc == 0 and not emit_c:
-        _unlink_quiet(c_path)
-    return rc
+    return _done(rc)
+
+
+# ------------------------------------------------------- مخبأ rumh run
+# rumh run كان يبني البرنامج من الصفر في كل تشغيل (مترجم ذاتي +
+# cc -O0 داخل مجلد مؤقت)، فالتشغيل الدافئ لبرنامج بسيط نحو
+# 8 ثوانٍ ولبرنامج يستورد مكتبة نحو 23 ثانية (قياس 2026-12-28).
+# الآن يُخزَّن الملف التنفيذي في _cache_dir()/run بمفتاح تجزئة
+# محتوى، والتشغيل المتكرر بلا أي تغيير يشغّله مباشرة بنفس
+# الوسائط ومجلد العمل ورمز الخروج. RUMH_NO_CACHE=1 يعطّل المخبأ
+# كلياً (بناء مؤقت كما قبل). build لا يتغير أبداً.
+#
+# نطاق المفتاح محافظ عن قصد: حلّ الاستيرادات يبحث في مجلد الملف
+# المستورِد ثم مجلد العمل الحالي ثم RUMH_STDLIB ثم native/stdlib
+# ثم converter/stdlib ثم .rumh-packages تحت مجلد المصدر ومجلد
+# العمل (rumhc._resolve_import والمترجم الذاتي مثله)، والاستيراد
+# المتداخل نسبي لمجلد ملفه، وأنماط المكتبات تُستورد تلقائياً بلا
+# «استورد». لذلك يشمل المفتاح كل ملفات .rumh تحت مجلد المصدر
+# وتحت مجلد العمل إن اختلف وكل مكتبات stdlib، لا المستورد فعلاً
+# فقط: تغيير أي ملف منها يبطل المخبأ (إبطال زائد آمن، لا ناتج
+# قديم أبداً). ويشمل أيضاً المسار المطلق للمصدر (احتياطاً إن
+# ضُمّن في الناتج) وrumh_runtime.h ومصادر المترجم الذاتي
+# وrumhc.py والمفسر وrumh.py نفسه وخيار التحسين وRUMH_COMPILER
+# وCC والمنصة.
+# حدّان موثقان: شجرة أكبر من _RUN_CACHE_MAX_FILES ملف .rumh أو
+# أي ملف لا يُقرأ => بلا مخبأ أصلاً وبناء عادي؛ واستيراد بمسار
+# مطلق أو بـ../ فوق مجلد المصدر/العمل لا يغطيه المفتاح، فعطّل
+# المخبأ عندها بـRUMH_NO_CACHE=1.
+_RUN_CACHE_MAX_FILES = 20000
+
+
+def _hash_tree(digest, label: str, root: str, budget: list) -> bool:
+    """ضمّن كل .rumh تحت root (بمساراتها النسبية) في التجزئة.
+
+    False عند تجاوز الميزانية أو ملف لا يُقرأ: عندها لا مخبأ.
+    المجلدات المخفية تُتخطى عدا .rumh-packages (حزم مثبّتة)،
+    والروابط الرمزية للمجلدات تُتبع مرة واحدة لكل هدف حقيقي."""
+    if not os.path.isdir(root):
+        digest.update(label.encode() + b"\0absent\0")
+        return True
+    seen_dirs = set()
+    stack = [root]
+    found = []
+    while stack:
+        current = stack.pop()
+        real = os.path.realpath(current)
+        if real in seen_dirs:
+            continue
+        seen_dirs.add(real)
+        if len(seen_dirs) > _RUN_CACHE_MAX_FILES:
+            return False
+        try:
+            entries = sorted(os.scandir(current), key=lambda e: e.name)
+        except OSError:
+            return False
+        for entry in entries:
+            try:
+                if entry.is_dir(follow_symlinks=True):
+                    if entry.name.startswith(".") \
+                            and entry.name != ".rumh-packages":
+                        continue
+                    stack.append(entry.path)
+                elif entry.name.endswith(".rumh") \
+                        and entry.is_file(follow_symlinks=True):
+                    found.append(entry.path)
+                    if len(found) > budget[0]:
+                        return False
+            except OSError:
+                return False
+    budget[0] -= len(found)
+    for path in sorted(found):
+        rel = os.path.relpath(path, root)
+        try:
+            with open(path, "rb") as fh:
+                data = fh.read()
+        except OSError:
+            return False
+        digest.update(label.encode() + b"\0" + rel.encode()
+                      + b"\0" + str(len(data)).encode() + b"\0")
+        digest.update(data)
+        digest.update(b"\0")
+    return True
+
+
+def _run_cache_exe(source_path: str, opt: str = "-O0"):
+    """مسار الملف التنفيذي المخزّن لهذا البرنامج، أو None بلا مخبأ."""
+    if os.environ.get("RUMH_NO_CACHE") == "1":
+        return None
+    source_abs = os.path.abspath(source_path)
+    if not os.path.isfile(source_abs):
+        # مصدر مفقود: اترك البناء العادي يطبع رسالته العربية كما هي
+        return None
+    digest = hashlib.sha256()
+    digest.update(b"rumh-run-cache-v1\0")
+    for value in (source_abs, opt,
+                  os.environ.get("RUMH_COMPILER", "selfhost"),
+                  _find_cc(), sys.platform):
+        digest.update(value.encode() + b"\0")
+    budget = [_RUN_CACHE_MAX_FILES]
+    source_dir = os.path.dirname(source_abs)
+    cwd = os.getcwd()
+    trees = [("source", source_dir)]
+    if os.path.realpath(cwd) != os.path.realpath(source_dir):
+        trees.append(("cwd", cwd))
+    env_std = os.environ.get("RUMH_STDLIB")
+    if env_std:
+        trees.append(("env-stdlib", env_std))
+    trees.append(("stdlib", os.path.join(HERE, "stdlib")))
+    trees.append(("converter-stdlib",
+                  os.path.join(HERE, "..", "converter", "stdlib")))
+    trees.append(("selfhost", os.path.join(HERE, "selfhost")))
+    for label, root in trees:
+        if not _hash_tree(digest, label, root, budget):
+            return None
+    for path in (os.path.join(HERE, "rumh_runtime.h"),
+                  os.path.join(HERE, "rumhc.py"),
+                  _interpreter_path(),
+                  os.path.abspath(__file__)):
+        try:
+            with open(path, "rb") as fh:
+                data = fh.read()
+        except OSError:
+            return None
+        digest.update(os.path.basename(path).encode() + b"\0"
+                      + str(len(data)).encode() + b"\0")
+        digest.update(data)
+        digest.update(b"\0")
+    return os.path.join(_cache_dir(), "run",
+                        "program-" + digest.hexdigest()[:32]
+                        + EXE_SUFFIX)
+
+
+def run_program(source_path: str, args) -> int:
+    """rumh run: من المخبأ عند الإصابة، وبناء وتخزين عند الإخفاق.
+
+    الفشل لا يُخزَّن أبداً: أخطاء الصياغة تخرج برسالتها العربية
+    كما هي من build، ولا يبقى في المخبأ إلا ملف تنفيذي ناجح."""
+    exe = _run_cache_exe(source_path)
+    if exe is not None:
+        if os.path.isfile(exe) and os.access(exe, os.X_OK):
+            return subprocess.run([exe] + list(args)).returncode
+        try:
+            os.makedirs(os.path.dirname(exe), exist_ok=True)
+            tmp_exe = _unique_path(exe, ".tmp")
+        except OSError:
+            exe = None  # مخبأ غير قابل للكتابة: بناء مؤقت عادي
+        else:
+            rc = build(source_path, tmp_exe, opt="-O0")
+            if rc != 0:
+                _unlink_quiet(tmp_exe)
+                return rc
+            try:
+                os.replace(tmp_exe, exe)
+            except OSError:
+                # سباق/Windows: شغّل المؤقت نفسه ولا تفشل التشغيل
+                try:
+                    return subprocess.run(
+                        [tmp_exe] + list(args)).returncode
+                finally:
+                    _unlink_quiet(tmp_exe)
+            return subprocess.run([exe] + list(args)).returncode
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_exe = os.path.join(tmp, "program" + EXE_SUFFIX)
+        rc = build(source_path, tmp_exe, opt="-O0")
+        if rc != 0:
+            return rc
+        return subprocess.run([tmp_exe] + list(args)).returncode
 
 
 def run_tests(target: str = None) -> int:
@@ -1104,21 +1310,27 @@ def main(argv=None) -> int:
         print(f"رُمح RUMH {__version__}")
         return 0
     if cmd in ("doctor", "طبيب", "فحص"):
-        cc = os.environ.get("CC", "cc")
+        cc = _find_cc()
         print(f"رُمح RUMH {__version__}")
         print(f"Python (أداة بناء فقط): {sys.version.split()[0]}")
         found = shutil.which(cc)
         if found:
             print(f"مترجم C ‏({cc}): موجود في {found}")
         else:
+            hint = ("ثبّت MSYS2 وحزمة mingw-w64-x86_64-gcc"
+                    if IS_WINDOWS else "sudo apt install gcc")
             print(f"مترجم C ‏({cc}): غير موجود — ثبّت gcc "
-                  "(sudo apt install gcc) لبناء ملفات أصلية")
+                  f"({hint}) لبناء ملفات أصلية")
         stdlib = os.path.join(HERE, "stdlib")
         print("المكتبة القياسية: "
               + ("موجودة" if os.path.isdir(stdlib) else "ناقصة!"))
-        print("المنصة: " + sys.platform
-              + (" (Linux مدعومة أساساً)" if sys.platform.startswith("linux")
-                 else " (تجريبية، Linux هي المدعومة أساساً)"))
+        if sys.platform.startswith("linux"):
+            plat = " (Linux مدعومة أساساً)"
+        elif IS_WINDOWS:
+            plat = " (Windows مدعومة؛ حدودها في docs/ويندوز.md)"
+        else:
+            plat = " (تجريبية، Linux وWindows هما المدعومتان)"
+        print("المنصة: " + sys.platform + plat)
         return 0 if found else 1
     if cmd == "build":
         if not rest:
@@ -1156,6 +1368,8 @@ def main(argv=None) -> int:
                 print(f"خيار مجهول: {rest[i]}", file=sys.stderr)
                 return 2
         output = output or os.path.splitext(os.path.basename(source))[0]
+        if IS_WINDOWS and not output.lower().endswith(".exe"):
+            output += ".exe"
         rc = build(source, output, static=static, emit_c=emit_c,
                    compiler=compiler, opt=opt)
         if rc == 0:
@@ -1191,14 +1405,7 @@ def main(argv=None) -> int:
         if not rest:
             print("اكتب: rumh run program.rumh", file=sys.stderr)
             return 2
-        source = rest[0]
-        with tempfile.TemporaryDirectory() as tmp:
-            exe = os.path.join(tmp, "program")
-            rc = build(source, exe, opt="-O0")
-            if rc != 0:
-                return rc
-            proc = subprocess.run([exe] + rest[1:])
-            return proc.returncode
+        return run_program(rest[0], rest[1:])
     print(f"أمر مجهول: {cmd}. جرّب: rumh help", file=sys.stderr)
     return 2
 

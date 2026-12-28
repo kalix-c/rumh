@@ -11,22 +11,529 @@
 #include <setjmp.h>
 #include <stdarg.h>
 #include <ctype.h>
-#include <dlfcn.h>
 #include <errno.h>
-#include <netdb.h>
-#include <sys/socket.h>
 #include <sys/types.h>
 #include <signal.h>
+#include <pthread.h>
+#include <dirent.h>
+#include <stdint.h>
+#include <locale.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#ifdef _WIN32
+/* ===== طبقة توافق Windows (MinGW-w64 / zig cc -target windows-gnu) =====
+   الهدف: نفس كود runtime يعمل على Windows بلا نسخة ثانية.
+   المقابس Winsock، والفتح الديناميكي LoadLibrary، والمسارات
+   العربية UTF-8 عبر دوال Wide، والتعبيرات النمطية بمحرك صغير
+   مدمج (لا regex.h في MinGW). حدود صادقة موثقة في docs/ويندوز.md. */
+#define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <io.h>
+#include <shellapi.h>
+#define RTLD_NOW 0
+#define RTLD_GLOBAL 0
+static char rumh_dl_err[256];
+static const char* rumh_dlerror(void){ return rumh_dl_err[0]?rumh_dl_err:NULL; }
+#define dlerror rumh_dlerror
+static void* rumh_dlopen(const char* path,int flags){
+    (void)flags;
+    /* أسماء مكتبات لينكس في الكود تُترجم لأسماء DLL المعروفة */
+    static const struct{const char* so;const char* dll[4];} map[]={
+        {"libgc.so.1",{"libgc.dll","gc.dll",NULL,NULL}},
+        {"libssl.so.3",{"libssl-3-x64.dll","libssl-3.dll","libssl.dll",NULL}},
+        {"libssl.so",{"libssl-3-x64.dll","libssl-3.dll","libssl.dll",NULL}},
+        {"libsqlite3.so.0",{"sqlite3.dll","libsqlite3-0.dll",NULL,NULL}},
+        {"libsqlite3.so",{"sqlite3.dll","libsqlite3-0.dll",NULL,NULL}},
+        {"libcurl.so.4",{"libcurl.dll","libcurl-x64.dll",NULL,NULL}},
+        {"libcurl.so",{"libcurl.dll","libcurl-x64.dll",NULL,NULL}},
+        {"libSDL2-2.0.so.0",{"SDL2.dll",NULL,NULL,NULL}},
+        {"libfreetype.so.6",{"libfreetype.dll","freetype.dll",NULL,NULL}},
+        {"libz.so.1",{"zlib1.dll","libz.dll",NULL,NULL}},
+        {"libz.so",{"zlib1.dll","libz.dll",NULL,NULL}},
+        {"libjpeg.so.8",{"libjpeg-8.dll","jpeg62.dll",NULL,NULL}},
+        {"libpng16.so.16",{"libpng16-16.dll","libpng16.dll",NULL,NULL}},
+    };
+    rumh_dl_err[0]=0;
+    for(size_t i=0;i<sizeof map/sizeof map[0];i++)
+        if(!strcmp(path,map[i].so)){
+            for(int j=0;j<4&&map[i].dll[j];j++){
+                HMODULE h=LoadLibraryA(map[i].dll[j]);
+                if(h) return (void*)h;
+            }
+            snprintf(rumh_dl_err,sizeof rumh_dl_err,
+                     "%s: DLL غير موجودة بجانب البرنامج أو في PATH",path);
+            return NULL;
+        }
+    HMODULE h=LoadLibraryA(path);
+    if(!h) snprintf(rumh_dl_err,sizeof rumh_dl_err,
+                    "%s: تعذّر تحميل المكتبة (رمز Windows %lu)",
+                    path,(unsigned long)GetLastError());
+    return (void*)h;
+}
+#define dlopen(p,f) rumh_dlopen(p,f)
+static void* rumh_dlsym(void* h,const char* name){
+    void* p=(void*)GetProcAddress((HMODULE)h,name);
+    if(!p) snprintf(rumh_dl_err,sizeof rumh_dl_err,
+                    "%s: الدالة غير موجودة في المكتبة",name);
+    return p;
+}
+#define dlsym(h,n) rumh_dlsym(h,n)
+static int rumh_dlclose(void* h){ return FreeLibrary((HMODULE)h)?0:-1; }
+#define dlclose(h) rumh_dlclose(h)
+/* مسارات UTF-8: fopen العادية على Windows تفسر البايتات بترميز
+   النظام فتنكسر الأسماء العربية؛ نحوّل إلى Wide. */
+static wchar_t* rumh_utf8_to_wide(const char* s){
+    int n=MultiByteToWideChar(CP_UTF8,0,s,-1,NULL,0);
+    if(n<=0) return NULL;
+    wchar_t* w=(wchar_t*)malloc((size_t)n*sizeof(wchar_t));
+    if(w) MultiByteToWideChar(CP_UTF8,0,s,-1,w,n);
+    return w;
+}
+static FILE* rumh_fopen_win(const char* path,const char* mode){
+    wchar_t* wp=rumh_utf8_to_wide(path);
+    wchar_t* wm=rumh_utf8_to_wide(mode);
+    FILE* f=(wp&&wm)?_wfopen(wp,wm):NULL;
+    free(wp); free(wm);
+    return f;
+}
+#define fopen(p,m) rumh_fopen_win(p,m)
+static int rumh_remove_win(const char* path){
+    wchar_t* wp=rumh_utf8_to_wide(path);
+    int rc=wp?_wremove(wp):-1; free(wp); return rc;
+}
+#define remove(p) rumh_remove_win(p)
+static int rumh_rename_win(const char* a,const char* b){
+    wchar_t* wa=rumh_utf8_to_wide(a);
+    wchar_t* wb=rumh_utf8_to_wide(b);
+    int rc=(wa&&wb)?_wrename(wa,wb):-1;
+    free(wa); free(wb); return rc;
+}
+#define rename(a,b) rumh_rename_win(a,b)
+static int rumh_access_win(const char* path,int mode){
+    wchar_t* wp=rumh_utf8_to_wide(path);
+    int rc=wp?_waccess(wp,mode):-1; free(wp); return rc;
+}
+#define access(p,m) rumh_access_win(p,m)
+static int rumh_stat_win(const char* path,struct stat* st){
+    wchar_t* wp=rumh_utf8_to_wide(path);
+    if(!wp) return -1;
+    DWORD attr=GetFileAttributesW(wp); free(wp);
+    if(attr==INVALID_FILE_ATTRIBUTES) return -1;
+    memset(st,0,sizeof *st);
+    st->st_mode=(attr&FILE_ATTRIBUTE_DIRECTORY)?S_IFDIR:S_IFREG;
+    return 0;
+}
+#define stat(p,st) rumh_stat_win(p,st)
+/* getline وstrcasestr غير موجودتين في MinGW */
+static ssize_t rumh_getline_win(char** lineptr,size_t* n,FILE* f){
+    if(!*lineptr||*n==0){ *n=128; *lineptr=(char*)malloc(*n); }
+    size_t len=0; int c;
+    while((c=fgetc(f))!=EOF){
+        if(len+2>*n){ *n*=2; *lineptr=(char*)realloc(*lineptr,*n); }
+        (*lineptr)[len++]=(char)c;
+        if(c=='\n') break;
+    }
+    if(len==0) return -1;
+    (*lineptr)[len]=0;
+    return (ssize_t)len;
+}
+#define getline(l,n,f) rumh_getline_win(l,n,f)
+static char* rumh_strcasestr_win(const char* hay,const char* needle){
+    size_t nl=strlen(needle);
+    if(!nl) return (char*)hay;
+    for(const char* p=hay;*p;p++)
+        if(!strncasecmp(p,needle,nl)) return (char*)p;
+    return NULL;
+}
+#define strcasestr(h,n) rumh_strcasestr_win(h,n)
+/* مقابس Winsock: تهيئة مرة، وإغلاق بـclosesocket، ومهلة بالملي ثانية */
+static void rumh_winsock_init(void){
+    static int done; if(done) return; done=1;
+    WSADATA wsa; WSAStartup(MAKEWORD(2,2),&wsa);
+}
+static int rumh_sock_close_fd(int fd){
+    if(fd>=0) return closesocket((SOCKET)fd);
+    return -1;
+}
+static void rumh_set_sock_timeout(int fd,int sec){
+#ifdef _WIN32
+    DWORD ms=(DWORD)sec*1000;
+    setsockopt((SOCKET)fd,SOL_SOCKET,SO_RCVTIMEO,(const char*)&ms,sizeof ms);
+    setsockopt((SOCKET)fd,SOL_SOCKET,SO_SNDTIMEO,(const char*)&ms,sizeof ms);
+#else
+    struct timeval tv; tv.tv_sec=sec; tv.tv_usec=0;
+    setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof tv);
+    setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&tv,sizeof tv);
+#endif
+}
+/* محرك تعبيرات نمطية صغير لWindows (لا regex.h في MinGW):
+   ERE: حرفي، نقطة، أصناف [..] مع [:alpha:] إلخ، ^ $، بدائل |،
+   مجموعات التقاط ()، تكرار * + ? {m,n}. مطابقة بأحرف يونيكود
+   كاملة لا بايتات، وأطول مطابقة من أيسر موضع كما POSIX.
+   حدود: لا مراجع خلفية \1 داخل النمط، وحد خطوات ضد الأنماط
+   الكارثية. مختبر بوحدة اختبار على لينكس بفرض المحرك. */
+#define REG_EXTENDED 1
+#define REG_NOTBOL 2
+#define REG_STARTEND 4
+typedef struct { long rm_so, rm_eo; } regmatch_t;
+typedef struct RumhReNode RumhReNode;
+struct RumhReNode {
+    int kind; /*0 حرف 1 نقطة 2 صنف 3 بداية 4 نهاية 5 مجموعة 6 بدائل 7 تسلسل 8 تكرار*/
+    long cp; int neg; long ranges[32][2]; int nranges; unsigned posix_mask;
+    int group; RumhReNode** kids; int nkids; int min, max;
+};
+typedef struct { RumhReNode* root; size_t re_nsub;
+                 RumhReNode** all; int nall, capall; } regex_t;
+static long rumh_re_decode(const char* s,long* adv){
+    unsigned char c=(unsigned char)*s;
+    if(c<0x80){ *adv=1; return c; }
+    if((c&0xE0)==0xC0&&(s[1]&0xC0)==0x80){ *adv=2;
+        return ((c&0x1F)<<6)|(s[1]&0x3F); }
+    if((c&0xF0)==0xE0&&(s[1]&0xC0)==0x80&&(s[2]&0xC0)==0x80){ *adv=3;
+        return ((c&0x0F)<<12)|((s[1]&0x3F)<<6)|(s[2]&0x3F); }
+    if((c&0xF8)==0xF0&&(s[1]&0xC0)==0x80&&(s[2]&0xC0)==0x80&&(s[3]&0xC0)==0x80){
+        *adv=4; return ((c&0x07)<<18)|((s[1]&0x3F)<<12)|((s[2]&0x3F)<<6)|(s[3]&0x3F); }
+    *adv=1; return c;
+}
+typedef struct { const char* p; regex_t* re; int err; } RumhReParser;
+static RumhReNode* rumh_re_node(RumhReParser* ps,int kind){
+    RumhReNode* n=(RumhReNode*)calloc(1,sizeof(RumhReNode));
+    n->kind=kind; n->max=-1;
+    if(ps->re->nall>=ps->re->capall){
+        ps->re->capall=ps->re->capall?ps->re->capall*2:32;
+        ps->re->all=(RumhReNode**)realloc(ps->re->all,
+            (size_t)ps->re->capall*sizeof(RumhReNode*));
+    }
+    ps->re->all[ps->re->nall++]=n;
+    return n;
+}
+static void rumh_re_add(RumhReNode* parent,RumhReNode* kid){
+    parent->kids=(RumhReNode**)realloc(parent->kids,
+        (size_t)(parent->nkids+1)*sizeof(RumhReNode*));
+    parent->kids[parent->nkids++]=kid;
+}
+static RumhReNode* rumh_re_parse_alt(RumhReParser* ps);
+static int rumh_re_posix_bit(const char* name,size_t len){
+    static const char* names[]={"alpha","digit","alnum","space","upper",
+        "lower","punct","cntrl","print","graph","xdigit","blank"};
+    for(int i=0;i<12;i++)
+        if(strlen(names[i])==len&&!strncmp(name,names[i],len)) return i;
+    return -1;
+}
+static RumhReNode* rumh_re_parse_class(RumhReParser* ps){
+    /* ps->p عند '[' */
+    RumhReNode* n=rumh_re_node(ps,2);
+    ps->p++;
+    if(*ps->p=='^'){ n->neg=1; ps->p++; }
+    int first=1;
+    while(*ps->p&&(*ps->p!=']'||first)){
+        first=0;
+        if(ps->p[0]=='['&&ps->p[1]==':'){
+            const char* end=strstr(ps->p+2,":]");
+            if(end){
+                int bit=rumh_re_posix_bit(ps->p+2,(size_t)(end-(ps->p+2)));
+                if(bit>=0){ n->posix_mask|=(1u<<bit); ps->p=end+2; continue; }
+            }
+        }
+        long adv; long lo;
+        if(*ps->p=='\\'&&ps->p[1]){ ps->p++; lo=rumh_re_decode(ps->p,&adv); ps->p+=adv; }
+        else { lo=rumh_re_decode(ps->p,&adv); ps->p+=adv; }
+        if(*ps->p=='-'&&ps->p[1]&&ps->p[1]!=']'){
+            ps->p++;
+            long hi;
+            if(*ps->p=='\\'&&ps->p[1]){ ps->p++; hi=rumh_re_decode(ps->p,&adv); ps->p+=adv; }
+            else { hi=rumh_re_decode(ps->p,&adv); ps->p+=adv; }
+            if(n->nranges<32){ n->ranges[n->nranges][0]=lo;
+                               n->ranges[n->nranges][1]=hi; n->nranges++; }
+        } else if(n->nranges<32){
+            n->ranges[n->nranges][0]=lo; n->ranges[n->nranges][1]=lo;
+            n->nranges++;
+        }
+    }
+    if(*ps->p!=']'){ ps->err=1; return n; }
+    ps->p++;
+    return n;
+}
+static RumhReNode* rumh_re_parse_atom(RumhReParser* ps){
+    const char* p=ps->p;
+    if(*p=='('){
+        ps->p++;
+        RumhReNode* g=rumh_re_node(ps,5);
+        g->group=(int)++ps->re->re_nsub;
+        RumhReNode* inner=rumh_re_parse_alt(ps);
+        rumh_re_add(g,inner);
+        if(*ps->p!=')'){ ps->err=1; return g; }
+        ps->p++;
+        return g;
+    }
+    if(*p=='[') return rumh_re_parse_class(ps);
+    if(*p=='.'){ ps->p++; return rumh_re_node(ps,1); }
+    if(*p=='^'){ ps->p++; return rumh_re_node(ps,3); }
+    if(*p=='$'){ ps->p++; return rumh_re_node(ps,4); }
+    RumhReNode* n=rumh_re_node(ps,0);
+    if(*p=='\\'&&p[1]){
+        ps->p++;
+        if(*ps->p=='n'){ n->cp='\n'; ps->p++; return n; }
+        if(*ps->p=='t'){ n->cp='\t'; ps->p++; return n; }
+        if(*ps->p=='r'){ n->cp='\r'; ps->p++; return n; }
+    }
+    long adv; n->cp=rumh_re_decode(ps->p,&adv); ps->p+=adv;
+    return n;
+}
+static RumhReNode* rumh_re_parse_piece(RumhReParser* ps){
+    RumhReNode* atom=rumh_re_parse_atom(ps);
+    for(;;){
+        char c=*ps->p; int mn,mx;
+        if(c=='*'){ mn=0; mx=-1; }
+        else if(c=='+'){ mn=1; mx=-1; }
+        else if(c=='?'){ mn=0; mx=1; }
+        else if(c=='{'){
+            const char* q=ps->p+1; char* e1; long a=strtol(q,&e1,10);
+            if(e1==q) break;
+            if(*e1=='}'){ mn=mx=(int)a; ps->p=e1+1; }
+            else if(*e1==','){
+                if(e1[1]=='}'){ mn=(int)a; mx=-1; ps->p=e1+2; }
+                else { char* e2; long b=strtol(e1+1,&e2,10);
+                       if(e2==e1+1||*e2!='}') break;
+                       mn=(int)a; mx=(int)b; ps->p=e2+1; }
+            } else break;
+            RumhReNode* r=rumh_re_node(ps,8);
+            r->min=mn; r->max=mx; rumh_re_add(r,atom); atom=r;
+            continue;
+        }
+        else break;
+        ps->p++;
+        RumhReNode* r=rumh_re_node(ps,8);
+        r->min=mn; r->max=mx; rumh_re_add(r,atom); atom=r;
+    }
+    return atom;
+}
+static RumhReNode* rumh_re_parse_seq(RumhReParser* ps){
+    RumhReNode* seq=rumh_re_node(ps,7);
+    while(*ps->p&&*ps->p!=')'&&*ps->p!='|')
+        rumh_re_add(seq,rumh_re_parse_piece(ps));
+    return seq;
+}
+static RumhReNode* rumh_re_parse_alt(RumhReParser* ps){
+    RumhReNode* first=rumh_re_parse_seq(ps);
+    if(*ps->p!='|') return first;
+    RumhReNode* alt=rumh_re_node(ps,6);
+    rumh_re_add(alt,first);
+    while(*ps->p=='|'){ ps->p++; rumh_re_add(alt,rumh_re_parse_seq(ps)); }
+    return alt;
+}
+static int rumh_regcomp(regex_t* re,const char* pat,int flags){
+    (void)flags;
+    memset(re,0,sizeof *re);
+    RumhReParser ps={pat,re,0};
+    re->root=rumh_re_parse_alt(&ps);
+    if(ps.err||*ps.p) return 1;
+    return 0;
+}
+#define regcomp(r,p,f) rumh_regcomp(r,p,f)
+static void rumh_regfree(regex_t* re){
+    for(int i=0;i<re->nall;i++){ free(re->all[i]->kids); free(re->all[i]); }
+    free(re->all); memset(re,0,sizeof *re);
+}
+#define regfree(r) rumh_regfree(r)
+static size_t rumh_regerror(int err,const regex_t* re,char* buf,size_t n){
+    (void)err; (void)re;
+    const char* m="نمط غير صحيح";
+    if(buf&&n) snprintf(buf,n,"%s",m);
+    return strlen(m)+1;
+}
+#define regerror(e,r,b,n) rumh_regerror(e,r,b,n)
+typedef struct { long cp; long off; } RumhReChar;
+typedef struct {
+    RumhReChar* s; int n; long byte_len; int notbol;
+    long best_end; regmatch_t best_caps[10]; long steps;
+} RumhReCtx;
+static int rumh_re_class_match(RumhReNode* nd,long cp){
+    int hit=0;
+    for(int i=0;i<nd->nranges;i++)
+        if(cp>=nd->ranges[i][0]&&cp<=nd->ranges[i][1]) hit=1;
+    if(!hit&&nd->posix_mask){
+        int alpha=(cp<128&&isalpha((int)cp))||cp>=0x80;
+        int digit=(cp>='0'&&cp<='9')||(cp>=0x660&&cp<=0x669)||
+                  (cp>=0x6F0&&cp<=0x6F9);
+        int vals[12];
+        vals[0]=alpha; vals[1]=digit; vals[2]=alpha||digit;
+        vals[3]=(cp==' '||cp=='\t'||cp=='\n'||cp=='\r'||cp=='\f'||cp=='\v');
+        vals[4]=(cp<128&&isupper((int)cp));
+        vals[5]=(cp<128&&islower((int)cp));
+        vals[6]=(cp<128&&ispunct((int)cp));
+        vals[7]=(cp<32||cp==127);
+        vals[8]=(cp>=32&&cp!=127);
+        vals[9]=(cp>32&&cp!=127);
+        vals[10]=digit||(cp>='a'&&cp<='f')||(cp>='A'&&cp<='F');
+        vals[11]=(cp==' '||cp=='\t');
+        for(int i=0;i<12;i++)
+            if((nd->posix_mask&(1u<<i))&&vals[i]) hit=1;
+    }
+    return nd->neg?!hit:hit;
+}
+typedef void (*RumhReCont)(RumhReCtx*,int,regmatch_t*,void*);
+static void rumh_re_match_node(RumhReCtx* cx,RumhReNode* nd,int pos,
+                               regmatch_t* caps,RumhReCont cont,void* arg);
+typedef struct { RumhReNode* seq; int idx; RumhReCont cont; void* arg; }
+    RumhReSeqCont;
+static void rumh_re_seq_cont(RumhReCtx* cx,int pos,regmatch_t* caps,void* a){
+    RumhReSeqCont* sc=(RumhReSeqCont*)a;
+    if(sc->idx>=sc->seq->nkids){ sc->cont(cx,pos,caps,sc->arg); return; }
+    RumhReSeqCont next={sc->seq,sc->idx+1,sc->cont,sc->arg};
+    rumh_re_match_node(cx,sc->seq->kids[sc->idx],pos,caps,
+                       rumh_re_seq_cont,&next);
+}
+typedef struct { RumhReNode* rep; int count; int prev_pos;
+                 RumhReCont cont; void* arg; } RumhReRepCont;
+static void rumh_re_rep_more(RumhReCtx* cx,int pos,regmatch_t* caps,void* a){
+    RumhReRepCont* rc=(RumhReRepCont*)a;
+    if(pos==rc->prev_pos){ /* تقدم فارغ: الباقي فارغ أيضاً */
+        rc->cont(cx,pos,caps,rc->arg);
+        return;
+    }
+    if(rc->rep->max<0||rc->count<rc->rep->max){
+        RumhReRepCont next={rc->rep,rc->count+1,pos,rc->cont,rc->arg};
+        rumh_re_match_node(cx,rc->rep->kids[0],pos,caps,
+                           rumh_re_rep_more,&next);
+    }
+    if(rc->count>=rc->rep->min) rc->cont(cx,pos,caps,rc->arg);
+}
+typedef struct { int g; long start_off; regmatch_t saved;
+                 RumhReCont cont; void* arg; } RumhReGroupCont;
+static void rumh_re_group_cont(RumhReCtx* cx,int pos,regmatch_t* caps,void* a){
+    RumhReGroupCont* gc=(RumhReGroupCont*)a;
+    long end_off=(pos<cx->n)?cx->s[pos].off:cx->byte_len;
+    if(gc->g<10){
+        caps[gc->g].rm_so=gc->start_off;
+        caps[gc->g].rm_eo=end_off;
+    }
+    gc->cont(cx,pos,caps,gc->arg);
+    if(gc->g<10) caps[gc->g]=gc->saved;
+}
+static void rumh_re_match_node(RumhReCtx* cx,RumhReNode* nd,int pos,
+                               regmatch_t* caps,RumhReCont cont,void* arg){
+    if(++cx->steps>4000000) return;
+    switch(nd->kind){
+    case 0:
+        if(pos<cx->n&&cx->s[pos].cp==nd->cp) cont(cx,pos+1,caps,arg);
+        break;
+    case 1:
+        if(pos<cx->n) cont(cx,pos+1,caps,arg);
+        break;
+    case 2:
+        if(pos<cx->n&&rumh_re_class_match(nd,cx->s[pos].cp))
+            cont(cx,pos+1,caps,arg);
+        break;
+    case 3:
+        if(pos==0&&!cx->notbol) cont(cx,pos,caps,arg);
+        break;
+    case 4:
+        if(pos==cx->n) cont(cx,pos,caps,arg);
+        break;
+    case 5: {
+        RumhReGroupCont gc;
+        gc.g=nd->group;
+        gc.start_off=(pos<cx->n)?cx->s[pos].off:cx->byte_len;
+        gc.saved=(gc.g<10)?caps[gc.g]:(regmatch_t){-1,-1};
+        gc.cont=cont; gc.arg=arg;
+        rumh_re_match_node(cx,nd->kids[0],pos,caps,rumh_re_group_cont,&gc);
+        break;
+    }
+    case 6:
+        for(int i=0;i<nd->nkids;i++)
+            rumh_re_match_node(cx,nd->kids[i],pos,caps,cont,arg);
+        break;
+    case 7: {
+        RumhReSeqCont sc={nd,0,cont,arg};
+        rumh_re_seq_cont(cx,pos,caps,&sc);
+        break;
+    }
+    case 8:
+        if(nd->min==0) cont(cx,pos,caps,arg);
+        if(nd->max!=0){
+            RumhReRepCont rc={nd,1,pos,cont,arg};
+            rumh_re_match_node(cx,nd->kids[0],pos,caps,
+                               rumh_re_rep_more,&rc);
+        }
+        break;
+    }
+}
+typedef struct { long start_off; } RumhReRecord;
+static void rumh_re_record(RumhReCtx* cx,int pos,regmatch_t* caps,void* a){
+    RumhReRecord* rec=(RumhReRecord*)a;
+    long end_off=(pos<cx->n)?cx->s[pos].off:cx->byte_len;
+    if(end_off>cx->best_end){
+        cx->best_end=end_off;
+        for(int i=0;i<10;i++) cx->best_caps[i]=caps[i];
+        cx->best_caps[0].rm_so=rec->start_off;
+        cx->best_caps[0].rm_eo=end_off;
+    }
+}
+static int rumh_regexec(const regex_t* re,const char* str,size_t nmatch,
+                        regmatch_t* pmatch,int flags){
+    long start_bound=0, end_bound=(long)strlen(str);
+    if((flags&REG_STARTEND)&&nmatch>0){
+        start_bound=pmatch[0].rm_so;
+        end_bound=pmatch[0].rm_eo;
+    }
+    int cap=64,n=0;
+    RumhReChar* chars=(RumhReChar*)malloc((size_t)cap*sizeof(RumhReChar));
+    long off=0;
+    while(off<end_bound){
+        long adv; long cp=rumh_re_decode(str+off,&adv);
+        if(n>=cap){ cap*=2;
+            chars=(RumhReChar*)realloc(chars,(size_t)cap*sizeof(RumhReChar)); }
+        chars[n].cp=cp; chars[n].off=off; n++;
+        off+=adv;
+    }
+    RumhReCtx cx; memset(&cx,0,sizeof cx);
+    cx.s=chars; cx.n=n; cx.byte_len=end_bound;
+    cx.notbol=(flags&REG_NOTBOL)!=0;
+    cx.best_end=-1;
+    int start_idx=0;
+    while(start_idx<n&&chars[start_idx].off<start_bound) start_idx++;
+    int found=0;
+    for(int i=start_idx;i<=n;i++){
+        regmatch_t caps[10];
+        for(int j=0;j<10;j++){ caps[j].rm_so=-1; caps[j].rm_eo=-1; }
+        cx.best_end=-1;
+        RumhReRecord rec;
+        rec.start_off=(i<n)?chars[i].off:end_bound;
+        rumh_re_match_node(&cx,re->root,i,caps,rumh_re_record,&rec);
+        if(cx.best_end>=0){
+            found=1;
+            for(size_t j=0;j<nmatch&&j<10;j++) pmatch[j]=cx.best_caps[j];
+            for(size_t j=10;j<nmatch;j++){
+                pmatch[j].rm_so=-1; pmatch[j].rm_eo=-1;
+            }
+            break;
+        }
+        if(cx.steps>4000000) break;
+    }
+    free(chars);
+    return found?0:1;
+}
+#define regexec(r,s,n,p,f) rumh_regexec(r,s,n,p,f)
+
+#else
+#include <dlfcn.h>
+#include <netdb.h>
+#include <sys/socket.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/resource.h>
-#include <pthread.h>
-#include <dirent.h>
 #include <sys/wait.h>
-#include <stdint.h>
 #include <regex.h>
-#include <locale.h>
-#include <fcntl.h>
+static int rumh_sock_close_fd(int fd){ return fd>=0?close(fd):-1; }
+static void rumh_set_sock_timeout(int fd,int sec){
+    struct timeval tv; tv.tv_sec=sec; tv.tv_usec=0;
+    setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof tv);
+    setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&tv,sizeof tv);
+}
+#endif
 
 /* جمع قمامة: Boehm GC تُفتح وقت التشغيل بـdlopen إن وُجدت (libgc.so.1)،
    فتُحرَّر القيم غير المستعملة في البرامج الطويلة والبوتات؛ بلا libgc
@@ -41,6 +548,9 @@ static int gc_state; /*0 لم تُفحص 1 تعمل 2 معطلة*/
    يجد مقطع بياناته)؛ نكتشفه بغياب PT_INTERP في ترويسة ELF ونتخطى
    جمع القمامة فيه — التخصيص العادي يعمل. */
 static int is_static_executable(void){
+#ifdef _WIN32
+    return 0; /* لا /proc؛ جمع القمامة اختياري أصلاً */
+#else
     FILE* f=fopen("/proc/self/exe","rb");
     if(!f) return 0;
     unsigned char eh[64];
@@ -66,6 +576,7 @@ static int is_static_executable(void){
     }
     fclose(f);
     return !has_interp;
+#endif
 }
 static void gc_init_once(void){
     if(gc_state) return; gc_state=2;
@@ -91,12 +602,20 @@ static void* rumh_calloc(size_t a,size_t b){ void* p=rumh_malloc(a*b); if(p)mems
    ولا يُعاد تخصيصه، ويُشارَك كما هو بدل نسخه في كل تقييم —
    بلا libgc كان نسخ الحرفيات في كل مقارنة يراكم مئات الميغابايت
    في المترجم الذاتي (مرادف_ص وحدها آلاف المقارنات لكل رمز). */
+#ifdef _WIN32
+static int rumh_in_image(const void* p){
+    MEMORY_BASIC_INFORMATION mbi;
+    if(!VirtualQuery(p,&mbi,sizeof mbi)) return 0;
+    return mbi.Type==MEM_IMAGE;
+}
+#else
 extern char __executable_start;
 static char rumh_image_end_marker;
 static int rumh_in_image(const void* p){
     return (const char*)p>=&__executable_start
         && (const char*)p<&rumh_image_end_marker;
 }
+#endif
 static void* rumh_realloc(void* p,size_t n){
     if(p&&rumh_in_image(p)){ void* q=rumh_malloc(n);
         if(q)memcpy(q,p,n); return q; }
@@ -141,12 +660,16 @@ struct Value {
 };
 /* مهمة متوازية: عملية فرعية (fork) تنفذ دالة وترجع نتيجتها عبر أنبوب */
 struct Task { long pid; int fd; int done; int has_result;
-                      Value result; char* err; };
+                      Value result; char* err;
+                      /* Windows: لا fork، فالمهمة مؤجلة لطلب النتيجة */
+                      int deferred; Env* env; char* name;
+                      Value args[64]; int nargs; int line; };
 /* مولد كسول: عملية فرعية (fork) تنفذ جسم الدالة المولدة وتتوقف عند
    كل «أعط» منتظرة طلب «التالي» عبر أنبوبين؛ الجسم لا يبدأ أصلاً قبل
    أول طلب، فمولد لا نهائي يعمل ما دمت تأخذ منه قيماً محدودة.
    القيم تُمرَّر JSON كما في المهام (أعداد/نصوص/قوائم/بطاقات). */
-struct Gen { long pid; int rfd; int wfd; int done; };
+struct Gen { long pid; int rfd; int wfd; int done;
+             pthread_t th; int threaded; };
 /* بيئة: أول اسمين داخل البنية نفسها (الوسائط والمحليات القليلة هي
    الحالة الشائعة في نداءات الدوال) فلا تخصيصات إضافية لكل نداء؛
    ما زاد يذهب لخريطة فائض تُخصَّص عند الحاجة فقط. */
@@ -164,7 +687,8 @@ typedef struct { char* name; RumhFn fn; int nparams; Env* closure; int is_gen; }
 static Env* global_env;
 static FnEntry* fn_registry; static int fn_count, fn_cap;
 static RumhClass** class_registry; static int class_count, class_cap;
-static jmp_buf* try_stack[256]; static int try_depth;
+static _Thread_local jmp_buf* try_stack[256];
+static _Thread_local int try_depth;
 
 static char* xstrdup(const char* s){ size_t n=strlen(s)+1; char* p=rumh_malloc_atomic(n); memcpy(p,s,n); return p; }
 static Value v_nil(void){ Value v={0}; v.type=0; return v; }
@@ -223,7 +747,8 @@ static Value v_rope(Value a,Value b){
         return v_str_own((char*)rope_flatten(r));
     Value v={0}; v.type=11; v.rope=r; return v; }
 
-static char rumh_last_error[1024]; static int rumh_last_error_line;
+static _Thread_local char rumh_last_error[1024];
+static _Thread_local int rumh_last_error_line;
 static void rumh_error(int line, const char* msg){
     snprintf(rumh_last_error,sizeof rumh_last_error,"%s",msg);
     rumh_last_error_line=line;
@@ -1499,6 +2024,16 @@ static Value rumh_task_start(Env* e,int line,const char* name,
     Value args[64]; va_list ap; va_start(ap,nargs);
     for(int i=0;i<nargs&&i<64;i++)args[i]=va_arg(ap,Value);
     va_end(ap);
+#ifdef _WIN32
+    /* لا fork على Windows ومكتبة التشغيل ليست آمنة للخيوط
+       المتوازية، فتُحفظ المهمة وتُنفَّذ عند طلب نتيجتها:
+       النتيجة نفسها، بلا توازٍ حقيقي (حد موثق). */
+    Task* t=calloc(1,sizeof(Task));
+    t->deferred=1; t->env=e; t->name=xstrdup(name);
+    t->nargs=nargs<64?nargs:64; t->line=line; t->fd=-1;
+    for(int i=0;i<t->nargs;i++) t->args[i]=args[i];
+    Value v={0}; v.type=12; v.task=t; return v;
+#else
     int fds[2];
     if(pipe(fds)!=0) rumh_error(line,"لم أستطع بدء المهمة.");
     fflush(stdout); fflush(stderr);
@@ -1534,15 +2069,77 @@ static Value rumh_task_start(Env* e,int line,const char* name,
     Task* t=calloc(1,sizeof(Task));
     t->pid=pid; t->fd=fds[0];
     Value v={0}; v.type=12; v.task=t; return v;
+#endif
 }
 static Value rumh_task_result(int line,Value v){
     if(v.type!=12) rumh_error(line,"نتيجة مهمة تحتاج إلى مهمة بدأت بـ«ابدأ مهمة».");
     Task* t=v.task;
     if(t->has_result) return t->result;
     if(t->err) rumh_error(line,t->err);
+#ifdef _WIN32
+    if(t->deferred){
+        t->deferred=0; t->done=1;
+        /* عزل تقريبي كـfork: لقطة روابط البيئة العامة تُستعاد
+           بعد المهمة فلا تتسرب تعديلات المتغيرات العامة.
+           تعديل قائمة/بطاقة مشتركة نفسها قد يتسرب (حد موثق). */
+        Env* ge=global_env;
+        int saved_nvars=ge->nvars;
+        char* saved_ikeys[ENV_INLINE]; Value saved_ivals[ENV_INLINE];
+        for(int i=0;i<ENV_INLINE;i++){
+            saved_ikeys[i]=ge->ikeys[i]; saved_ivals[i]=ge->ivals[i];
+        }
+        int saved_olen=ge->overflow?ge->overflow->len:0;
+        char** saved_okeys=NULL; Value* saved_ovals=NULL;
+        if(ge->overflow&&saved_olen>0){
+            saved_okeys=malloc((size_t)saved_olen*sizeof(char*));
+            saved_ovals=malloc((size_t)saved_olen*sizeof(Value));
+            for(int i=0;i<saved_olen;i++){
+                saved_okeys[i]=ge->overflow->keys[i];
+                saved_ovals[i]=ge->overflow->vals[i];
+            }
+        }
+        Value r=v_nil(); int task_failed=0;
+        char task_err[1200]; int task_err_line=t->line;
+        jmp_buf jb; try_push(&jb);
+        if(setjmp(jb)==0){
+            r=rumh_call_args(t->env,t->line,t->name,t->args,t->nargs);
+            try_pop();
+        } else {
+            task_failed=1;
+            snprintf(task_err,sizeof task_err,
+                     "المهمة وقع فيها خطأ: %s (في السطر %d)",
+                     rumh_last_error,rumh_last_error_line);
+            task_err_line=line;
+        }
+        ge->nvars=saved_nvars;
+        for(int i=0;i<ENV_INLINE;i++){
+            ge->ikeys[i]=saved_ikeys[i]; ge->ivals[i]=saved_ivals[i];
+        }
+        if(ge->overflow){
+            ge->overflow->len=saved_olen;
+            for(int i=0;i<saved_olen;i++){
+                ge->overflow->keys[i]=saved_okeys[i];
+                ge->overflow->vals[i]=saved_ovals[i];
+            }
+        }
+        free(saved_okeys); free(saved_ovals);
+        if(task_failed) rumh_error(task_err_line,task_err);
+        if(!task_serializable(r))
+            rumh_error(line,"نتيجة المهمة يجب أن تكون عدداً أو نصاً أو قائمة أو بطاقة، لا شيء من صنف أو دالة.");
+        /* نفس تمرير JSON كما عملية fork حتى تتطابق النتائج */
+        Value parsed=rumh_json_parse(line,
+            v_str(value_to_string(rumh_to_json(r))));
+        t->result=parsed; t->has_result=1;
+        return parsed;
+    }
+#endif
     size_t cap=4096,len=0; char* buf=malloc(cap); ssize_t r;
     while((r=read(t->fd,buf+len,cap-len-1))>0){ len+=r;
         if(cap-len<1024){ cap*=2; buf=realloc(buf,cap); } }
+#ifdef _WIN32
+    rumh_error(line,"المهمة انتهت بلا نتيجة.");
+    return v_nil();
+#else
     buf[len]=0; close(t->fd);
     int status=0; while(waitpid(t->pid,&status,0)<0&&errno==EINTR){}
     t->done=1;
@@ -1559,13 +2156,14 @@ static Value rumh_task_result(int line,Value v){
     free(buf);
     t->result=parsed; t->has_result=1;
     return parsed;
+#endif
 }
 /* ===== مولدات كسولة: عملية فرعية تتوقف عند كل «أعط» =====
    البروتوكول: الأب يكتب N لطلب قيمة أو Q للإغلاق؛ الابن يرد
    «O <طول>\n<JSON>» أو «D\n» عند النهاية أو «E <طول>\n<رسالة>».
    الابن ينتظر أول N قبل تنفيذ الجسم (كسول فعلاً)، و«أعط» ترسل
    القيمة وتنتظر الطلب التالي. تعديلات المولد لا ترجع للأب. */
-static int gen_rfd=-1, gen_wfd=-1; /* في عملية الابن فقط */
+static _Thread_local int gen_rfd=-1, gen_wfd=-1; /* في الابن/الخيط فقط */
 static int gen_write_all(int fd,const char* buf,size_t n){
     while(n){ ssize_t w=write(fd,buf,n);
         if(w<0){ if(errno==EINTR)continue; return 0; }
@@ -1594,10 +2192,65 @@ static void rumh_yield(int line,Value v){
     fflush(stdout); fflush(stderr);
     gen_send(gen_wfd,'O',j); free(j);
     char req=0;
-    if(!gen_read_all(gen_rfd,&req,1)||req=='Q') _exit(0);
+    if(!gen_read_all(gen_rfd,&req,1)||req=='Q'){
+#ifdef _WIN32
+        pthread_exit(NULL);
+#else
+        _exit(0);
+#endif
+    }
 }
+#ifdef _WIN32
+/* مولد Windows: خيط بنفس بروتوكول الأنابيب؛ الأب محجوب أثناء
+   عمل المولد والمولد محجوب عند «أعط»، فلا وصول متزامن لمكتبة
+   التشغيل. حالة try لكل خيط (thread-local أعلاه). */
+typedef struct { RumhFn fn; Env* closure; Value* args; int nargs;
+                 int line; int rfd; int wfd; } RumhGenThread;
+static void* rumh_gen_thread(void* p){
+    RumhGenThread* gt=(RumhGenThread*)p;
+    gen_rfd=gt->rfd; gen_wfd=gt->wfd;
+    char req=0;
+    if(gen_read_all(gen_rfd,&req,1)&&req!='Q'){
+        try_depth=0;
+        jmp_buf jb; try_push(&jb);
+        if(setjmp(jb)==0){
+            (void)gt->fn(gt->closure,gt->args,gt->nargs,gt->line);
+            try_pop();
+            fflush(stdout); fflush(stderr);
+            gen_send(gen_wfd,'D',NULL);
+        } else {
+            char buf[1200];
+            snprintf(buf,sizeof buf,"%s (في السطر %d)",
+                     rumh_last_error,rumh_last_error_line);
+            fflush(stdout); fflush(stderr);
+            gen_send(gen_wfd,'E',buf);
+        }
+    }
+    close(gt->rfd); close(gt->wfd);
+    free(gt->args); free(gt);
+    return NULL;
+}
+#endif
 static Value rumh_gen_start_fn(int line,RumhFn fn,Env* closure,
                                Value* args,int nargs){
+#ifdef _WIN32
+    int down[2],up[2];
+    if(_pipe(down,65536,_O_BINARY)!=0||_pipe(up,65536,_O_BINARY)!=0)
+        rumh_error(line,"لم أستطع بدء المولد.");
+    fflush(stdout); fflush(stderr);
+    RumhGenThread* gt=calloc(1,sizeof(RumhGenThread));
+    gt->fn=fn; gt->closure=closure; gt->nargs=nargs; gt->line=line;
+    gt->args=calloc((size_t)(nargs>0?nargs:1),sizeof(Value));
+    for(int i=0;i<nargs;i++) gt->args[i]=args[i];
+    gt->rfd=down[0]; gt->wfd=up[1];
+    Gen* g=calloc(1,sizeof(Gen));
+    g->rfd=up[0]; g->wfd=down[1]; g->threaded=1;
+    if(pthread_create(&g->th,NULL,rumh_gen_thread,gt)!=0){
+        close(down[0]);close(down[1]);close(up[0]);close(up[1]);
+        rumh_error(line,"لم أستطع بدء المولد.");
+    }
+    Value v={0}; v.type=13; v.gen=g; return v;
+#else
     int down[2],up[2];
     if(pipe(down)!=0||pipe(up)!=0)
         rumh_error(line,"لم أستطع بدء المولد.");
@@ -1630,13 +2283,18 @@ static Value rumh_gen_start_fn(int line,RumhFn fn,Env* closure,
     Gen* g=calloc(1,sizeof(Gen));
     g->pid=pid; g->rfd=up[0]; g->wfd=down[1];
     Value v={0}; v.type=13; v.gen=g; return v;
+#endif
 }
 static void rumh_gen_close(Value v){
     if(v.type!=13||v.gen->done) return;
     Gen* g=v.gen; g->done=1;
     (void)gen_write_all(g->wfd,"Q",1);
     close(g->wfd); close(g->rfd);
+#ifdef _WIN32
+    if(g->threaded) pthread_join(g->th,NULL);
+#else
     int status=0; while(waitpid(g->pid,&status,0)<0&&errno==EINTR){}
+#endif
 }
 static int rumh_gen_next(int line,Value v,Value* out){
     if(v.type!=13)
@@ -1655,7 +2313,11 @@ static int rumh_gen_next(int line,Value v,Value* out){
     if(hn==0){ rumh_gen_close(v); return 0; }
     char kind=head[0]; long plen=strtol(head+1,NULL,10);
     if(kind=='D'){ g->done=1; close(g->wfd); close(g->rfd);
-        int status=0; while(waitpid(g->pid,&status,0)<0&&errno==EINTR){}
+    #ifdef _WIN32
+    if(g->threaded) pthread_join(g->th,NULL);
+#else
+    int status=0; while(waitpid(g->pid,&status,0)<0&&errno==EINTR){}
+#endif
         return 0; }
     char* payload=malloc((size_t)plen+1);
     if(plen<0||!gen_read_all(g->rfd,payload,(size_t)plen)){
@@ -1666,7 +2328,11 @@ static int rumh_gen_next(int line,Value v,Value* out){
         snprintf(msg,sizeof msg,"المولد وقع فيه خطأ: %s",payload);
         free(payload);
         g->done=1; close(g->wfd); close(g->rfd);
-        int status=0; while(waitpid(g->pid,&status,0)<0&&errno==EINTR){}
+    #ifdef _WIN32
+    if(g->threaded) pthread_join(g->th,NULL);
+#else
+    int status=0; while(waitpid(g->pid,&status,0)<0&&errno==EINTR){}
+#endif
         rumh_error(line,msg);
     }
     *out=rumh_json_parse(line,v_str(payload));
@@ -1854,11 +2520,7 @@ static Value rumh_csv_write(int line,Value v){
 }
 
 /* --- مكتبة المقابس: TCP خام، حاجب، بلا TLS --- */
-static void rumh_sock_timeout(int fd){
-    struct timeval tv; tv.tv_sec=10; tv.tv_usec=0;
-    setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof tv);
-    setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&tv,sizeof tv);
-}
+static void rumh_sock_timeout(int fd){ rumh_set_sock_timeout(fd,10); }
 static Value rumh_sock_connect(int line,Value host_v,Value port_v){
     char* host=value_to_string(host_v);
     char port[16]; snprintf(port,sizeof port,"%lld",(long long)as_double(port_v));
@@ -1874,7 +2536,7 @@ static Value rumh_sock_connect(int line,Value host_v,Value port_v){
         if(fd<0)continue;
         rumh_sock_timeout(fd);
         if(connect(fd,ai->ai_addr,ai->ai_addrlen)==0)break;
-        close(fd); fd=-1;
+        rumh_sock_close_fd(fd); fd=-1;
     }
     freeaddrinfo(res); free(host);
     if(fd<0)rumh_error(line,"لم أستطع فتح الاتصال. هل الخادم يعمل والمنفذ صحيح؟");
@@ -1884,12 +2546,12 @@ static Value rumh_sock_listen(int line,Value port_v){
     int port=(int)as_double(port_v);
     int fd=socket(AF_INET,SOCK_STREAM,0);
     if(fd<0)rumh_error(line,"تعذّر إنشاء مقبس الخادم.");
-    int yes=1; setsockopt(fd,SOL_SOCKET,SO_REUSEADDR,&yes,sizeof yes);
+    int yes=1; setsockopt(fd,SOL_SOCKET,SO_REUSEADDR,(const char*)&yes,sizeof yes);
     struct sockaddr_in addr={0};
     addr.sin_family=AF_INET; addr.sin_addr.s_addr=htonl(INADDR_ANY);
     addr.sin_port=htons((unsigned short)port);
     if(bind(fd,(struct sockaddr*)&addr,sizeof addr)!=0||listen(fd,16)!=0){
-        close(fd);
+        rumh_sock_close_fd(fd);
         rumh_error(line,"لم أستطع الاستماع على هذا المنفذ. ربما هو مستعمل."); }
     return v_int(fd);
 }
@@ -1914,14 +2576,18 @@ static Value rumh_sock_recv(int line,Value sock,Value limit){
     char* buf=malloc((size_t)cap+1);
     ssize_t r=recv((int)sock.i,buf,(size_t)cap,0);
     if(r<0){ free(buf);
+#ifdef _WIN32
+        if(WSAGetLastError()==WSAETIMEDOUT||WSAGetLastError()==WSAEWOULDBLOCK)
+#else
         if(errno==EAGAIN||errno==EWOULDBLOCK)
+#endif
             rumh_error(line,"انتهى وقت انتظار المقبس (10 ثوانٍ) بلا معطيات.");
         rumh_error(line,"فشل استقبال المعطيات من المقبس."); }
     buf[r]=0;
     return v_str_own(buf); /* فارغ عند إغلاق الطرف الآخر */
 }
 static Value rumh_sock_close(Value sock){
-    if(sock.type==2&&sock.i>=0)close((int)sock.i);
+    if(sock.type==2&&sock.i>=0)rumh_sock_close_fd((int)sock.i);
     return v_nil();
 }
 
@@ -2155,17 +2821,17 @@ static Value rumh_ws_connect_opts(int line,Value url_v,Value options){
     int fd=(int)fd_v.i;
     WsConn* conn=NULL;
     for(int i=0;i<WS_MAX;i++)if(!ws_conns[i].fd){ conn=&ws_conns[i]; break; }
-    if(!conn){ close(fd); free(url); free(path); free(authority);
+    if(!conn){ rumh_sock_close_fd(fd); free(url); free(path); free(authority);
         rumh_error(line,"فتحت مقابس حية كثيرة جداً (الحد 64)."); }
     conn->fd=fd; conn->buf=NULL; conn->len=conn->cap=conn->pos=0;
     conn->ssl=NULL; conn->ssl_ctx=NULL;
     if(tls){
-        if(!ssl_load()){ close(fd); conn->fd=0;
+        if(!ssl_load()){ rumh_sock_close_fd(fd); conn->fd=0;
             free(url); free(path); free(authority);
             rumh_error(line,"المقابس الحية المشفرة wss:// تحتاج إلى "
                             "مكتبة OpenSSL (libssl) ولم توجد."); }
         void* ctx=p_SSL_CTX_new(p_TLS_client_method());
-        if(!ctx){ close(fd); conn->fd=0;
+        if(!ctx){ rumh_sock_close_fd(fd); conn->fd=0;
             free(url); free(path); free(authority);
             rumh_error(line,"فشل إنشاء سياق TLS للمقبس الحي."); }
         if(verify){
@@ -2177,14 +2843,14 @@ static Value rumh_ws_connect_opts(int line,Value url_v,Value options){
         if(!ssl||!p_SSL_set_fd(ssl,fd)){
             if(ssl)p_SSL_free(ssl);
             if(p_SSL_CTX_free)p_SSL_CTX_free(ctx);
-            close(fd); conn->fd=0; free(url); free(path); free(authority);
+            rumh_sock_close_fd(fd); conn->fd=0; free(url); free(path); free(authority);
             rumh_error(line,"فشل إنشاء اتصال TLS للمقبس الحي."); }
         if(p_SSL_ctrl)p_SSL_ctrl(ssl,55,0,host); /* SNI */
         if(verify&&p_SSL_set1_host)p_SSL_set1_host(ssl,host);
         if(p_SSL_connect(ssl)!=1){
             p_SSL_free(ssl);
             if(p_SSL_CTX_free)p_SSL_CTX_free(ctx);
-            close(fd); conn->fd=0; free(url); free(path); free(authority);
+            rumh_sock_close_fd(fd); conn->fd=0; free(url); free(path); free(authority);
             rumh_error(line,verify
                 ?"فشلت مصافحة TLS أو تحقق الشهادة: تأكد من "
                  "الخادم، أو عطّل «التحقق» لشهادة ذاتية محلية."
@@ -2199,7 +2865,7 @@ static Value rumh_ws_connect_opts(int line,Value url_v,Value options){
         "Connection: Upgrade\r\nSec-WebSocket-Key: %s\r\n"
         "Sec-WebSocket-Version: 13\r\n\r\n",path,host,port,key);
     free(url); free(path); free(authority);
-    if(rn<0||rn>=(int)sizeof req){ close(fd); free(key);
+    if(rn<0||rn>=(int)sizeof req){ rumh_sock_close_fd(fd); free(key);
         rumh_error(line,"رابط المقبس الحي طويل جداً."); }
     ws_send_all_conn(line,conn,req,(size_t)rn);
     /* قراءة ترويسات الرد حتى سطر فارغ، والباقي يبقى في المخزن */
@@ -2227,7 +2893,7 @@ static Value rumh_ws_connect_opts(int line,Value url_v,Value options){
     if(!ok){ if(conn->ssl){p_SSL_free(conn->ssl);conn->ssl=NULL;}
         if(conn->ssl_ctx&&p_SSL_CTX_free)p_SSL_CTX_free(conn->ssl_ctx);
         conn->ssl_ctx=NULL;
-        close(fd); free(conn->buf); conn->fd=0; conn->buf=NULL;
+        rumh_sock_close_fd(fd); free(conn->buf); conn->fd=0; conn->buf=NULL;
         conn->len=conn->cap=conn->pos=0;
         rumh_error(line,"المصافحة مع خادم المقبس الحي فشلت: "
                         "تأكد أنه خادم WebSocket."); }
@@ -2297,12 +2963,12 @@ static Value rumh_ws_close(Value sock){
         if(ws_conns[i].ssl_ctx&&p_SSL_CTX_free)
             p_SSL_CTX_free(ws_conns[i].ssl_ctx);
         ws_conns[i].ssl_ctx=NULL;
-        close(fd); free(ws_conns[i].buf);
+        rumh_sock_close_fd(fd); free(ws_conns[i].buf);
         ws_conns[i].fd=0; ws_conns[i].buf=NULL;
         ws_conns[i].len=ws_conns[i].cap=ws_conns[i].pos=0;
         return v_nil();
     }
-    if(sock.type==2&&fd>=0)close(fd);
+    if(sock.type==2&&fd>=0)rumh_sock_close_fd(fd);
     return v_nil();
 }
 
@@ -3100,11 +3766,9 @@ static Value http_via_socket(int line,const char* url,const char* post_data,
     for(struct addrinfo* ai=res;ai;ai=ai->ai_next){
         sock=socket(ai->ai_family,ai->ai_socktype,ai->ai_protocol);
         if(sock<0) continue;
-        struct timeval tv={10,0};
-        setsockopt(sock,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof tv);
-        setsockopt(sock,SOL_SOCKET,SO_SNDTIMEO,&tv,sizeof tv);
+        rumh_set_sock_timeout(sock,10);
         if(connect(sock,ai->ai_addr,ai->ai_addrlen)==0) break;
-        close(sock); sock=-1;
+        rumh_sock_close_fd(sock); sock=-1;
     }
     freeaddrinfo(res);
     if(sock<0) rumh_error(line,"تعذّر الاتصال بالخادم.");
@@ -3129,7 +3793,7 @@ static Value http_via_socket(int line,const char* url,const char* post_data,
     size_t sent=0;
     while(sent<req.len){
         ssize_t w=send(sock,req.buf+sent,req.len-sent,0);
-        if(w<=0){ close(sock); free(req.buf);
+        if(w<=0){ rumh_sock_close_fd(sock); free(req.buf);
             rumh_error(line,"تعذّر إرسال الطلب."); }
         sent+=(size_t)w;
     }
@@ -3140,7 +3804,7 @@ static Value http_via_socket(int line,const char* url,const char* post_data,
             b.buf=realloc(b.buf,b.cap); }
         memcpy(b.buf+b.len,chunk,n); b.len+=n; b.buf[b.len]=0;
     }
-    close(sock);
+    rumh_sock_close_fd(sock);
     if(!b.buf) rumh_error(line,"الخادم لم يردّ.");
     int status=0; sscanf(b.buf,"HTTP/%*s %d",&status);
     char* split=strstr(b.buf,"\r\n\r\n");
@@ -3291,8 +3955,7 @@ static int rumh_client_send_all(int cli,void* ssl,const char* data,size_t len){
     return 1;
 }
 static void rumh_handle_client(int cli,void* ssl,Env* env,const char** paths,RumhRouteFn* fns,int nroutes,RumhRouteFn fallback,int line){
-    struct timeval tv={5,0};
-    setsockopt(cli,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof tv);
+    rumh_set_sock_timeout(cli,5);
     static char req[262144]; size_t used=0;
     char* hdr_end=NULL; long want_body=0;
     while(used<sizeof(req)-1){
@@ -3371,12 +4034,11 @@ static void rumh_serve_one(int cli,void* ssl_ctx,Env* env,
                            int nroutes,RumhRouteFn fallback,int line){
     void* ssl=NULL;
     if(ssl_ctx){
-        struct timeval tv={5,0};
-        setsockopt(cli,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof tv);
+        rumh_set_sock_timeout(cli,5);
         ssl=p_SSL_new(ssl_ctx);
         if(!ssl||!p_SSL_set_fd(ssl,cli)||p_SSL_accept(ssl)!=1){
             if(ssl)p_SSL_free(ssl);
-            close(cli);
+            rumh_sock_close_fd(cli);
             return;
         }
     }
@@ -3385,15 +4047,20 @@ static void rumh_serve_one(int cli,void* ssl_ctx,Env* env,
         if(p_SSL_shutdown)p_SSL_shutdown(ssl);
         p_SSL_free(ssl);
     }
-    close(cli);
+    rumh_sock_close_fd(cli);
 }
 static void rumh_serve_impl(int line,Env* env,int port,void* ssl_ctx,
                             const char** paths,RumhRouteFn* fns,
                             int nroutes,RumhRouteFn fallback){
+#ifndef _WIN32
     signal(SIGPIPE,SIG_IGN);
-    int srv=socket(AF_INET,SOCK_STREAM,0);
+#endif
+#ifdef _WIN32
+    rumh_winsock_init();
+#endif
+    int srv=(int)socket(AF_INET,SOCK_STREAM,0);
     if(srv<0)rumh_error(line,"لم يستطع الخادم فتح مقبساً.");
-    int one=1; setsockopt(srv,SOL_SOCKET,SO_REUSEADDR,&one,sizeof one);
+    int one=1; setsockopt(srv,SOL_SOCKET,SO_REUSEADDR,(const char*)&one,sizeof one);
     struct sockaddr_in addr={0};
     addr.sin_family=AF_INET; addr.sin_addr.s_addr=INADDR_ANY;
     addr.sin_port=htons((unsigned short)port);
@@ -3404,22 +4071,30 @@ static void rumh_serve_impl(int line,Env* env,int port,void* ssl_ctx,
     }
     printf(ssl_ctx?"الخادم الآمن يعمل على المنفذ %d\n"
                   :"الخادم يعمل على المنفذ %d\n",port); fflush(stdout);
+#ifndef _WIN32
     signal(SIGCHLD,SIG_IGN); /* لا عمليات زومبي */
+#endif
     for(;;){
-        int cli=accept(srv,NULL,NULL);
+        int cli=(int)accept(srv,NULL,NULL);
         if(cli<0)continue;
+#ifdef _WIN32
+        /* لا fork: طلب واحد في كل مرة (حد موثق على Windows) */
+        rumh_serve_one(cli,ssl_ctx,env,paths,fns,nroutes,fallback,line);
+        continue;
+#else
         pid_t pid=fork();
         if(pid==0){
             /* عملية فرعية لكل طلب: تزامن حقيقي، وذاكرة الطلب كلها
                تتحرر بخروج العملية (ساحة ذاكرة لكل طلب) */
-            close(srv);
+            rumh_sock_close_fd(srv);
             rumh_serve_one(cli,ssl_ctx,env,paths,fns,nroutes,fallback,line);
             fflush(NULL);
             _exit(0);
         }
-        if(pid>0){ close(cli); continue; }
+        if(pid>0){ rumh_sock_close_fd(cli); continue; }
         /* فشل fork: خدم الطلب هنا مباشرة */
         rumh_serve_one(cli,ssl_ctx,env,paths,fns,nroutes,fallback,line);
+#endif
     }
 }
 static void rumh_serve(int line,Env* env,Value port_v,int nroutes,...){
@@ -3536,6 +4211,25 @@ static Value rumh_list_dir(int line,Value path_v){
    الأمر نفسه؛ الرمز يقول النتيجة. */
 static Value rumh_run_command(int line,Value cmd_v){
     char* cmd=value_to_string(cmd_v);
+#ifdef _WIN32
+    /* cmd.exe بدل sh؛ الخطأ القياسي يُدمج في الناتج كما POSIX */
+    size_t clen=strlen(cmd);
+    char* full=malloc(clen+16);
+    snprintf(full,clen+16,"%s 2>&1",cmd);
+    free(cmd);
+    FILE* pp=_popen(full,"rb");
+    free(full);
+    if(!pp) rumh_error(line,"لم أستطع بدء الأمر.");
+    size_t cap=4096,len=0; char* buf=malloc(cap); size_t n;
+    while((n=fread(buf+len,1,cap-len-1,pp))>0){ len+=n;
+        if(cap-len<1024){ cap*=2; buf=realloc(buf,cap); } }
+    buf[len]=0;
+    int code=_pclose(pp);
+    Value r={0}; r.type=6; r.map=calloc(1,sizeof(Map));
+    map_set(r.map,"النص",v_str_own(buf));
+    map_set(r.map,"الرمز",v_int(code));
+    return r;
+#else
     int fds[2];
     if(pipe(fds)!=0){ free(cmd); rumh_error(line,"لم أستطع بدء الأمر."); }
     pid_t pid=fork();
@@ -3560,9 +4254,34 @@ static Value rumh_run_command(int line,Value cmd_v){
     map_set(r.map,"النص",v_str_own(buf));
     map_set(r.map,"الرمز",v_int(code));
     return r;
+#endif
 }
 
 static void rumh_init_args(int argc,char** argv){
+#ifdef _WIN32
+    /* طرفية UTF-8 حتى تظهر العربية، وWinsock جاهزة، ووسائط
+       سطر الأوامر من Wide حتى لا تنكسر العربية فيها */
+    SetConsoleOutputCP(65001);
+    SetConsoleCP(65001);
+    rumh_winsock_init();
+    {
+        int wargc=0;
+        LPWSTR* wargv=CommandLineToArgvW(GetCommandLineW(),&wargc);
+        if(wargv&&wargc>0){
+            char** uargv=calloc((size_t)wargc,sizeof(char*));
+            for(int i=0;i<wargc;i++){
+                int need=WideCharToMultiByte(CP_UTF8,0,wargv[i],-1,
+                                             NULL,0,NULL,NULL);
+                uargv[i]=malloc((size_t)(need>0?need:1));
+                if(need>0) WideCharToMultiByte(CP_UTF8,0,wargv[i],-1,
+                                               uargv[i],need,NULL,NULL);
+                else uargv[i][0]=0;
+            }
+            argc=wargc; argv=uargv;
+            LocalFree(wargv);
+        }
+    }
+#else
     signal(SIGPIPE,SIG_IGN); /* كتابة لمقبس مسدود خطأ لا قتل */
     /* مكدس كبير للتكرار العميق (منفّذ يشغّل منفّذاً) */
     struct rlimit rl;
@@ -3571,6 +4290,7 @@ static void rumh_init_args(int argc,char** argv){
         if(rl.rlim_max!=RLIM_INFINITY&&rl.rlim_cur>rl.rlim_max) rl.rlim_cur=rl.rlim_max;
         setrlimit(RLIMIT_STACK,&rl);
     }
+#endif
     global_env=env_new(NULL);
     srand((unsigned)(time(NULL)^getpid()));
     Value args={0}; args.type=5; args.list=calloc(1,sizeof(List));
@@ -3591,10 +4311,12 @@ static void* rumh_main_thread(void* p){
     return NULL;
 }
 static int rumh_run_big_stack(int (*fn)(int,char**),int argc,char** argv){
+#ifndef _WIN32
     struct rlimit rl;
     if(getrlimit(RLIMIT_STACK,&rl)==0&&
        (rl.rlim_cur==RLIM_INFINITY||rl.rlim_cur>=256*1024*1024))
         return fn(argc,argv);
+#endif
     pthread_attr_t attr;
     if(pthread_attr_init(&attr)!=0) return fn(argc,argv);
     pthread_attr_setstacksize(&attr,512*1024*1024);
@@ -3687,7 +4409,11 @@ static struct{void* win;void* ren;} gui_wins[GUI_MAX];
 static int rumh_quiet_begin(void){
     fflush(stderr);
     int saved=dup(STDERR_FILENO);
+    #ifdef _WIN32
+    int devnull=open("NUL",O_WRONLY);
+#else
     int devnull=open("/dev/null",O_WRONLY);
+#endif
     if(saved>=0&&devnull>=0) dup2(devnull,STDERR_FILENO);
     if(devnull>=0) close(devnull);
     return saved;
@@ -4109,9 +4835,17 @@ static void ft_require(int line){
     if(env_font&&*env_font)
         snprintf(ft_font_path,sizeof ft_font_path,"%s",env_font);
     else{ ft_font_score=1<<30; ft_font_path[0]=0;
+#ifdef _WIN32
+        ft_scan_fonts("C:/Windows/Fonts",0); }
+#else
         ft_scan_fonts("/usr/share/fonts",0); }
+#endif
     if(!ft_font_path[0])
+#ifdef _WIN32
+        rumh_error(line,"لم نجد خطاً عربياً في C:/Windows/Fonts (عيّن RUMH_FONT لمسار خط عربي).");
+#else
         rumh_error(line,"لم نجد أي خط في /usr/share/fonts (يجب وجود NotoSansArabic أو NotoNaskhArabic أو DejaVuSans، أو عيّن RUMH_FONT).");
+#endif
     void* lib=NULL;
     if(p_FT_Init_FreeType(&lib)!=0
        ||p_FT_New_Face(lib,ft_font_path,0,&ft_face)!=0

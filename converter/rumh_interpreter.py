@@ -32,6 +32,7 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 __version__ = "2.14.0"
 COLORS = {"أسود":30,"أحمر":31,"أخضر":32,"أصفر":33,"أزرق":34,"بنفسجي":35,"سماوي":36,"أبيض":37,"رمادي":90,"وردي":95,"برتقالي":33,"بني":33}
@@ -502,6 +503,11 @@ SYNONYMS = {
 }
 
 
+# تخزين مؤقت محدود: normalize دالة نقية (SYNONYMS ثابتة لا تُعدَّل
+# بعد الاستيراد) وتُنادى ملايين المرات عند تحليل برنامج كبير على
+# مفردات محدودة؛ بلا التخزين كان تجريد التشكيل وتوحيد الهمزات
+# بالتعبير النمطي أكبر مكوّن في زمن توليد C للمترجم الذاتي.
+@lru_cache(maxsize=65536)
 def normalize(word: str) -> str:
     """صيغة مقارنة الكلمات الرسمية: بلا حركات، والهمزات موحّدة،
     والمرادفات موحّدة إلى صيغتها الرسمية."""
@@ -4605,6 +4611,12 @@ def _merge_declared_phrases(chunks):
                if k not in phrases}
     ordered = sorted(list(phrases) + list(guarded),
                      key=len, reverse=True)
+    # فهرس بالكلمة الأولى مع حفظ ترتيب الأطول أولاً: عبارة لا تبدأ
+    # بكلمة الموضع الحالي لا يمكن أن تطابقه، فالنتيجة نفسها تماماً
+    # دون مسح كل العبارات عند كل رمز.
+    by_first = {}
+    for phrase in ordered:
+        by_first.setdefault(phrase[0], []).append(phrase)
     _min, _inda = normalize("من"), normalize("عند")
     _prev_lib = {normalize(w) for w in "من مكتبة استورد".split()}
     _decorator = normalize("مزخرفة")
@@ -4614,7 +4626,7 @@ def _merge_declared_phrases(chunks):
         while i < len(chunk):
             hit = None
             merged = None
-            for phrase in ordered:
+            for phrase in by_first.get(chunk[i].norm, ()):
                 seg = chunk[i:i + len(phrase)]
                 if not (len(seg) == len(phrase)
                         and tuple(t.norm for t in seg) == phrase
@@ -6123,7 +6135,7 @@ def _sdl_load(state):
     import ctypes.util
     lib = state.get("sdl")
     if lib is None:
-        candidates = ["libSDL2-2.0.so.0", "libSDL2.so",
+        candidates = ["SDL2.dll", "libSDL2-2.0.so.0", "libSDL2.so",
                       ctypes.util.find_library("SDL2")]
         for name in candidates:
             if not name:
@@ -6228,7 +6240,9 @@ def _freetype_face(state):
     import os
     state["ft_face"] = None
     lib = None
-    for name in ("libfreetype.so.6", ctypes.util.find_library("freetype")):
+    for name in ("libfreetype.dll", "freetype.dll",
+                     "libfreetype.so.6",
+                     ctypes.util.find_library("freetype")):
         if not name:
             continue
         try:
@@ -6255,6 +6269,9 @@ def _freetype_face(state):
     if os.environ.get("RUMH_FONT"):
         fonts.append(os.environ["RUMH_FONT"])
     for pattern in (
+            "C:/Windows/Fonts/*Arabic*.ttf",
+            "C:/Windows/Fonts/tahoma.ttf",
+            "C:/Windows/Fonts/arial.ttf",
             "/usr/share/fonts/**/NotoNaskhArabic-Regular.ttf",
             "/usr/share/fonts/**/NotoSansArabic-Regular.ttf",
             "/usr/share/fonts/**/*Arabic*Regular*.ttf",
@@ -6810,7 +6827,7 @@ def _sdl_audio_load(state):
     import ctypes.util
     lib = state.get("sdl")
     if lib is None:
-        for name in ("libSDL2-2.0.so.0", "libSDL2.so",
+        for name in ("SDL2.dll", "libSDL2-2.0.so.0", "libSDL2.so",
                      ctypes.util.find_library("SDL2")):
             if not name:
                 continue
@@ -7666,7 +7683,9 @@ class Interpreter:
     def _gen_start(self, nd, fn, args, name):
         if not hasattr(os, "fork"):
             raise RumhRuntimeError(
-                nd.line, "المولدات تحتاج نظاماً فيه fork.", nd.raw)
+                nd.line, "المولدات في المفسر تحتاج نظاماً فيه fork؛ "
+                "على Windows استعمل rumh run أو rumh build "
+                "(المولدات تعمل هناك بخيط).", nd.raw)
         down_r, down_w = os.pipe()
         up_r, up_w = os.pipe()
         sys.stdout.flush()
@@ -8899,7 +8918,9 @@ class Interpreter:
     def _task_start(self, nd, fn, args, name):
         if not hasattr(os, "fork"):
             raise RumhRuntimeError(
-                nd.line, "المهام تحتاج نظاماً فيه fork.", nd.raw)
+                nd.line, "المهام في المفسر تحتاج نظاماً فيه fork؛ "
+                "على Windows استعمل rumh run أو rumh build "
+                "(المهام تعمل هناك مؤجلة لطلب النتيجة).", nd.raw)
         read_fd, write_fd = os.pipe()
         sys.stdout.flush()
         sys.stderr.flush()

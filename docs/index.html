@@ -5,7 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>رُمح RUMH — لغة برمجة عربية</title>
 <meta name="description" content="رُمح RUMH لغة برمجة عربية بحتة: تُكتب من اليمين كجمل عربية، بلا رموز برمجية تقريباً. الإصدار 2.14.0، 300 مكتبة قياسية، دروس حتى 136، ترخيص MIT.">
-<link rel="icon" type="image/png" href="https://raw.githubusercontent.com/kalix-c/rumh/main/logo/rumh-logo.png">
+<link rel="icon" type="image/png" href="rumh-logo.png">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="ar_AR">
+<meta property="og:title" content="رُمح RUMH — لغة برمجة عربية">
+<meta property="og:description" content="لغة برمجة عربية بحتة تُكتب كجمل عربية من اليمين. الإصدار 2.14.0 على Linux وWindows، دروس حتى 136، ترخيص MIT.">
+<meta property="og:image" content="https://raw.githubusercontent.com/kalix-c/rumh/9a49fe9cfed65ea50cbf3d390923022093d72db9/logo/rumh-logo.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="رُمح RUMH — لغة برمجة عربية">
+<meta name="twitter:description" content="اكتب بالعربية. صِب الهدف. لغة برمجة عربية كاملة بمترجم ذاتي ودروس حتى 136.">
+<meta name="twitter:image" content="https://raw.githubusercontent.com/kalix-c/rumh/9a49fe9cfed65ea50cbf3d390923022093d72db9/logo/rumh-logo.png">
 <style>
 :root{
   --bg:#0d1117; --panel:#161b22; --panel2:#1c2129; --border:#30363d;
@@ -83,7 +92,7 @@ footer{border-top:1px solid var(--border);margin-top:56px;padding:26px 0 40px;
 <div class="wrap">
 
 <header>
-  <img src="https://raw.githubusercontent.com/kalix-c/rumh/main/logo/rumh-logo.png" alt="شعار رُمح RUMH">
+  <img src="rumh-logo.png" alt="شعار رُمح RUMH">
   <h1>رُمح RUMH</h1>
   <p class="tagline">لغة برمجة عربية بحتة: تُكتب من اليمين كجمل عربية،
   بلا رموز برمجية تقريباً، ويفهمها المبتدئ من النظرة الأولى.</p>
@@ -134,6 +143,10 @@ sh native/install.sh --prefix ~/.local
 ~/.local/bin/rumh version</pre>
   </div>
   <p>الناتج المتوقع من أمر الإصدار: <span class="output">رُمح RUMH 2.14.0</span></p>
+  <p>على Windows: نزّل حزمة <code>rumh-2.14.0-windows.zip</code>،
+  ثبّت Python 3 ومترجم MinGW-w64 عبر MSYS2، ثم شغّل
+  <code>install.ps1</code> كما في
+  <a href="https://github.com/kalix-c/rumh/blob/main/docs/ويندوز.md">دليل ويندوز</a>.</p>
   <p>استعمل <code>sh</code> كما هو مكتوب؛ التشغيل المباشر لملف التثبيت من نسخة
   جديدة قد لا يعمل بعد. وإن لم يكن <code>~/.local/bin</code> في
   <code>PATH</code> لديك، استعمل المسار الكامل <code>~/.local/bin/rumh</code>.
@@ -149,7 +162,7 @@ sh native/install.sh --prefix ~/.local
     <tr><th>المنصة</th><th>الحالة</th></tr>
     <tr><td>Linux</td><td><span class="ok">مختبرة</span> — هي المنصة الأساسية المدعومة اليوم.</td></tr>
     <tr><td>macOS</td><td><span class="warn">غير مختبرة فعلياً بعد</span> — قد تعمل، لكن لا وعد قبل تجربة حقيقية.</td></tr>
-    <tr><td>Windows</td><td><span class="bad">غير مدعومة بعد</span> — العمل عليها مطلوب من المجتمع (انظر المهمة أسفل).</td></tr>
+    <tr><td>Windows</td><td><span class="ok">مدعومة</span> — حزمة zip ومثبّت PowerShell وبرامج <code>.exe</code> أصلية، بحدود موثقة (مهام مؤجلة بلا توازٍ، خادم بطلب واحد في كل مرة) في <a href="https://github.com/kalix-c/rumh/blob/main/docs/ويندوز.md">دليل ويندوز</a>. العمل على إكمالها مستمر من المشروع والمجتمع معاً.</td></tr>
   </table>
   <p>حدود أخرى صريحة: قالب النص <code>{الاسم}</code> لا يحسب تعبيراً
   (<code>{العمر زائد 1}</code> خطأ عربي واضح، فاحسب أولاً في متغير)،
@@ -175,17 +188,32 @@ sh native/install.sh --prefix ~/.local
   </div>
 </section>
 
+<section id="editors">
+  <h2>المحررات والتغليف بصراحة</h2>
+  <div class="grid">
+    <div class="card"><h3>في المستودع اليوم</h3>
+      <p>إضافة VS Code (تلوين ومقتطفات وتشغيل وبناء وفحص بأخطاء
+      عربية) وملفات تلوين TextMate وVim وKate وSublime، وDockerfile
+      وحزمتا AUR وNix، كلها في
+      <a href="https://github.com/kalix-c/rumh/tree/main/editors">editors</a>
+      و<a href="https://github.com/kalix-c/rumh/tree/main/packaging">packaging</a>.</p></div>
+    <div class="card"><h3>ليس منشوراً في سوق أو سجل بعد</h3>
+      <p>الإضافة ليست في سوق VS Code بعد، والصورة ليست في Docker Hub،
+      والحزمة ليست في AUR: نشرها يحتاج حسابات باسم صاحب المشروع،
+      والملفات جاهزة لذلك. لا ندّعي وجوداً لم يحدث.</p></div>
+  </div>
+</section>
+
 <section id="learn">
   <h2>تعلّم وشارك</h2>
   <div class="links">
-    <a href="للمبتدئ.md">دليل المبتدئ — أول عشر دقائق</a>
-    <a href="دروس.md">الدروس حتى 136</a>
-    <a href="مرجع.md">مرجع اللغة</a>
-    <a href="أسلوب.md">دستور الأسلوب</a>
-    <a href="سجل_التغييرات.md">سجل التغييرات</a>
+    <a href="https://github.com/kalix-c/rumh/blob/main/docs/للمبتدئ.md">دليل المبتدئ — أول عشر دقائق</a>
+    <a href="https://github.com/kalix-c/rumh/blob/main/docs/دروس.md">الدروس حتى 136</a>
+    <a href="https://github.com/kalix-c/rumh/blob/main/docs/مرجع.md">مرجع اللغة</a>
+    <a href="https://github.com/kalix-c/rumh/blob/main/docs/أسلوب.md">دستور الأسلوب</a>
+    <a href="https://github.com/kalix-c/rumh/blob/main/docs/سجل_التغييرات.md">سجل التغييرات</a>
     <a href="https://github.com/kalix-c/rumh/tree/main/examples">المشاريع النموذجية</a>
     <a href="https://github.com/kalix-c/rumh/blob/main/CONTRIBUTING.md">المساهمة</a>
-    <a href="https://github.com/kalix-c/rumh/discussions">مناقشات المجتمع</a>
     <a href="https://github.com/kalix-c/rumh/issues">البلاغات والاقتراحات</a>
     <a href="https://github.com/kalix-c/rumh">المستودع على GitHub</a>
   </div>
@@ -196,15 +224,14 @@ sh native/install.sh --prefix ~/.local
   <div class="card mission">
     <ol>
       <li><b>جرّبها:</b> ثبّتها بالأمر أعلاه، واكتب أول برنامج من
-        <a href="للمبتدئ.md">دليل المبتدئ</a>، وأخبرنا أين تعثّرت بالضبط
-        في <a href="https://github.com/kalix-c/rumh/discussions">المناقشات</a>
-        أو <a href="https://github.com/kalix-c/rumh/issues">بلاغ</a>.</li>
+        <a href="https://github.com/kalix-c/rumh/blob/main/docs/للمبتدئ.md">دليل المبتدئ</a>، وأخبرنا أين تعثّرت بالضبط
+        في <a href="https://github.com/kalix-c/rumh/issues">بلاغ</a>.</li>
       <li><b>شاركها:</b> انشر برنامجك الأول أو مشروعك برُمح، وعلّم بها
         صديقاً واحداً على الأقل؛ العربية تستحق أن تُبرمَج بها.</li>
       <li><b>طالب بها في محرّرك ومنصّتك:</b> افتح طلباً أو صوّت في محرّرك
         المفضل (VS Code وغيره) ومنصّتك (Windows وmacOS ومتاجر الحزم)
         لدعم رُمح وملفات <code>.rumh</code>، وشارك رابط الطلب في
-        المناقشات ليصوّت معك غيرك. كل طلب حقيقي من مستخدم حقيقي
+        البلاغات ليصوّت معك غيرك. كل طلب حقيقي من مستخدم حقيقي
         يقرّب رُمح من أن تصبح موجودة أينما برمج العرب.</li>
     </ol>
   </div>

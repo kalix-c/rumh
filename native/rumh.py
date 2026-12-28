@@ -64,6 +64,30 @@ def _cc(c_path: str, output: str, static: bool = False,
     return proc.returncode
 
 
+def _unique_path(base: str, suffix: str) -> str:
+    """مسار مؤقت فريد لهذه العملية بجانب base.
+
+    بناءان متوازيان أول مرة كانا يتشاركان exe.c وexe.tmp في
+    ذاكرة التخزين، فحذف أحدهما ملف C أثناء ترجمة الآخر وفشل
+    البناء بـFileNotFoundError (ظهر في اختبارات متوازية).
+    """
+    directory = os.path.dirname(os.path.abspath(base))
+    if not os.path.isdir(directory):
+        return base + suffix
+    fd, path = tempfile.mkstemp(
+        dir=directory,
+        prefix=os.path.basename(base) + ".", suffix=suffix)
+    os.close(fd)
+    return path
+
+
+def _unlink_quiet(path: str) -> None:
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+
+
 def _interpreter_path() -> str:
     """مسار المفسر في المستودع أو في التثبيت."""
     for cand in (os.path.join(HERE, "..", "converter",
@@ -98,14 +122,16 @@ def _selfhost_compiler() -> str:
         source = fh.read()
     c_code = Compiler().compile(
         source, base_dir=os.path.join(HERE, "selfhost"))
-    c_path = exe + ".c"
+    c_path = _unique_path(exe, ".c")
     with open(c_path, "w", encoding="utf-8") as fh:
         fh.write(c_code)
-    tmp_exe = exe + ".tmp"
+    tmp_exe = _unique_path(exe, ".tmp")
     if _cc(c_path, tmp_exe, opt="-O1") != 0:
+        _unlink_quiet(c_path)
+        _unlink_quiet(tmp_exe)
         return ""
     os.replace(tmp_exe, exe)
-    os.unlink(c_path)
+    _unlink_quiet(c_path)
     return exe
 
 
@@ -133,14 +159,16 @@ def _rumh_tool(name: str, source_rel: str) -> str:
         source = fh.read()
     c_code = Compiler().compile(
         source, base_dir=os.path.join(HERE, "selfhost"))
-    c_path = exe + ".c"
+    c_path = _unique_path(exe, ".c")
     with open(c_path, "w", encoding="utf-8") as fh:
         fh.write(c_code)
-    tmp_exe = exe + ".tmp"
+    tmp_exe = _unique_path(exe, ".tmp")
     if _cc(c_path, tmp_exe, opt="-O0") != 0:
+        _unlink_quiet(c_path)
+        _unlink_quiet(tmp_exe)
         return ""
     os.replace(tmp_exe, exe)
-    os.unlink(c_path)
+    _unlink_quiet(c_path)
     return exe
 
 
@@ -226,13 +254,13 @@ def build(source_path: str, output: str, static: bool = False,
           emit_c: str = None, compiler: str = None,
           opt: str = "-O2") -> int:
     compiler = compiler or os.environ.get("RUMH_COMPILER", "selfhost")
-    c_path = emit_c or (output + ".c")
+    c_path = emit_c or _unique_path(output, ".c")
     if compiler != "rumhc":
         if _build_selfhost(source_path, c_path):
             rc = _cc(c_path, output, static, opt=opt)
             if rc == 0:
                 if not emit_c:
-                    os.unlink(c_path)
+                    _unlink_quiet(c_path)
                 return 0
             # المترجم الذاتي نجح وفشل cc وحده (رسالته العربية
             # طُبعت في _cc): لا ندّعي فشل المترجم الذاتي،
@@ -279,7 +307,7 @@ def build(source_path: str, output: str, static: bool = False,
         fh.write(c_code)
     rc = _cc(c_path, output, static, opt=opt)
     if rc == 0 and not emit_c:
-        os.unlink(c_path)
+        _unlink_quiet(c_path)
     return rc
 
 

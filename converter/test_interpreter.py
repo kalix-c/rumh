@@ -103,6 +103,42 @@ class TestCore(unittest.TestCase):
         )
         self.assertEqual(run(src), "1\n3\n1\n2\n3\n2\n")
 
+    def test_augment_class_field(self):
+        # زد النقط من نفسه بمقدار ... داخل أسلوب، ومن الكائن خارجه،
+        # وسلسلة الإضافة: زد عمر التلميذ بمقدار ...
+        src = (
+            "صنف لاعب.\nعنده الاسم ثم النقط.\n"
+            "دالة العب تأخذ الزيادة.\n"
+            "زد النقط من نفسه بمقدار الزيادة.\n"
+            "أرجع النقط من نفسه.\nنهاية الدالة.\nنهاية الصنف.\n"
+            "أضف متغير باسم البطل.\n"
+            "البطل هو لاعب جديد الاسم «يوسف» ثم النقط 10.\n"
+            "اطبع العب من البطل عند 5.\n"
+            "زد النقط من البطل بمقدار 1.\nاطبع النقط من البطل.\n"
+            "نقص النقط من البطل بمقدار 2.\nاطبع النقط من البطل.\n"
+        )
+        self.assertEqual(run(src), "15\n16\n14\n")
+        src2 = (
+            "أنشئ بطاقة باسم التلميذ.\nالاسم بقيمة «يوسف».\nالعمر بقيمة 15.\n"
+            "نهاية البطاقة.\n"
+            "زد عمر التلميذ بمقدار 1.\nاطبع العمر من التلميذ.\n"
+        )
+        self.assertEqual(run(src2), "16\n")
+
+    def test_sdl_error_text_is_arabic_with_labelled_detail(self):
+        from rumh_interpreter import _sdl_error_text
+
+        class FakeLib:
+            @staticmethod
+            def SDL_GetError():
+                return b"ALSA: Couldn't open audio device"
+
+        text = _sdl_error_text(
+            FakeLib, "تعذّر فتح جهاز الصوت.",
+            "تأكد أن جهازاً صوتياً موصولاً بهذا الجهاز ثم أعد المحاولة.")
+        self.assertTrue(text.startswith("تعذّر فتح جهاز الصوت. تأكد"))
+        self.assertIn("(التفاصيل التقنية: ALSA:", text)
+
     def test_for_each_list_builtins_index(self):
         src = (
             "ضع قائمة فيها 14 ثم 9 ثم 17 في النقط\n"

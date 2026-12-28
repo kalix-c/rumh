@@ -26,6 +26,7 @@
 #include <stdint.h>
 #include <regex.h>
 #include <locale.h>
+#include <fcntl.h>
 
 /* جمع قمامة: Boehm GC تُفتح وقت التشغيل بـdlopen إن وُجدت (libgc.so.1)،
    فتُحرَّر القيم غير المستعملة في البرامج الطويلة والبوتات؛ بلا libgc
@@ -2590,7 +2591,7 @@ static Value rumh_ffi_open(int line,Value path_v){
     void* h=dlopen(path,RTLD_NOW|RTLD_GLOBAL);
     if(!h){ const char* e=dlerror();
         char msg[1024]; snprintf(msg,sizeof msg,
-            "تعذّر فتح المكتبة «%s»: %s",path,e?e:"سبب مجهول");
+            "تعذّر فتح المكتبة «%s». تأكد من اسمها ومسارها. (التفاصيل التقنية: %s)",path,e?e:"سبب مجهول");
         free(path); rumh_error(line,msg); }
     free(path);
     for(int i=0;i<FFI_MAX;i++) if(!ffi_handles[i]){
@@ -2607,7 +2608,7 @@ static void* ffi_lookup(int line,Value handle_v,Value name_v){
     void* fn=dlsym(ffi_handles[id-1],name);
     if(!fn){ const char* e=dlerror();
         char msg[1024]; snprintf(msg,sizeof msg,
-            "لم أجد الدالة «%s» في المكتبة: %s",name,e?e:"سبب مجهول");
+            "لم أجد الدالة «%s» في المكتبة. تأكد من اسمها. (التفاصيل التقنية: %s)",name,e?e:"سبب مجهول");
         free(name); rumh_error(line,msg); }
     free(name);
     return fn;
@@ -3680,6 +3681,32 @@ static const char* (*p_SDL_GetKeyName)(int);
 static const char* (*p_SDL_GetError)(void);
 static struct{void* win;void* ren;} gui_wins[GUI_MAX];
 
+/* طبقات سفلى (ALSA/X11) تطبع أخطاء إنجليزية مباشرة على stderr
+   أثناء تهيئة SDL وفتح الأجهزة؛ نكتمها لحظياً ونعرض خطأ عربياً
+   واحداً واضحاً، مع التفاصيل التقنية موسومة عند الحاجة. */
+static int rumh_quiet_begin(void){
+    fflush(stderr);
+    int saved=dup(STDERR_FILENO);
+    int devnull=open("/dev/null",O_WRONLY);
+    if(saved>=0&&devnull>=0) dup2(devnull,STDERR_FILENO);
+    if(devnull>=0) close(devnull);
+    return saved;
+}
+static void rumh_quiet_end(int saved){
+    fflush(stderr);
+    if(saved>=0){ dup2(saved,STDERR_FILENO); close(saved); }
+}
+static void rumh_sdl_error(int line,const char* msg,const char* hint){
+    const char* detail=p_SDL_GetError?p_SDL_GetError():NULL;
+    char buf[1280];
+    if(detail&&*detail)
+        snprintf(buf,sizeof buf,"%s %s (التفاصيل التقنية: %s)",
+                 msg,hint,detail);
+    else
+        snprintf(buf,sizeof buf,"%s %s",msg,hint);
+    rumh_error(line,buf);
+}
+
 static void gui_require(int line){
     if(gui_state==1) return;
     if(is_static_executable())
@@ -3706,10 +3733,12 @@ static void gui_require(int line){
        ||!p_SDL_DestroyWindow||!p_SDL_GetWindowID||!p_SDL_GetKeyName
        ||!p_SDL_GetError)
         rumh_error(line,"مكتبة SDL2 في هذا الجهاز تحتاج إلى دوال الواجهة الرسومية.");
-    if(p_SDL_Init(0x20)!=0){ /* SDL_INIT_VIDEO */
-        char buf[1024]; snprintf(buf,sizeof buf,
-            "تعذّر بدء الواجهة الرسومية: %s",p_SDL_GetError());
-        rumh_error(line,buf); }
+    { int quiet=rumh_quiet_begin();
+      int rc=p_SDL_Init(0x20); /* SDL_INIT_VIDEO */
+      rumh_quiet_end(quiet);
+      if(rc!=0)
+        rumh_sdl_error(line,"تعذّر بدء الواجهة الرسومية.",
+            "تأكد أن شاشة متاحة لهذا الجهاز ثم أعد المحاولة."); }
     gui_state=1;
 }
 static int gui_lookup(int line,Value h){
@@ -3734,17 +3763,19 @@ static Value rumh_gui_open(int line,Value title,Value w_v,Value h_v){
     if(slot<0) rumh_error(line,"فتحت نوافذ كثيرة جداً (الحد 16).");
     char* t=value_to_string(title);
     /* SDL_WINDOWPOS_CENTERED, SDL_WINDOW_SHOWN */
+    int quiet=rumh_quiet_begin();
     void* win=p_SDL_CreateWindow(t,0x2FFF0000,0x2FFF0000,w,h,4);
     free(t);
-    if(!win){ char buf[1024]; snprintf(buf,sizeof buf,
-        "تعذّر فتح النافذة: %s",p_SDL_GetError());
-        rumh_error(line,buf); }
+    if(!win){ rumh_quiet_end(quiet);
+        rumh_sdl_error(line,"تعذّر فتح النافذة.",
+            "تأكد أن شاشة متاحة لهذا الجهاز ثم أعد المحاولة."); }
     /* معجَّل أولاً، والبرمجي احتياط (يعمل بلا شاشة: dummy) */
     void* ren=p_SDL_CreateRenderer(win,-1,2); /* ACCELERATED */
     if(!ren) ren=p_SDL_CreateRenderer(win,-1,1); /* SOFTWARE */
-    if(!ren){ char buf[1024]; snprintf(buf,sizeof buf,
-        "تعذّر تجهيز رسم النافذة: %s",p_SDL_GetError());
-        p_SDL_DestroyWindow(win); rumh_error(line,buf); }
+    rumh_quiet_end(quiet);
+    if(!ren){ p_SDL_DestroyWindow(win);
+        rumh_sdl_error(line,"تعذّر تجهيز رسم النافذة.",
+            "جرّب إغلاق نوافذ أخرى ثم أعد المحاولة."); }
     gui_wins[slot].win=win; gui_wins[slot].ren=ren;
     return v_int(slot+1);
 }
@@ -4769,11 +4800,12 @@ static void aud_require(int line){
        ||!p_SDL_PauseAudioDevice||!p_SDL_GetQueuedAudioSize
        ||!p_SDL_CloseAudioDevice)
         rumh_error(line,"مكتبة SDL2 في هذا الجهاز تحتاج إلى دوال الصوت.");
-    if(p_SDL_InitSubSystem(0x10)!=0){ /* SDL_INIT_AUDIO */
-        char buf[1024]; snprintf(buf,sizeof buf,
-            "تعذّر بدء الصوت: %s",
-            p_SDL_GetError?p_SDL_GetError():"؟");
-        rumh_error(line,buf); }
+    { int quiet=rumh_quiet_begin();
+      int rc=p_SDL_InitSubSystem(0x10); /* SDL_INIT_AUDIO */
+      rumh_quiet_end(quiet);
+      if(rc!=0)
+        rumh_sdl_error(line,"تعذّر بدء الصوت.",
+            "تأكد أن جهازاً صوتياً موصولاً بهذا الجهاز ثم أعد المحاولة."); }
     aud_state=1;
 }
 /* يشغّل عينات S16 متداخلة القنوات وينتظر نهايتها */
@@ -4785,11 +4817,12 @@ static Value aud_play_s16(int line,const short* samples,
     unsigned short fmt=0x8010; memcpy(spec+4,&fmt,2); /* S16SYS */
     spec[6]=(unsigned char)channels;
     unsigned short chunk=4096; memcpy(spec+8,&chunk,2);
+    int quiet=rumh_quiet_begin();
     unsigned dev=p_SDL_OpenAudioDevice(NULL,0,spec,NULL,0);
-    if(!dev){ char buf[1024]; snprintf(buf,sizeof buf,
-        "تعذّر فتح جهاز الصوت: %s",
-        p_SDL_GetError?p_SDL_GetError():"؟");
-        rumh_error(line,buf); }
+    rumh_quiet_end(quiet);
+    if(!dev)
+        rumh_sdl_error(line,"تعذّر فتح جهاز الصوت.",
+            "تأكد أن جهازاً صوتياً موصولاً بهذا الجهاز ثم أعد المحاولة.");
     unsigned bytes=(unsigned)(frames*channels*2);
     if(p_SDL_QueueAudio(dev,samples,bytes)!=0){
         p_SDL_CloseAudioDevice(dev);

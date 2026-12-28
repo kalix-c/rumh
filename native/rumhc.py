@@ -6,6 +6,7 @@ Python هنا أداة بناء فقط (مثل gcc مكتوب بـC): البرن
 """
 from __future__ import annotations
 
+import tempfile
 import argparse
 import os
 import subprocess
@@ -1299,7 +1300,14 @@ def main(argv=None) -> int:
             print(f"  {exc.source_line}", file=sys.stderr)
         return 1
     output = args.output or os.path.splitext(os.path.basename(args.input))[0]
-    c_path = args.emit_c or (output + ".c")
+    if args.emit_c:
+        c_path = args.emit_c
+    else:
+        # اسم فريد: بناءان متوازيان لنفس الناتج لا يتشاركان ملف C
+        fd, c_path = tempfile.mkstemp(
+            dir=os.path.dirname(os.path.abspath(output)),
+            prefix=os.path.basename(output) + ".", suffix=".c")
+        os.close(fd)
     with open(c_path, "w", encoding="utf-8") as fh:
         fh.write(c_code)
     cmd = [args.cc, "-O2", "-std=gnu11"]
@@ -1313,7 +1321,10 @@ def main(argv=None) -> int:
         print(proc.stderr, file=sys.stderr)
         return proc.returncode
     if not args.emit_c:
-        os.unlink(c_path)
+        try:
+            os.unlink(c_path)
+        except FileNotFoundError:
+            pass
     print(f"تم: {output} (ملف تنفيذي أصلي، بلا Python وقت التشغيل)")
     return 0
 

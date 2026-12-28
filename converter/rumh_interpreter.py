@@ -5093,7 +5093,29 @@ class Parser:
             return self._assign_target(p, line, value)
         if p.accept("زد") or p.accept("نقص"):
             delta_sign = 1 if line.tokens[0].norm == normalize("زد") else -1
-            name = p.expect_name("اسم المتغير")
+            name = p.expect_name("اسم المتغير أو الحقل")
+            # زد النقط من نفسه بمقدار 1: حقل صنف/بطاقة (إسناد حقل)
+            if p.accept("من"):
+                obj = p.expect_name("اسم الشيء أو نفسه")
+                p.accept("بمقدار")
+                value = p.parse()
+                p.ensure_end()
+                return n("set_field", field=name, obj=obj,
+                         value=n("binop",
+                                 op="+" if delta_sign > 0 else "-",
+                                 left=n("field", field=name, obj=obj),
+                                 right=value))
+            chain = p._idafa_chain(name)
+            if chain is not None:
+                # زد عمر التلميذ بمقدار 1: سلسلة إضافة
+                p.accept("بمقدار")
+                value = p.parse()
+                p.ensure_end()
+                return n("set_field", field=chain.args["field"],
+                         obj=chain.args["obj"],
+                         value=n("binop",
+                                 op="+" if delta_sign > 0 else "-",
+                                 left=chain, right=value))
             p.accept("بمقدار")  # زد العداد 1 جملة أبسط (2.9.0)
             value = p.parse()
             p.ensure_end()
@@ -6016,6 +6038,39 @@ def _shape_visual(text):
 # ---------------------------------------------------------------- الواجهة
 # SDL2 بـctypes مباشرة (بلا pygame). النوافذ مقبضات صحيحة كما في القاعدة.
 
+def _quiet_stderr():
+    """كتم stderr لحظياً: طبقات سفلى (ALSA/X11) تطبع أخطاء
+    إنجليزية مباشرة أثناء تهيئة SDL وفتح الأجهزة، فنعرض بدلها
+    خطأ عربياً واحداً واضحاً."""
+    import contextlib
+
+    @contextlib.contextmanager
+    def _ctx():
+        try:
+            saved = os.dup(2)
+            devnull = os.open(os.devnull, os.O_WRONLY)
+        except OSError:
+            yield
+            return
+        try:
+            os.dup2(devnull, 2)
+            yield
+        finally:
+            os.dup2(saved, 2)
+            os.close(saved)
+            os.close(devnull)
+    return _ctx()
+
+
+def _sdl_error_text(lib, message, hint):
+    """رسالة عربية واضحة، والتفاصيل التقنية موسومة عند الحاجة."""
+    detail = (lib.SDL_GetError() or b"").decode("utf-8", "replace")
+    text = f"{message} {hint}"
+    if detail:
+        text += f" (التفاصيل التقنية: {detail})"
+    return text
+
+
 def _sdl_signatures(lib):
     """توقيعات ctypes كاملة لكل دوال SDL المستعملة.
 
@@ -6085,10 +6140,12 @@ def _sdl_load(state):
                 "ثم أعد المحاولة.")
         _sdl_signatures(lib)
         state["sdl"] = lib
-    if lib.SDL_Init(0x00000020) != 0:  # SDL_INIT_VIDEO
-        raise _RumhLibError(
-            "لم أستطع تهيئة SDL2: "
-            + (lib.SDL_GetError() or b"").decode("utf-8", "replace"))
+    with _quiet_stderr():
+        _rc = lib.SDL_Init(0x00000020)  # SDL_INIT_VIDEO
+    if _rc != 0:
+        raise _RumhLibError(_sdl_error_text(
+            lib, "تعذّر بدء الواجهة الرسومية.",
+            "تأكد أن شاشة متاحة لهذا الجهاز ثم أعد المحاولة."))
     state["sdl_ready"] = True
     return lib
 
@@ -6241,20 +6298,23 @@ def _gui_call(state, method, args):
         if not (1 <= width <= 10000 and 1 <= height <= 10000):
             raise _RumhLibError("عرض النافذة وارتفاعها يجب أن يكونا بين 1 و10000.")
         centered = 0x2FFF0000  # SDL_WINDOWPOS_CENTERED
-        window = sdl.SDL_CreateWindow(
-            str(args[0]).encode("utf-8"), centered, centered,
-            width, height, 4)  # SDL_WINDOW_SHOWN
+        with _quiet_stderr():
+            window = sdl.SDL_CreateWindow(
+                str(args[0]).encode("utf-8"), centered, centered,
+                width, height, 4)  # SDL_WINDOW_SHOWN
+            renderer = None
+            if window:
+                renderer = (sdl.SDL_CreateRenderer(window, -1, 6)
+                            or sdl.SDL_CreateRenderer(window, -1, 0))
         if not window:
-            raise _RumhLibError(
-                "تعذّر فتح النافذة: "
-                + (sdl.SDL_GetError() or b"").decode("utf-8", "replace"))
-        renderer = (sdl.SDL_CreateRenderer(window, -1, 6)  # مسرّع + vsync
-                    or sdl.SDL_CreateRenderer(window, -1, 0))
+            raise _RumhLibError(_sdl_error_text(
+                sdl, "تعذّر فتح النافذة.",
+                "تأكد أن شاشة متاحة لهذا الجهاز ثم أعد المحاولة."))
         if not renderer:
             sdl.SDL_DestroyWindow(window)
-            raise _RumhLibError(
-                "تعذّر إنشاء عارض النافذة: "
-                + (sdl.SDL_GetError() or b"").decode("utf-8", "replace"))
+            raise _RumhLibError(_sdl_error_text(
+                sdl, "تعذّر تجهيز رسم النافذة.",
+                "جرّب إغلاق نوافذ أخرى ثم أعد المحاولة."))
         state.setdefault("windows", {})
         state["win_seq"] = state.get("win_seq", 0) + 1
         state["windows"][state["win_seq"]] = (window, renderer)
@@ -6767,10 +6827,13 @@ def _sdl_audio_load(state):
         _sdl_signatures(lib)
         state["sdl"] = lib
     if not state.get("sdl_audio_ready"):
-        if lib.SDL_InitSubSystem(0x00000010) != 0:  # SDL_INIT_AUDIO
-            raise _RumhLibError(
-                "تعذّرت تهيئة صوت SDL2: "
-                + (lib.SDL_GetError() or b"").decode("utf-8", "replace"))
+        with _quiet_stderr():
+            _rc = lib.SDL_InitSubSystem(0x00000010)  # SDL_INIT_AUDIO
+        if _rc != 0:
+            raise _RumhLibError(_sdl_error_text(
+                lib, "تعذّر بدء الصوت.",
+                "تأكد أن جهازاً صوتياً موصولاً بهذا الجهاز "
+                "ثم أعد المحاولة."))
         state["sdl_audio_ready"] = True
     return lib
 
@@ -6783,11 +6846,13 @@ def _audio_play_s16(state, samples, channels, rate):
     sdl = _sdl_audio_load(state)
     spec = struct.pack("<iHBBHHIQQ", rate, 0x8010, channels, 0,
                        4096, 0, 0, 0, 0)  # S16SYS
-    device = sdl.SDL_OpenAudioDevice(None, 0, spec, None, 0)
+    with _quiet_stderr():
+        device = sdl.SDL_OpenAudioDevice(None, 0, spec, None, 0)
     if not device:
-        raise _RumhLibError(
-            "تعذّر فتح جهاز الصوت: "
-            + (sdl.SDL_GetError() or b"").decode("utf-8", "replace"))
+        raise _RumhLibError(_sdl_error_text(
+            sdl, "تعذّر فتح جهاز الصوت.",
+            "تأكد أن جهازاً صوتياً موصولاً بهذا الجهاز "
+            "ثم أعد المحاولة."))
     try:
         if sdl.SDL_QueueAudio(device, samples, len(samples)) != 0:
             raise _RumhLibError("تعذّر دفع الصوت لطابور SDL.")
@@ -8109,7 +8174,8 @@ class Interpreter:
                 except OSError as exc:
                     raise RumhRuntimeError(
                         nd.line,
-                        f"لم أستطع قراءة الملف «{_path}»: {exc.strerror or exc}.",
+                        f"لم أستطع قراءة الملف «{_path}». تأكد من الاسم والصلاحيات. "
+                        f"(التفاصيل التقنية: {exc.strerror or exc})",
                         nd.raw) from None
             if kind == "list_dir":
                 path = str(self.evaluate(a["path"], env)) or "."

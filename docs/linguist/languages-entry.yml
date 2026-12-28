@@ -1,0 +1,10 @@
+# مسودة إدخال RUMH في lib/linguist/languages.yml
+# تُنسخ كما هي عند فتح PR في github-linguist/linguist،
+# وlanguage_id يولَّد هناك بـscript/update-ids فلا يُكتب هنا.
+RUMH:
+  type: programming
+  color: "#f07178"
+  extensions:
+    - ".rumh"
+  tm_scope: source.rumh
+  ace_mode: text

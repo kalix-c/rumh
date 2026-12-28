@@ -4789,16 +4789,16 @@ class TestNative(unittest.TestCase):
         orig_cc = os.environ.pop("CC", None)
         try:
             rumh_cli.shutil.which = lambda c: "/usr/bin/" + c
-            self.assertEqual(rumh_cli._cc_candidates("-O0"),
-                             ["clang", "cc", "gcc"])
-            # -O1 فأعلى بالترتيب القديم حتى قياس تعميم التفضيل؛
+            # التفضيل معمّم لكل المستويات بعد قياس 2026-12-28
+            # بالتناوب (معدل الفصل والمنفّذ الذاتي) وسلامة GC؛
             # كسر clang -O1 للمنفّذ حُسم بمنشئات noinline أدناه
-            for opt in ("-O1", "-O2", "-O3"):
+            for opt in ("-O0", "-O1", "-O2", "-O3"):
                 self.assertEqual(rumh_cli._cc_candidates(opt),
-                                 ["cc", "gcc", "clang"])
+                                 ["clang", "cc", "gcc"], opt)
             os.environ["CC"] = "/opt/my-cc"
-            self.assertEqual(rumh_cli._cc_candidates("-O0"),
-                             ["/opt/my-cc"])
+            for opt in ("-O0", "-O2"):
+                self.assertEqual(rumh_cli._cc_candidates(opt),
+                                 ["/opt/my-cc"], opt)
             del os.environ["CC"]
             rumh_cli.shutil.which = orig_which
             self.assertIn("-pipe", rumh_cli._cc_cmd(
@@ -4821,7 +4821,7 @@ class TestNative(unittest.TestCase):
                 good = fake("goodgcc", "exit 0\n")
                 rumh_cli._cc_candidates = lambda opt="-O0": [bad, good]
                 self.assertEqual(rumh_cli._cc(
-                    "x.c", os.path.join(tmp, "x"), opt="-O0"), 0)
+                    "x.c", os.path.join(tmp, "x"), opt="-O2"), 0)
                 with open(log, encoding="utf-8") as fh:
                     self.assertEqual(fh.read().split(),
                                      ["badclang", "goodgcc"])

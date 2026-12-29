@@ -913,6 +913,86 @@ class TestNative(unittest.TestCase):
                     r.returncode, 0,
                     f"block {i}: {r.stderr}\n{block}")
 
+    def test_beginner_guide_examples_run_native(self):
+        # كل مثال rumh في docs/للمبتدئ.md يُترجم أصلياً ويشتغل
+        # ويطابق الناتج المكتوب تحته، حتى لا ينكسر أول ما
+        # يجرّبه المبتدئ دون أن يفشل اختبار
+        import re
+        guide = os.path.join(HERE, "..", "docs", "للمبتدئ.md")
+        with open(guide, encoding="utf-8") as fh:
+            text = fh.read()
+        blocks = list(re.finditer(r"```rumh\n(.*?)```", text, re.S))
+        self.assertGreaterEqual(len(blocks), 6)
+        for i, match in enumerate(blocks):
+            end = (blocks[i + 1].start()
+                   if i + 1 < len(blocks) else len(text))
+            after = text[match.end():end]
+            text_block = re.search(
+                r"الناتج:\s*\n\s*```text\n(.*?)```", after, re.S)
+            inline = re.search(r"الناتج: `([^`\n]+)`", after)
+            with self.subTest(beginner_block=i):
+                # كل مثال له ناتج متوقع مكتوب تحته
+                self.assertTrue(
+                    text_block or inline,
+                    f"block {i} has no documented expected output")
+                expected = (text_block.group(1) if text_block
+                            else inline.group(1) + "\n")
+                r = compile_and_run(source=match.group(1))
+                self.assertEqual(
+                    r.returncode, 0,
+                    f"block {i}: {r.stderr}\n{match.group(1)}")
+                self.assertEqual(
+                    r.stdout, expected,
+                    f"block {i} expected output drifted")
+
+    def test_readme_examples_run_native(self):
+        # مثالا README (الافتتاحي وأول برنامج) يُترجمان أصلياً
+        # ويطابقان الناتج المتوقع المكتوب، حتى لا ينكسر أول ما
+        # يراه الزائر دون أن يفشل اختبار
+        import re
+        readme = os.path.join(HERE, "..", "README.md")
+        with open(readme, encoding="utf-8") as fh:
+            text = fh.read()
+        blocks = list(re.finditer(r"```rumh\n(.*?)```", text, re.S))
+        self.assertGreaterEqual(len(blocks), 2)
+        for i, match in enumerate(blocks):
+            end = (blocks[i + 1].start()
+                   if i + 1 < len(blocks) else len(text))
+            after = text[match.end():end]
+            expected = re.search(
+                r"الناتج المتوقع[^\n]*\n\s*```text\n(.*?)```",
+                after, re.S)
+            with self.subTest(readme_block=i):
+                self.assertTrue(
+                    expected,
+                    f"block {i} has no documented expected output")
+                r = compile_and_run(source=match.group(1))
+                self.assertEqual(
+                    r.returncode, 0,
+                    f"block {i}: {r.stderr}\n{match.group(1)}")
+                self.assertEqual(
+                    r.stdout, expected.group(1),
+                    f"block {i} expected output drifted")
+
+    def test_style_and_message_doc_examples_run_native(self):
+        # أمثلة docs/أسلوب.md وdocs/رسالة.md في كتل rumh
+        # برامج كاملة قائمة بنفسها: تُترجم أصلياً وتشتغل
+        # بلا خطأ، والجزء الناقص (تلغرام بشبكة ورمز) ليس
+        # في كتلة rumh بل جزء موثق صراحة
+        import re
+        for doc, minimum in (("أسلوب.md", 4), ("رسالة.md", 3)):
+            path = os.path.join(HERE, "..", "docs", doc)
+            with open(path, encoding="utf-8") as fh:
+                text = fh.read()
+            blocks = re.findall(r"```rumh\n(.*?)```", text, re.S)
+            self.assertGreaterEqual(len(blocks), minimum, doc)
+            for i, block in enumerate(blocks):
+                with self.subTest(doc=doc, block=i):
+                    r = compile_and_run(source=block)
+                    self.assertEqual(
+                        r.returncode, 0,
+                        f"{doc} block {i}: {r.stderr}\n{block}")
+
     def _build_mutarjim(self, tmp):
         mutarjim = os.path.join(tmp, "mutarjim")
         build = subprocess.run(

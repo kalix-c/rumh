@@ -26,6 +26,46 @@ IS_WINDOWS = os.name == "nt"
 EXE_SUFFIX = ".exe" if IS_WINDOWS else ""
 
 
+def _ensure_utf8_filesystem(argv):
+    """تحت LC_ALL=C ترميز أسماء الملفات ASCII فينكسر أي مسار عربي
+    بخطأ Python خام؛ أعد تشغيل نفسك بـUTF-8 مرة واحدة بدل ذلك."""
+    if argv is not None:
+        return
+    if sys.getfilesystemencoding().lower().replace("-", "") == "utf8":
+        return
+    if os.environ.get("RUMH_UTF8_REEXEC") == "1":
+        return
+    env = dict(os.environ, PYTHONUTF8="1", RUMH_UTF8_REEXEC="1")
+    try:
+        os.execvpe(sys.executable, [sys.executable] + sys.argv, env)
+    except OSError:
+        pass
+
+
+def _source_file_error(path: str):
+    """رسالة عربية إن لم يكن path ملف برنامج قابلاً للقراءة UTF-8،
+    وإلا None. تُفحص قبل أي بناء حتى لا يتحول ملف مفقود أو مجلد
+    أو ترميز خاطئ إلى ضجيج رجوع للمترجم أو نجاح صامت فارغ."""
+    if os.path.isdir(path):
+        return (f"خطأ: «{path}» مجلد لا ملف برنامج. "
+                "أعطني اسم ملف .rumh داخل المجلد.")
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read()
+    except FileNotFoundError:
+        return (f"خطأ: الملف غير موجود: «{path}». "
+                "تأكد من الاسم والمسار.")
+    except OSError:
+        return (f"خطأ: لم أستطع قراءة الملف «{path}». "
+                "تأكد من الاسم والصلاحيات.")
+    try:
+        data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return (f"خطأ: الملف «{path}» ليس بترميز UTF-8. "
+                "احفظه من محررك بترميز UTF-8 ثم حاول من جديد.")
+    return None
+
+
 def _cc_candidates(opt: str = "-O0") -> list:
     """مرشحو مترجم C بالترتيب: CC إن عُيّن وحده بلا بديل، وإلا
     الموجودون فعلاً. خارج Windows يُفضَّل clang في كل مستويات
@@ -353,6 +393,10 @@ def build(source_path: str, output: str, static: bool = False,
           emit_c: str = None, compiler: str = None,
           opt: str = "-O2") -> int:
     compiler = compiler or os.environ.get("RUMH_COMPILER", "selfhost")
+    file_error = _source_file_error(source_path)
+    if file_error:
+        print(file_error, file=sys.stderr)
+        return 1
     c_path = emit_c or _unique_path(output, ".c")
 
     def _done(rc):
@@ -394,10 +438,12 @@ def build(source_path: str, output: str, static: bool = False,
                   "خطأ: فشل مترجم رُمح الذاتي دون رسالة.",
                   file=sys.stderr)
     try:
-        with open(source_path, encoding="utf-8") as fh:
+        with open(source_path, encoding="utf-8-sig") as fh:
             source = fh.read()
-    except OSError as exc:
-        print(f"لم أستطع قراءة الملف: {exc}", file=sys.stderr)
+    except OSError:
+        print(_source_file_error(source_path)
+              or f"خطأ: لم أستطع قراءة الملف «{source_path}».",
+              file=sys.stderr)
         return _done(1)
     try:
         c_code = Compiler().compile(
@@ -449,7 +495,7 @@ def _hash_tree(digest, label: str, root: str, budget: list) -> bool:
     المجلدات المخفية تُتخطى عدا .rumh-packages (حزم مثبّتة)،
     والروابط الرمزية للمجلدات تُتبع مرة واحدة لكل هدف حقيقي."""
     if not os.path.isdir(root):
-        digest.update(label.encode() + b"\0absent\0")
+        digest.update(label.encode("utf-8", "surrogateescape") + b"\0absent\0")
         return True
     seen_dirs = set()
     stack = [root]
@@ -488,7 +534,8 @@ def _hash_tree(digest, label: str, root: str, budget: list) -> bool:
                 data = fh.read()
         except OSError:
             return False
-        digest.update(label.encode() + b"\0" + rel.encode()
+        digest.update(label.encode("utf-8", "surrogateescape") + b"\0"
+                      + rel.encode("utf-8", "surrogateescape")
                       + b"\0" + str(len(data)).encode() + b"\0")
         digest.update(data)
         digest.update(b"\0")
@@ -508,7 +555,7 @@ def _run_cache_exe(source_path: str, opt: str = "-O0"):
     for value in (source_abs, opt,
                   os.environ.get("RUMH_COMPILER", "selfhost"),
                   _find_cc(), sys.platform):
-        digest.update(value.encode() + b"\0")
+        digest.update(value.encode("utf-8", "surrogateescape") + b"\0")
     budget = [_RUN_CACHE_MAX_FILES]
     source_dir = os.path.dirname(source_abs)
     cwd = os.getcwd()
@@ -534,7 +581,8 @@ def _run_cache_exe(source_path: str, opt: str = "-O0"):
                 data = fh.read()
         except OSError:
             return None
-        digest.update(os.path.basename(path).encode() + b"\0"
+        digest.update(os.path.basename(path).encode(
+            "utf-8", "surrogateescape") + b"\0"
                       + str(len(data)).encode() + b"\0")
         digest.update(data)
         digest.update(b"\0")
@@ -1323,12 +1371,12 @@ def highlight_command(rest):
               file=sys.stderr)
         return 2
     path = rest[0]
-    try:
-        with open(path, encoding="utf-8") as fh:
-            source = fh.read()
-    except OSError:
-        print(f"خطأ: لم أجد الملف «{path}».", file=sys.stderr)
+    file_error = _source_file_error(path)
+    if file_error:
+        print(file_error, file=sys.stderr)
         return 1
+    with open(path, encoding="utf-8-sig") as fh:
+        source = fh.read()
     if "--html" in rest[1:]:
         sys.stdout.write(highlight_html(source, os.path.basename(path)))
         return 0
@@ -1347,6 +1395,7 @@ def highlight_command(rest):
 
 
 def main(argv=None) -> int:
+    _ensure_utf8_filesystem(argv)
     _force_utf8()
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv or argv[0] in ("-h", "--help", "help"):
@@ -1443,6 +1492,10 @@ def main(argv=None) -> int:
             print("اكتب: rumh format program.rumh [--stdout]",
                   file=sys.stderr)
             return 2
+        file_error = _source_file_error(rest[0])
+        if file_error:
+            print(file_error, file=sys.stderr)
+            return 1
         source = os.path.abspath(rest[0])
         if "--stdout" in rest[1:]:
             return _run_tool("munassiq", "منسق.rumh", [source])
@@ -1454,6 +1507,10 @@ def main(argv=None) -> int:
         if not rest:
             print("اكتب: rumh check program.rumh", file=sys.stderr)
             return 2
+        file_error = _source_file_error(rest[0])
+        if file_error:
+            print(file_error, file=sys.stderr)
+            return 2
         return _run_tool("mudaqqiq", "مدقق.rumh",
                          [os.path.abspath(rest[0])])
     if cmd in ("highlight", "تلوين"):
@@ -1463,6 +1520,11 @@ def main(argv=None) -> int:
     if cmd == "package":
         return package_command(rest)
     if cmd == "debug":
+        if rest:
+            file_error = _source_file_error(rest[0])
+            if file_error:
+                print(file_error, file=sys.stderr)
+                return 1
         return debug_command(rest)
     if cmd == "run":
         if not rest:

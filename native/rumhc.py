@@ -1269,6 +1269,22 @@ class Compiler:
         return "\n".join(out) + "\n"
 
 
+def _ensure_utf8_filesystem(argv):
+    """تحت LC_ALL=C ترميز أسماء الملفات ASCII فينكسر أي مسار عربي
+    بخطأ Python خام؛ أعد تشغيل نفسك بـUTF-8 مرة واحدة بدل ذلك."""
+    if argv is not None:
+        return
+    if sys.getfilesystemencoding().lower().replace("-", "") == "utf8":
+        return
+    if os.environ.get("RUMH_UTF8_REEXEC") == "1":
+        return
+    env = dict(os.environ, PYTHONUTF8="1", RUMH_UTF8_REEXEC="1")
+    try:
+        os.execvpe(sys.executable, [sys.executable] + sys.argv, env)
+    except OSError:
+        pass
+
+
 def _force_utf8():
     for stream in (sys.stdin, sys.stdout, sys.stderr):
         try:
@@ -1278,6 +1294,7 @@ def _force_utf8():
 
 
 def main(argv=None) -> int:
+    _ensure_utf8_filesystem(argv)
     _force_utf8()
     ap = argparse.ArgumentParser(
         description="مترجم رُمح RUMH إلى ملف تنفيذي أصلي")
@@ -1289,8 +1306,26 @@ def main(argv=None) -> int:
     ap.add_argument("--static", action="store_true",
                     help="ملف تنفيذي ثابت بلا مكتبات مشتركة")
     args = ap.parse_args(argv)
-    with open(args.input, encoding="utf-8") as fh:
-        source = fh.read()
+    try:
+        with open(args.input, encoding="utf-8-sig") as fh:
+            source = fh.read()
+    except FileNotFoundError:
+        print(f"خطأ: الملف غير موجود: «{args.input}». "
+              "تأكد من الاسم والمسار.", file=sys.stderr)
+        return 1
+    except IsADirectoryError:
+        print(f"خطأ: «{args.input}» مجلد لا ملف برنامج. "
+              "أعطني اسم ملف .rumh داخل المجلد.", file=sys.stderr)
+        return 1
+    except UnicodeDecodeError:
+        print(f"خطأ: الملف «{args.input}» ليس بترميز UTF-8. "
+              "احفظه من محررك بترميز UTF-8 ثم حاول من جديد.",
+              file=sys.stderr)
+        return 1
+    except OSError:
+        print(f"خطأ: لم أستطع قراءة الملف «{args.input}». "
+              "تأكد من الاسم والصلاحيات.", file=sys.stderr)
+        return 1
     try:
         c_code = Compiler().compile(
             source, base_dir=os.path.dirname(os.path.abspath(args.input)))

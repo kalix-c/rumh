@@ -1581,11 +1581,32 @@ static void rumh_save_file(int line,Value v,const char* path,int append){
     char* s=value_to_string(v); fputs(s,f); free(s); fclose(f);
 }
 static Value rumh_read_file(int line,const char* path){
-    FILE* f=fopen(path,"r"); if(!f)rumh_error(line,"الملف غير موجود أو لا يُقرأ.");
+    /* مجلد يُفتح بنجاح على Linux ثم يقرأ فارغاً بصمت؛ ارفضه صراحة */
+    struct stat st;
+    if(stat(path,&st)==0&&S_ISDIR(st.st_mode)){
+        char msg[1024];
+        snprintf(msg,sizeof msg,"«%s» مجلد لا ملف، فلا محتوى نصياً له. أعطني اسم ملف داخل المجلد.",path);
+        rumh_error(line,msg);
+    }
+    FILE* f=fopen(path,"rb");
+    if(!f){
+        char msg[1024];
+        snprintf(msg,sizeof msg,"الملف غير موجود أو لا يُقرأ: «%s». تأكد من الاسم والمسار.",path);
+        rumh_error(line,msg);
+    }
     size_t cap=4096,len=0; char* buf=malloc(cap); size_t r;
     while((r=fread(buf+len,1,cap-len-1,f))>0){ len+=r;
         if(cap-len<1024){cap*=2;buf=realloc(buf,cap);} }
-    fclose(f); buf[len]=0; return v_str_own(buf);
+    int read_failed=ferror(f);
+    fclose(f);
+    if(read_failed){ free(buf); rumh_error(line,"تعذّرت قراءة الملف كاملاً."); }
+    buf[len]=0;
+    /* علامة BOM في أول ملف نصي ليست جزءاً من محتواه */
+    if(len>=3&&(unsigned char)buf[0]==0xEF&&(unsigned char)buf[1]==0xBB
+       &&(unsigned char)buf[2]==0xBF){
+        memmove(buf,buf+3,len-2); len-=3;
+    }
+    return v_str_own(buf);
 }
 static void json_escape(FILE* mem,char** out,size_t* len,size_t* cap,const char* s){
     (void)mem;

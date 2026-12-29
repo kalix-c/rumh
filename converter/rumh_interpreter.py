@@ -4663,6 +4663,10 @@ class Parser:
     """يحوّل أسطر رُمح إلى قائمة تعليمات AST متداخلة بالكتل."""
 
     def __init__(self, source: str, pattern_loader=None):
+        # علامة BOM في أول الملف (حفظ ويندوز الشائع) ليست جزءاً
+        # من البرنامج؛ تجاهلها بدل خطأ صياغة مضلّل في السطر 1
+        if source.startswith("\ufeff"):
+            source = source[1:]
         self.raw_lines = source.splitlines()
         tokenized = []
         for i, raw in enumerate(self.raw_lines, start=1):
@@ -8183,18 +8187,30 @@ class Interpreter:
                 try:
                     with open(str(_path).encode(
                             "utf-8", "surrogateescape"),
-                            encoding="utf-8") as fh:
+                            encoding="utf-8-sig") as fh:
                         return fh.read()
                 except FileNotFoundError:
                     raise RumhRuntimeError(
                         nd.line,
                         f"الملف غير موجود: «{_path}». تأكد من الاسم والمسار.",
                         nd.raw) from None
-                except OSError as exc:
+                except IsADirectoryError:
                     raise RumhRuntimeError(
                         nd.line,
-                        f"لم أستطع قراءة الملف «{_path}». تأكد من الاسم والصلاحيات. "
-                        f"(التفاصيل التقنية: {exc.strerror or exc})",
+                        f"«{_path}» مجلد لا ملف، فلا محتوى نصياً له. "
+                        "أعطني اسم ملف داخل المجلد.",
+                        nd.raw) from None
+                except UnicodeDecodeError:
+                    raise RumhRuntimeError(
+                        nd.line,
+                        f"الملف «{_path}» ليس بترميز UTF-8، فلا أستطيع "
+                        "قراءته نصاً. احفظه بترميز UTF-8 ثم حاول من جديد.",
+                        nd.raw) from None
+                except OSError:
+                    raise RumhRuntimeError(
+                        nd.line,
+                        f"لم أستطع قراءة الملف «{_path}». "
+                        "تأكد من الاسم والصلاحيات.",
                         nd.raw) from None
             if kind == "list_dir":
                 path = str(self.evaluate(a["path"], env)) or "."
@@ -9089,6 +9105,22 @@ def make_pattern_loader(resolve_fn):
     return factory
 
 
+def _ensure_utf8_filesystem(argv):
+    """تحت LC_ALL=C ترميز أسماء الملفات ASCII فينكسر أي مسار عربي
+    بخطأ Python خام؛ أعد تشغيل نفسك بـUTF-8 مرة واحدة بدل ذلك."""
+    if argv is not None:
+        return
+    if sys.getfilesystemencoding().lower().replace("-", "") == "utf8":
+        return
+    if os.environ.get("RUMH_UTF8_REEXEC") == "1":
+        return
+    env = dict(os.environ, PYTHONUTF8="1", RUMH_UTF8_REEXEC="1")
+    try:
+        os.execvpe(sys.executable, [sys.executable] + sys.argv, env)
+    except OSError:
+        pass
+
+
 def _force_utf8():
     for stream in (sys.stdin, sys.stdout, sys.stderr):
         try:
@@ -9098,6 +9130,7 @@ def _force_utf8():
 
 
 def main(argv=None) -> int:
+    _ensure_utf8_filesystem(argv)
     _force_utf8()
     parser = argparse.ArgumentParser(
         prog="rumh",
@@ -9117,9 +9150,23 @@ def main(argv=None) -> int:
         return 2
     try:
         source = (sys.stdin.read() if args.input == "-"
-                  else open(args.input, encoding="utf-8").read())
-    except OSError as exc:
-        print(f"لم أستطع قراءة الملف: {exc}", file=sys.stderr)
+                  else open(args.input, encoding="utf-8-sig").read())
+    except FileNotFoundError:
+        print(f"خطأ: الملف غير موجود: «{args.input}». "
+              "تأكد من الاسم والمسار.", file=sys.stderr)
+        return 1
+    except IsADirectoryError:
+        print(f"خطأ: «{args.input}» مجلد لا ملف برنامج. "
+              "أعطني اسم ملف .rumh داخل المجلد.", file=sys.stderr)
+        return 1
+    except UnicodeDecodeError:
+        print(f"خطأ: الملف «{args.input}» ليس بترميز UTF-8. "
+              "احفظه من محررك بترميز UTF-8 ثم حاول من جديد.",
+              file=sys.stderr)
+        return 1
+    except OSError:
+        print(f"خطأ: لم أستطع قراءة الملف «{args.input}». "
+              "تأكد من الاسم والصلاحيات.", file=sys.stderr)
         return 1
     interp = Interpreter(
         max_steps=args.max_steps,

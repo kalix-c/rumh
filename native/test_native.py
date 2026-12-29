@@ -1335,6 +1335,29 @@ class TestNative(unittest.TestCase):
                 timeout=300)
             self.assertEqual(chk.returncode, 2)
             self.assertIn("نهاية", chk.stdout)
+            # اسأل: اسم الجواب تعريف عادي، لا خطأ داخلي من المدقق
+            ask = os.path.join(tmp, "ask.rumh")
+            with open(ask, "w", encoding="utf-8") as fh:
+                fh.write("اسأل «ما اسمك؟» وضع الجواب في الاسم\n"
+                         "اطبع الاسم\n")
+            chk = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"),
+                 "check", ask],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=tmp,
+                timeout=300)
+            self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
+            self.assertIn("لا يوجد أي تحذير", chk.stdout)
+            with open(ask, "w", encoding="utf-8") as fh:
+                fh.write("اسأل عن عدد «كم عمرك؟» وضع الجواب في العمر\n"
+                         "اطبع «مرحباً»\n")
+            chk = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"),
+                 "check", ask],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=tmp,
+                timeout=300)
+            self.assertEqual(chk.returncode, 1, chk.stdout + chk.stderr)
+            self.assertIn("العمر", chk.stdout)
+            self.assertIn("غير مستعمل", chk.stdout)
 
 
 
@@ -5319,6 +5342,108 @@ class TestRelease20(unittest.TestCase):
         r = compile_and_run(
             source="ضع 1 في س\nنقطة توقف\nاطبع س\n")
         self.assertEqual(r.stdout, "1\n")
+
+
+    # -- مدخل ملف المبتدئ: BOM وترميز وملف مفقود ومجلد وlocale
+    def _cli(self, argv, env=None, timeout=300):
+        return subprocess.run(
+            argv, capture_output=True, text=True, encoding="utf-8",
+            errors="replace", env=env, timeout=timeout)
+
+    def test_bom_source_runs_in_every_layer(self):
+        # ملف محفوظ من محرر ويندوز بعلامة BOM في أوله برنامج صحيح
+        src = "\ufeffاطبع «سلام»\n"
+        r = compile_and_run(source=src)
+        self.assertEqual(r.stdout, "سلام\n", r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "برنامجي.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            interp = self._cli([sys.executable, os.path.join(
+                HERE, "..", "converter", "rumh_interpreter.py"), prog])
+            self.assertEqual(interp.stdout, "سلام\n", interp.stderr)
+            self.assertEqual(interp.returncode, 0, interp.stderr)
+            run = self._cli([sys.executable,
+                             os.path.join(HERE, "rumh.py"), "run", prog])
+            self.assertEqual(run.stdout, "سلام\n", run.stderr)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            check = self._cli([sys.executable,
+                               os.path.join(HERE, "rumh.py"), "check", prog])
+            self.assertEqual(check.returncode, 0, check.stderr)
+
+    def test_missing_directory_and_bad_encoding_arabic(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = os.path.join(tmp, "لا-يوجد.rumh")
+            bad = os.path.join(tmp, "bad.rumh")
+            with open(bad, "wb") as fh:
+                fh.write("اطبع «سلام»\n".encode("utf-16"))
+            rumh = [sys.executable, os.path.join(HERE, "rumh.py")]
+            cases = [
+                rumh + ["run", missing], rumh + ["build", missing],
+                rumh + ["check", missing], rumh + ["run", tmp],
+                rumh + ["build", tmp], rumh + ["check", tmp],
+                rumh + ["run", bad], rumh + ["build", bad],
+                [sys.executable, os.path.join(
+                    HERE, "..", "converter", "rumh_interpreter.py"), missing],
+                [sys.executable, os.path.join(
+                    HERE, "..", "converter", "rumh_interpreter.py"), tmp],
+                [sys.executable, os.path.join(
+                    HERE, "..", "converter", "rumh_interpreter.py"), bad],
+                [sys.executable, os.path.join(HERE, "rumhc.py"),
+                 missing, "-o", os.path.join(tmp, "x")],
+                [sys.executable, os.path.join(HERE, "rumhc.py"),
+                 tmp, "-o", os.path.join(tmp, "x")],
+                [sys.executable, os.path.join(HERE, "rumhc.py"),
+                 bad, "-o", os.path.join(tmp, "x")],
+            ]
+            for argv in cases:
+                r = self._cli(argv)
+                text = r.stdout + r.stderr
+                self.assertNotEqual(r.returncode, 0, (argv, text))
+                self.assertNotIn("Traceback", text, argv)
+                self.assertNotIn("Errno", text, argv)
+                self.assertNotIn("codec", text, argv)
+                self.assertNotIn("تنبيه: مترجم", text, argv)
+                self.assertTrue(
+                    any(w in text for w in
+                        ("غير موجود", "مجلد", "UTF-8", "لم أستطع")),
+                    (argv, text))
+
+    def test_c_locale_arabic_filename(self):
+        # LC_ALL=C بلا UTF-8: اسم ملف عربي وبرنامج عربي يشتغلان،
+        # ولا يتسرب Traceback من Python
+        env = dict(os.environ, LC_ALL="C", LANG="C",
+                   PYTHONUTF8="0", PYTHONCOERCECLOCALE="0")
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = os.path.join(tmp, "برنامجي.rumh")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write("اطبع «سلام بالعربية»\n")
+            rumh = [sys.executable, os.path.join(HERE, "rumh.py")]
+            for argv in (rumh + ["run", prog], rumh + ["check", prog],
+                         rumh + ["version"],
+                         [sys.executable, os.path.join(
+                             HERE, "..", "converter",
+                             "rumh_interpreter.py"), prog]):
+                r = self._cli(argv, env=env)
+                self.assertEqual(r.returncode, 0, (argv, r.stderr))
+                self.assertNotIn("Traceback", r.stdout + r.stderr, argv)
+            run = self._cli(rumh + ["run", prog], env=env)
+            self.assertIn("سلام بالعربية", run.stdout)
+
+    def test_read_file_bom_and_directory(self):
+        # «محتوى ملف» على ملف نصي بـBOM يرجع النص بلا العلامة،
+        # وعلى مجلد يخطئ بالعربية لا يرجع نصاً فارغاً بصمت
+        with tempfile.TemporaryDirectory() as tmp:
+            data = os.path.join(tmp, "بيانات.txt")
+            with open(data, "wb") as fh:
+                fh.write(b"\xef\xbb\xbf" + "أهلاً".encode("utf-8"))
+            src = f"اطبع محتوى ملف «{data}»\n"
+            r = compile_and_run(source=src)
+            self.assertEqual(r.stdout, "أهلاً\n", r.stderr)
+            src_dir = f"اطبع محتوى ملف «{tmp}»\n"
+            r2 = compile_and_run(source=src_dir)
+            self.assertNotEqual(r2.returncode, 0)
+            self.assertIn("مجلد", r2.stderr)
 
 
 if __name__ == "__main__":

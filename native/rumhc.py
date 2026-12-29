@@ -499,7 +499,7 @@ class Compiler:
                 f" Value _res{t}=rumh_list({line},0);"
                 f" int _ex{t}; Value _sv{t}=rumh_env_save(env,"
                 f"{cstr(a['name'])},&_ex{t});"
-                f" int _n{t}=_src{t}.type==13?0:rumh_len_int(_src{t},{line});"
+                f" int _n{t}=_src{t}.type==13?0:rumh_iter_len(_src{t},{line});"
                 f" int _i{t}=0; Value _gv{t}; const char* _cur{t}=0;"
                 f" while(1){{ int _has{t};"
                 f" if(_src{t}.type==13)"
@@ -864,7 +864,7 @@ class Compiler:
         if k == "repeat":
             self.counter += 1
             t = self.counter
-            lines = [f"{pad}{{ long long _n{t}=(long long)as_double({self.expr(a['count'])});",
+            lines = [f"{pad}{{ long long _n{t}=rumh_repeat_count({line},{self.expr(a['count'])});",
                      f"{pad}  for(long long _i{t}=0;_i{t}<_n{t};_i{t}++) {{"]
             lines.extend(self.block(a["body"], indent + 1))
             lines.append(f"{pad}  }} }}")
@@ -873,8 +873,8 @@ class Compiler:
             self.counter += 1
             t = self.counter
             lines = [
-                f"{pad}{{ double _s{t}=as_double({self.expr(a['start'])});"
-                f" double _e{t}=as_double({self.expr(a['end'])});"
+                f"{pad}{{ double _s{t}=rumh_loop_bound({line},{self.expr(a['start'])},1);"
+                f" double _e{t}=rumh_loop_bound({line},{self.expr(a['end'])},0);"
                 f" double _step{t}=_s{t}<=_e{t}?1:-1;",
                 f"{pad}  for(double _i{t}=_s{t};_step{t}>0?_i{t}<=_e{t}:_i{t}>=_e{t};_i{t}+=_step{t}) {{",
                 (f"{pad}    {self.slots[a['name']]}="
@@ -894,7 +894,7 @@ class Compiler:
                       f"env_set(env,{cstr(a['name'])},_gv{t});")
             lines = [
                 f"{pad}{{ Value _it{t}={self.expr(a['iterable'])};"
-                f" int _n{t}=_it{t}.type==13?0:rumh_len_int(_it{t},{line});"
+                f" int _n{t}=_it{t}.type==13?0:rumh_iter_len(_it{t},{line});"
                 f" int _i{t}=0; Value _gv{t}; const char* _cur{t}=0;",
                 f"{pad}  while(1) {{ int _has{t};"
                 f" if(_it{t}.type==13)"
@@ -1085,7 +1085,7 @@ class Compiler:
             return [f"{pad}rumh_send({line},{self.expr(a['value'])},"
                     f"{self.expr(a['url'])});"]
         if k == "sleep":
-            return [f"{pad}rumh_sleep({self.expr(a['value'])});"]
+            return [f"{pad}rumh_sleep({line},{self.expr(a['value'])});"]
         if k == "breakpoint":
             return [f"{pad}/* نقطة توقف: للمصحّح فقط */"]
         if k == "use_library":

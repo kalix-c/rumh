@@ -5955,10 +5955,47 @@ def _media_int(value, what):
     return int(value)
 
 
+def _type_name_ar(value):
+    # اسم نوع القيمة بالعربية لرسائل خطأ المبتدئ، مطابقاً للأصلي
+    if value is None:
+        return "لا شيء"
+    if isinstance(value, bool):
+        return "قيمة منطقية"
+    if isinstance(value, (int, float)):
+        return "عدد"
+    if isinstance(value, str):
+        return "نص"
+    if isinstance(value, list):
+        return "قائمة"
+    if isinstance(value, dict):
+        return "بطاقة"
+    if isinstance(value, RumhObject):
+        return "شيء من صنف"
+    if isinstance(value, RumhClass):
+        return "صنف"
+    if isinstance(value, RumhFunction):
+        return "دالة"
+    return "قيمة أخرى"
+
+
+def _args_phrase(n):
+    # عدد الوسائط بصيغة عربية صحيحة، فلا «1 وسائط» للمبتدئ
+    if n == 0:
+        return "لا شيء"
+    if n == 1:
+        return "وسيطاً واحداً"
+    if n == 2:
+        return "وسيطين"
+    if n <= 10:
+        return f"{n} وسائط"
+    return f"{n} وسيطاً"
+
+
 def _media_need(args, count, usage):
     if len(args) != count:
         raise _RumhLibError(
-            f"هذه الدالة تستقبل {count} وسائط وأنت أعطيتها {len(args)}. "
+            f"هذه الدالة تستقبل {_args_phrase(count)}، "
+            f"وقد أعطيتها {_args_phrase(len(args))}. "
             f"اكتب مثل: {usage}")
 
 
@@ -7260,7 +7297,19 @@ class Interpreter:
                         self.exec_block(body, env)
                         break
             elif kind == "repeat":
-                count = int(self.evaluate(a["count"], env))
+                # عدد المرات عدد حتماً: غير العدد كان يعطي
+                # رسالة مضيف عامة هنا ويعلّق الأصلي، والقيمة
+                # المنطقية تمرّ 1 صامتة. الرسالة تسمّي نوع
+                # ما أُعطي، مطابقة للأصلي
+                given = self.evaluate(a["count"], env)
+                if isinstance(given, bool) or not isinstance(
+                        given, (int, float)):
+                    raise RumhRuntimeError(
+                        nd.line,
+                        "عدد مرات التكرار يجب أن يكون عدداً، لكن "
+                        f"الذي أعطيته {_type_name_ar(given)}.",
+                        nd.raw)
+                count = int(given)
                 for _ in range(count):
                     self._tick(nd)
                     try:
@@ -7270,8 +7319,23 @@ class Interpreter:
                     except _Break:
                         break
             elif kind == "for_range":
-                start = self.evaluate(a["start"], env)
-                end = self.evaluate(a["end"], env)
+                # حدّا التكرار عددان حتماً: غير العدد كان يعطي
+                # رسالة مضيف عامة هنا ويعلّق الأصلي، والقيمة
+                # المنطقية تمرّ 1 صامتة. الرسالة تسمّي الحد
+                # ونوع ما أُعطي، مطابقة للأصلي
+                def loop_bound(value, which):
+                    if isinstance(value, bool) or not isinstance(
+                            value, (int, float)):
+                        raise RumhRuntimeError(
+                            nd.line,
+                            "حدّا التكرار يحتاجان إلى عددين، لكن "
+                            f"حد {which} الذي أعطيته "
+                            f"{_type_name_ar(value)}.", nd.raw)
+                    return value
+                start = loop_bound(
+                    self.evaluate(a["start"], env), "البداية")
+                end = loop_bound(
+                    self.evaluate(a["end"], env), "النهاية")
                 step = 1 if end >= start else -1
                 value = start
                 while (value <= end) if step > 0 else (value >= end):
@@ -7428,7 +7492,19 @@ class Interpreter:
                     )
                 env.define(a["name"], libs[a["name"]])
             elif kind == "sleep":
-                time.sleep(float(self.evaluate(a["value"], env)))
+                # مدة الانتظار عدد حتماً: غير العدد كان يعطي
+                # رسالة مضيف عامة هنا ويُتجاهل صامتاً في
+                # الأصلي، والقيمة المنطقية تنتظر ثانية.
+                # الرسالة تسمّي نوع ما أُعطي، مطابقة للأصلي
+                given = self.evaluate(a["value"], env)
+                if isinstance(given, bool) or not isinstance(
+                        given, (int, float)):
+                    raise RumhRuntimeError(
+                        nd.line,
+                        "مدة الانتظار يجب أن تكون عدداً من "
+                        "الثواني، لكن الذي أعطيته "
+                        f"{_type_name_ar(given)}.", nd.raw)
+                time.sleep(float(given))
             elif kind == "send":
                 data = str(self.evaluate(a["value"], env)).encode("utf-8")
                 url = self.evaluate(a["url"], env)
@@ -7672,13 +7748,58 @@ class Interpreter:
             raise RumhRuntimeError(
                 nd.line, "انتهت الأجوبة ولم يبقَ أي جواب.", nd.raw)
 
+    def _builtin_value(self, nd, name, value):
+        """المدمجات (طول/مجموع/...) برسائل نوع عربية تسمّي ما
+        أعطاه المبتدئ، مطابقة للأصلي، بدل خطأ مضيف عام."""
+        def need(need_text, got=value):
+            raise RumhRuntimeError(
+                nd.line,
+                f"{need_text}، لكن القيمة التي أعطيتها "
+                f"{_type_name_ar(got)}.", nd.raw)
+        if name == "len":
+            if isinstance(value, (str, list, dict)) or \
+                    isinstance(value, RumhObject):
+                return len(value.fields if isinstance(
+                    value, RumhObject) else value)
+            need("«طول» يحتاج إلى نص أو قائمة أو بطاقة")
+        if name == "sum":
+            if not isinstance(value, list):
+                need("«مجموع» يحتاج إلى قائمة أعداد")
+            for item in value:
+                if isinstance(item, bool) or not isinstance(
+                        item, (int, float)):
+                    raise RumhRuntimeError(
+                        nd.line,
+                        "«مجموع» يحتاج إلى أعداد، لكن أحد عناصرها "
+                        f"{_type_name_ar(item)}.", nd.raw)
+            return sum(value)
+        if name in ("max", "min"):
+            label = "الأكبر" if name == "max" else "الأصغر"
+            if not isinstance(value, list):
+                need(f"«{label}» يحتاج إلى قائمة غير فارغة")
+            if not value:
+                raise RumhRuntimeError(
+                    nd.line,
+                    "القائمة فارغة، فلا أكبر ولا أصغر فيها بعد.",
+                    nd.raw)
+            return max(value) if name == "max" else min(value)
+        if name in ("round", "abs"):
+            label = "تقريب" if name == "round" else "مطلق"
+            if isinstance(value, bool) or not isinstance(
+                    value, (int, float)):
+                need(f"«{label}» يحتاج إلى عدد")
+            return round(value) if name == "round" else abs(value)
+        raise RumhRuntimeError(nd.line, "دالة مدمجة مجهولة.", nd.raw)
+
     def _iterate(self, nd, value):
         if isinstance(value, (list, str)):
             return list(value)
         if isinstance(value, dict):
             return list(value.keys())
         raise RumhRuntimeError(
-            nd.line, "هذه القيمة لا يمكن التكرار عليها بـ«لكل».", nd.raw)
+            nd.line,
+            "«لكل» تحتاج إلى قائمة أو نص أو بطاقة، لكن القيمة "
+            f"التي أعطيتها {_type_name_ar(value)}.", nd.raw)
 
     def _iterate_items(self, nd, value):
         """عناصر «لكل»/قائمة مولدة: المولد يُستهلك كسولاً قيمة قيمة،
@@ -8053,7 +8174,9 @@ class Interpreter:
                 if isinstance(obj, RumhObject):
                     return list(obj.fields.keys())
                 raise RumhRuntimeError(
-                    nd.line, "«مفاتيح» تحتاج بطاقة.", nd.raw)
+                    nd.line,
+                    "«مفاتيح» تحتاج إلى بطاقة، لكن القيمة التي "
+                    f"أعطيتها {_type_name_ar(obj)}.", nd.raw)
             if kind == "binop":
                 left = self.evaluate(a["left"], env)
                 right = self.evaluate(a["right"], env)
@@ -8067,9 +8190,12 @@ class Interpreter:
                         and not isinstance(left, bool)
                         and isinstance(right, (int, float))
                         and not isinstance(right, bool)):
+                    bad = left if isinstance(left, bool) or not \
+                        isinstance(left, (int, float)) else right
                     raise RumhRuntimeError(
                         nd.line,
-                        "العملية تحتاج أعداداً. إذا أردت وصل نصاً "
+                        "العملية تحتاج إلى أعداد، لكن أحد طرفيها "
+                        f"{_type_name_ar(bad)}. إذا أردت أن تصل نصاً "
                         "استعمل «زائد» مع نص في أحد الطرفين.",
                         nd.raw)
                 if op == "+":
@@ -8084,7 +8210,14 @@ class Interpreter:
                     return left % right
                 return left ** right
             if kind == "neg":
-                return -self.evaluate(a["value"], env)
+                value = self.evaluate(a["value"], env)
+                if isinstance(value, bool) or not isinstance(
+                        value, (int, float)):
+                    raise RumhRuntimeError(
+                        nd.line,
+                        "«ناقص» يحتاج إلى عدد، لكن القيمة التي "
+                        f"أعطيتها {_type_name_ar(value)}.", nd.raw)
+                return -value
             if kind == "not":
                 return not truthy(self.evaluate(a["value"], env))
             if kind == "and":
@@ -8103,8 +8236,9 @@ class Interpreter:
                         or isinstance(right, (list, dict))):
                     raise RumhRuntimeError(
                         nd.line,
-                        "لا يمكن مقارنة هذه الأنواع. قارن عدداً بعدد "
-                        "أو نصاً بنص.",
+                        f"لا يمكن مقارنة «{_type_name_ar(left)}» "
+                        f"بـ«{_type_name_ar(right)}». قارن عدداً "
+                        "بعدد أو نصاً بنص.",
                         nd.raw)
                 if op == "==":
                     return left == right
@@ -8128,12 +8262,17 @@ class Interpreter:
                 if a["name"] == "raise":
                     raise RumhRuntimeError(
                         nd.line, format_value(value), nd.raw)
-                fn = {"len": len, "sum": sum, "max": max,
-                      "min": min, "round": round, "abs": abs}[a["name"]]
-                return fn(value)
+                return self._builtin_value(nd, a["name"], value)
             if kind == "index":
                 container = self.evaluate(a["container"], env)
-                index = int(self.evaluate(a["index"], env))
+                raw_index = self.evaluate(a["index"], env)
+                if isinstance(raw_index, bool) or not isinstance(
+                        raw_index, (int, float)):
+                    raise RumhRuntimeError(
+                        nd.line,
+                        "رقم العنصر يجب أن يكون عدداً، لكن الذي "
+                        f"أعطيته {_type_name_ar(raw_index)}.", nd.raw)
+                index = int(raw_index)
                 if index < 1:
                     raise RumhRuntimeError(
                         nd.line,
@@ -8156,6 +8295,12 @@ class Interpreter:
                                f"{len(container)}. الترقيم يبدأ من 1، "
                                f"فآخر حرف فيه هو {len(container)}.")
                     raise RumhRuntimeError(nd.line, msg, nd.raw)
+                if not isinstance(container, (list, str)):
+                    raise RumhRuntimeError(
+                        nd.line,
+                        "العنصر المرقم يحتاج إلى قائمة أو نص، لكن "
+                        "القيمة التي أعطيتها "
+                        f"{_type_name_ar(container)}.", nd.raw)
                 return container[index - 1]
             if kind == "has_field":
                 obj = self._obj_value(nd, env, a["obj"])
@@ -8188,7 +8333,25 @@ class Interpreter:
             if kind == "choice":
                 return random.choice(self.evaluate(a["value"], env))
             if kind == "sqrt":
-                return math.sqrt(self.evaluate(a["value"], env))
+                # رسالة محددة تسمّي القيمة أو النوع، مطابقة
+                # للأصلي، بدل خطأ مضيف عام («قيمة لا تصلح
+                # هنا» للسالب و«خلطت بين أنواع» لغير العدد)
+                value = self.evaluate(a["value"], env)
+                if isinstance(value, bool) or not isinstance(
+                        value, (int, float)):
+                    raise RumhRuntimeError(
+                        nd.line,
+                        "«الجذر التربيعي» يحتاج إلى عدد غير "
+                        "سالب، لكن القيمة التي أعطيتها "
+                        f"{_type_name_ar(value)}.", nd.raw)
+                if value < 0:
+                    raise RumhRuntimeError(
+                        nd.line,
+                        "«الجذر التربيعي» يحتاج إلى عدد غير "
+                        "سالب، لكن الذي أعطيته "
+                        f"{format_value(value)}، وهو سالب.",
+                        nd.raw)
+                return math.sqrt(value)
             if kind == "split":
                 # قسّم 1000 على 3 قسمة عددية، وقسّم النص على
                 # «-» تقسيم نص؛ الخلط خطأ عربي واضح لا صامت
@@ -9075,8 +9238,9 @@ class Interpreter:
             if len(args) != len(fn.params):
                 raise RumhRuntimeError(
                     nd.line,
-                    f"الدالة «{name}» تستقبل {len(fn.params)} وسائط، "
-                    f"وأنت أعطيتها {len(args)}.",
+                    f"الدالة «{name}» تستقبل "
+                    f"{_args_phrase(len(fn.params))}، "
+                    f"وقد أعطيتها {_args_phrase(len(args))}.",
                     nd.raw)
             if fn.generator and not _in_generator:
                 return self._gen_start(nd, fn, args, name)

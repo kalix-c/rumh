@@ -14,7 +14,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 EXAMPLES = os.path.join(HERE, "..", "converter", "examples")
 
 
-def compile_and_run(source=None, example=None, stdin="", cwd=None, env=None):
+def compile_and_run(source=None, example=None, stdin="", cwd=None, env=None,
+                    timeout=None):
     with tempfile.TemporaryDirectory() as tmp:
         src = os.path.join(tmp, "prog.rumh")
         if example:
@@ -33,7 +34,7 @@ def compile_and_run(source=None, example=None, stdin="", cwd=None, env=None):
             [exe], input=stdin, capture_output=True, text=True, encoding="utf-8", errors="replace",
             env=env if env is not None else
             {"SDL_VIDEODRIVER": "dummy", "SDL_AUDIODRIVER": "dummy"},
-            cwd=cwd or tmp)
+            cwd=cwd or tmp, timeout=timeout)
         return run
 
 
@@ -193,6 +194,269 @@ class TestNative(unittest.TestCase):
                     self.assertIn(needle, stderr)
                 if not suggests:
                     self.assertNotIn("هل تقصد", stderr)
+
+    def test_wrong_arg_count_error_details(self):
+        # خطأ عدد الوسائط يقول المتوقع والمرسل بصيغة عربية
+        # صحيحة العدد (وسيطاً واحداً/وسيطين/لا شيء)، موحداً
+        # بين الأصلي والمفسّر، ومنه دالة داخل بطاقة
+        cases = [
+            ("دالة ضعف تأخذ س\nأرجع س\nنهاية الدالة\n"
+             "اطبع ضعف عند 1 و 2\n",
+             ("الدالة «ضعف» تستقبل وسيطاً واحداً",
+              "وقد أعطيتها وسيطين")),
+            ("دالة جمع تأخذ الأول و الثاني\nأرجع الأول\n"
+             "نهاية الدالة\nاطبع جمع عند\n",
+             ("الدالة «جمع» تستقبل وسيطين",
+              "وقد أعطيتها لا شيء")),
+            ("دالة ضعف تأخذ س\nأرجع س\nنهاية الدالة\n"
+             "ضع بطاقة فيها الحساب ضعف في الأداة\n"
+             "اطبع الحساب من الأداة عند 1 و 2\n",
+             ("الدالة «الحساب» تستقبل وسيطاً واحداً",
+              "وقد أعطيتها وسيطين")),
+        ]
+        for source, needles in cases:
+            outputs = []
+            r = compile_and_run(source=source)
+            self.assertNotEqual(r.returncode, 0, r.stdout)
+            outputs.append(r.stderr)
+            with tempfile.TemporaryDirectory() as tmp:
+                src = os.path.join(tmp, "prog.rumh")
+                with open(src, "w", encoding="utf-8") as fh:
+                    fh.write(source)
+                r = subprocess.run(
+                    [sys.executable,
+                     os.path.join(HERE, "..", "converter",
+                                  "rumh_interpreter.py"), src],
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=120)
+            self.assertNotEqual(r.returncode, 0, r.stdout)
+            outputs.append(r.stderr)
+            for stderr in outputs:
+                for needle in needles:
+                    self.assertIn(needle, stderr)
+                self.assertNotIn("عدد الوسائط غير صحيح", stderr)
+
+    def test_type_error_names_given_type(self):
+        # خطأ النوع يقول للمبتدئ ماذا أعطى فعلاً (نص/عدد/قائمة)
+        # لا المطلوب وحده، موحداً بين الأصلي والمفسّر، وبلا
+        # رسالة عامة «خلطت بين أنواع» من خطأ المضيف
+        cases = [
+            ("اطبع «سارة» مضروب في 2\n",
+             ("العملية تحتاج إلى أعداد", "أحد طرفيها نص")),
+            ("إذا 5 أكبر من «سارة» إذن\nاطبع 1\nنهاية الشرط\n",
+             ("لا يمكن مقارنة «عدد» بـ«نص»",)),
+            ("اطبع طول 5\n",
+             ("«طول» يحتاج إلى نص أو قائمة أو بطاقة",
+              "القيمة التي أعطيتها عدد")),
+            ("ضع قائمة فيها «أ» ثم «ب» في الحروف\n"
+             "اطبع مجموع الحروف\n",
+             ("«مجموع» يحتاج إلى أعداد", "أحد عناصرها نص")),
+            ("اطبع العنصر «الأول» من «سارة»\n",
+             ("رقم العنصر يجب أن يكون عدداً", "الذي أعطيته نص")),
+            ("لكل عدد في 5\nاطبع عدد\nنهاية التكرار\n",
+             ("«لكل» تحتاج إلى قائمة أو نص أو بطاقة",
+              "القيمة التي أعطيتها عدد")),
+        ]
+        for source, needles in cases:
+            outputs = []
+            r = compile_and_run(source=source)
+            self.assertNotEqual(r.returncode, 0, r.stdout)
+            outputs.append(r.stderr)
+            with tempfile.TemporaryDirectory() as tmp:
+                src = os.path.join(tmp, "prog.rumh")
+                with open(src, "w", encoding="utf-8") as fh:
+                    fh.write(source)
+                r = subprocess.run(
+                    [sys.executable,
+                     os.path.join(HERE, "..", "converter",
+                                  "rumh_interpreter.py"), src],
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=120)
+            self.assertNotEqual(r.returncode, 0, r.stdout)
+            outputs.append(r.stderr)
+            for stderr in outputs:
+                for needle in needles:
+                    self.assertIn(needle, stderr)
+                self.assertNotIn("خلطت بين أنواع", stderr)
+
+    def test_sqrt_error_names_value_and_type(self):
+        # جذر عدد سالب أو غير عدد: رسالة محددة تسمّي القيمة
+        # أو النوع المعطى، موحدة بين الأصلي والمفسّر، وبلا
+        # رسالتي المضيف العامتين «قيمة لا تصلح هنا» و«خلطت
+        # بين أنواع» اللتين كانتا تصلان المبتدئ من المفسّر
+        cases = [
+            ("اطبع الجذر التربيعي لـ -4\n",
+             ("«الجذر التربيعي» يحتاج إلى عدد غير سالب",
+              "الذي أعطيته -4، وهو سالب")),
+            ("اطبع الجذر التربيعي لـ «سارة»\n",
+             ("«الجذر التربيعي» يحتاج إلى عدد غير سالب",
+              "القيمة التي أعطيتها نص")),
+            ("اطبع الجذر التربيعي لـ صحيح\n",
+             ("«الجذر التربيعي» يحتاج إلى عدد غير سالب",
+              "القيمة التي أعطيتها قيمة منطقية")),
+        ]
+        for source, needles in cases:
+            outputs = []
+            r = compile_and_run(source=source)
+            self.assertNotEqual(r.returncode, 0, r.stdout)
+            outputs.append(r.stderr)
+            with tempfile.TemporaryDirectory() as tmp:
+                src = os.path.join(tmp, "prog.rumh")
+                with open(src, "w", encoding="utf-8") as fh:
+                    fh.write(source)
+                r = subprocess.run(
+                    [sys.executable,
+                     os.path.join(HERE, "..", "converter",
+                                  "rumh_interpreter.py"), src],
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=120)
+            self.assertNotEqual(r.returncode, 0, r.stdout)
+            outputs.append(r.stderr)
+            for stderr in outputs:
+                for needle in needles:
+                    self.assertIn(needle, stderr)
+                self.assertNotIn("قيمة لا تصلح هنا", stderr)
+                self.assertNotIn("خلطت بين أنواع", stderr)
+
+    def test_loop_bounds_must_be_numbers_no_hang(self):
+        # حدّا «لكل س من … إلى …» غير العددين كانا يعلّقان
+        # الأصلي: as_double يقرأ مؤشر النص/القائمة عدداً
+        # ضخماً فلا تنتهي الحلقة، والمفسّر يعطي رسالة عامة،
+        # والقيمة المنطقية تمرّ صامتة 1. الآن خطأ عربي محدد
+        # يسمّي الحد ونوع ما أُعطي، موحداً بين الطبقتين.
+        # مهلة التشغيل صريحة حتى يفشل الاختبار بدل أن
+        # يعلّق المجموعة إن رجع التعليق
+        cases = [
+            ("لكل س من «أ» إلى 5\nاطبع س\nنهاية التكرار\n",
+             ("حدّا التكرار يحتاجان إلى عددين",
+              "حد البداية الذي أعطيته نص")),
+            ("لكل س من 1 إلى «خمسة»\nاطبع س\nنهاية التكرار\n",
+             ("حدّا التكرار يحتاجان إلى عددين",
+              "حد النهاية الذي أعطيته نص")),
+            ("ضع قائمة فيها 1 ثم 2 في الأعداد\n"
+             "لكل س من الأعداد إلى 5\nاطبع س\nنهاية التكرار\n",
+             ("حدّا التكرار يحتاجان إلى عددين",
+              "حد البداية الذي أعطيته قائمة")),
+            ("لكل س من صحيح إلى 3\nاطبع س\nنهاية التكرار\n",
+             ("حدّا التكرار يحتاجان إلى عددين",
+              "حد البداية الذي أعطيته قيمة منطقية")),
+            ("لكل س من 1 إلى صحيح\nاطبع س\nنهاية التكرار\n",
+             ("حدّا التكرار يحتاجان إلى عددين",
+              "حد النهاية الذي أعطيته قيمة منطقية")),
+        ]
+        for source, needles in cases:
+            outputs = []
+            try:
+                r = compile_and_run(source=source, timeout=10)
+            except subprocess.TimeoutExpired:
+                self.fail("علّق الأصلي على حد تكرار غير عددي: "
+                          + source.splitlines()[0])
+            self.assertNotEqual(r.returncode, 0, r.stdout)
+            outputs.append(r.stderr)
+            with tempfile.TemporaryDirectory() as tmp:
+                src = os.path.join(tmp, "prog.rumh")
+                with open(src, "w", encoding="utf-8") as fh:
+                    fh.write(source)
+                try:
+                    r = subprocess.run(
+                        [sys.executable,
+                         os.path.join(HERE, "..", "converter",
+                                      "rumh_interpreter.py"), src],
+                        capture_output=True, text=True,
+                        encoding="utf-8", errors="replace",
+                        timeout=10)
+                except subprocess.TimeoutExpired:
+                    self.fail("علّق المفسّر على حد تكرار غير عددي: "
+                              + source.splitlines()[0])
+            self.assertNotEqual(r.returncode, 0, r.stdout)
+            outputs.append(r.stderr)
+            for stderr in outputs:
+                for needle in needles:
+                    self.assertIn(needle, stderr)
+                self.assertNotIn("خلطت بين أنواع", stderr)
+
+    def test_repeat_count_and_sleep_must_be_numbers_no_hang(self):
+        # عائلة أخيرة من سبب حدّي التكرار نفسه: عدد يُمرَّر
+        # بلا فحص نوع. «كرر … مرات» بعدد نصي أو قائمة كان
+        # يعلّق الأصلي (as_double يقرأ المؤشر عدداً ضخماً)
+        # ويعطي المفسّر رسالة مضيف عامة، و«انتظر … ثواني»
+        # بغير عدد كان يُتجاهل صامتاً في الأصلي وبرسالة
+        # عامة في المفسّر، والقيمة المنطقية تمرّ 1 في
+        # العائلتين والطبقتين. الآن خطأ عربي محدد موحّد
+        # يسمّي نوع ما أُعطي، ومهلة صريحة لكل تشغيل حتى
+        # يفشل الاختبار بدل أن يعلّق المجموعة إن رجع التعليق
+        cases = [
+            ("كرر «ثلاث» مرات\nاطبع «أ»\nنهاية التكرار\n",
+             ("عدد مرات التكرار يجب أن يكون عدداً",
+              "الذي أعطيته نص")),
+            ("ضع قائمة فيها 1 ثم 2 في الأعداد\n"
+             "كرر الأعداد مرات\nاطبع «أ»\nنهاية التكرار\n",
+             ("عدد مرات التكرار يجب أن يكون عدداً",
+              "الذي أعطيته قائمة")),
+            ("كرر صحيح مرات\nاطبع «أ»\nنهاية التكرار\n",
+             ("عدد مرات التكرار يجب أن يكون عدداً",
+              "الذي أعطيته قيمة منطقية")),
+            ("انتظر «أ» ثواني\nاطبع «انتهى»\n",
+             ("مدة الانتظار يجب أن تكون عدداً من الثواني",
+              "الذي أعطيته نص")),
+            ("ضع قائمة فيها 1 في الأعداد\n"
+             "انتظر الأعداد ثواني\nاطبع «انتهى»\n",
+             ("مدة الانتظار يجب أن تكون عدداً من الثواني",
+              "الذي أعطيته قائمة")),
+            ("انتظر صحيح ثواني\nاطبع «انتهى»\n",
+             ("مدة الانتظار يجب أن تكون عدداً من الثواني",
+              "الذي أعطيته قيمة منطقية")),
+        ]
+        for source, needles in cases:
+            outputs = []
+            try:
+                r = compile_and_run(source=source, timeout=10)
+            except subprocess.TimeoutExpired:
+                self.fail("علّق الأصلي على عدد غير عددي: "
+                          + source.splitlines()[0])
+            self.assertNotEqual(r.returncode, 0, r.stdout)
+            outputs.append(r.stderr)
+            with tempfile.TemporaryDirectory() as tmp:
+                src = os.path.join(tmp, "prog.rumh")
+                with open(src, "w", encoding="utf-8") as fh:
+                    fh.write(source)
+                try:
+                    r = subprocess.run(
+                        [sys.executable,
+                         os.path.join(HERE, "..", "converter",
+                                      "rumh_interpreter.py"), src],
+                        capture_output=True, text=True,
+                        encoding="utf-8", errors="replace",
+                        timeout=10)
+                except subprocess.TimeoutExpired:
+                    self.fail("علّق المفسّر على عدد غير عددي: "
+                              + source.splitlines()[0])
+            self.assertNotEqual(r.returncode, 0, r.stdout)
+            outputs.append(r.stderr)
+            for stderr in outputs:
+                for needle in needles:
+                    self.assertIn(needle, stderr)
+                self.assertNotIn("قيمة لا تصلح هنا", stderr)
+                self.assertNotIn("خلطت بين أنواع", stderr)
+        # العدد الصحيح ما زال يعمل في العائلتين والطبقتين،
+        # والانتظار قصير (0.1 ثانية) فلا يطيل الاختبار
+        valid = ("كرر 3 مرات\nاطبع «أ»\nنهاية التكرار\n"
+                 "انتظر 0.1 ثواني\nاطبع «انتهى»\n")
+        r = compile_and_run(source=valid, timeout=10)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, "أ\nأ\nأ\nانتهى\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "prog.rumh")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write(valid)
+            r = subprocess.run(
+                [sys.executable,
+                 os.path.join(HERE, "..", "converter",
+                              "rumh_interpreter.py"), src],
+                capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=10)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, "أ\nأ\nأ\nانتهى\n")
 
     def test_closure_counter_factory(self):
         src = (

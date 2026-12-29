@@ -775,6 +775,29 @@ static void rumh_error(int line, const char* msg){
     fprintf(stderr,"خطأ في السطر %d: %s\n",line,msg);
     exit(1);
 }
+/* اسم نوع القيمة بالعربية لرسائل خطأ المبتدئ: الخطأ يقول ماذا
+   أعطى فعلاً لا المطلوب وحده. */
+static const char* rumh_type_name_ar(Value v){
+    switch(v.type){
+    case 0: return "لا شيء";
+    case 1: return "قيمة منطقية";
+    case 2: case 3: return "عدد";
+    case 4: case 11: return "نص";
+    case 5: return "قائمة";
+    case 6: return "بطاقة";
+    case 7: return "شيء من صنف";
+    case 8: return "صنف";
+    case 9: return "دالة";
+    case 12: return "مهمة";
+    case 13: return "مولد";
+    default: return "قيمة أخرى"; }
+}
+static void rumh_need_error(int line,const char* need,Value got){
+    char buf[512];
+    snprintf(buf,sizeof buf,"%s، لكن القيمة التي أعطيتها %s.",
+             need,rumh_type_name_ar(got));
+    rumh_error(line,buf);
+}
 static void try_push(jmp_buf* jb){ if(try_depth<256) try_stack[try_depth++]=jb; }
 static void try_pop(void){ if(try_depth>0) try_depth--; }
 static void try_pop_n(int n){ while(n-->0) try_pop(); }
@@ -1044,6 +1067,34 @@ static int truthy(Value v){
 }
 static int is_num(Value v){ return v.type==2||v.type==3||v.type==1; }
 static double as_double(Value v){ return v.type==3?v.d:(double)v.i; }
+/* حدّا «لكل س من … إلى …»: بلا فحص يقرأ as_double مؤشر
+   النص/القائمة عدداً ضخماً من الاتحاد فلا تنتهي الحلقة
+   أبداً (تعليق)، والقيمة المنطقية تمرّ 1 صامتة. الفحص
+   هنا يسمّي الحد ونوع ما أُعطي، مطابقاً للمفسّر. */
+static double rumh_loop_bound(int line,Value v,int is_start){
+    if(v.type==1||!is_num(v)){ /* type 1 قيمة منطقية، ليست عدداً هنا */
+        char buf[512];
+        snprintf(buf,sizeof buf,
+            "حدّا التكرار يحتاجان إلى عددين، لكن حد %s الذي أعطيته %s.",
+            is_start?"البداية":"النهاية",rumh_type_name_ar(v));
+        rumh_error(line,buf);
+    }
+    return as_double(v);
+}
+/* عدد مرات «كرر … مرات»: نفس سبب حدّي التكرار، بلا فحص
+   يقرأ as_double مؤشر النص/القائمة عدداً ضخماً فلا تنتهي
+   الحلقة، والقيمة المنطقية تمرّ 1 صامتة. الفحص يسمّي
+   نوع ما أُعطي، مطابقاً للمفسّر. */
+static long long rumh_repeat_count(int line,Value v){
+    if(v.type==1||!is_num(v)){ /* type 1 قيمة منطقية، ليست عدداً هنا */
+        char buf[512];
+        snprintf(buf,sizeof buf,
+            "عدد مرات التكرار يجب أن يكون عدداً، لكن الذي أعطيته %s.",
+            rumh_type_name_ar(v));
+        rumh_error(line,buf);
+    }
+    return (long long)as_double(v);
+}
 
 static void format_value(Value v,char* buf,size_t n,int inner);
 static void format_inner(Value v,char* buf,size_t n){
@@ -1181,7 +1232,7 @@ static int values_equal(Value a,Value b){
 static int value_cmp(Value a,Value b,int line){
     if(is_num(a)&&is_num(b)){ double x=as_double(a),y=as_double(b); return x<y?-1:x>y?1:0; }
     if(is_str(a)&&is_str(b)) return strcmp(str_cstr(a),str_cstr(b));
-    rumh_error(line,"لا يمكن مقارنة هذه الأنواع. قارن عدداً بعدد أو نصاً بنص."); return 0;
+    { char buf[256]; snprintf(buf,sizeof buf,"لا يمكن مقارنة «%s» بـ«%s». قارن عدداً بعدد أو نصاً بنص.",rumh_type_name_ar(a),rumh_type_name_ar(b)); rumh_error(line,buf); } return 0;
 }
 /* هروب HTML لأجزاء «صفحة»: قيمة من مستخدم لا تُحقن وسماً (XSS) */
 static Value rumh_html_escape(Value v){
@@ -1224,7 +1275,7 @@ static Value rumh_binop(int line,const char* op,Value a,Value b){
         for(int i=0;i<b.list->len;i++){ if(r.list->len>=r.list->cap){r.list->cap=r.list->cap?r.list->cap*2:8;r.list->items=realloc(r.list->items,r.list->cap*sizeof(Value));} r.list->items[r.list->len++]=b.list->items[i]; }
         return r;
     }
-    if(!is_num(a)||!is_num(b)) rumh_error(line,"العملية تحتاج إلى أعداد. إذا أردت أن تصل نصاً استعمل «زائد» مع نص في أحد الطرفين.");
+    if(!is_num(a)||!is_num(b)){ char buf[384]; snprintf(buf,sizeof buf,"العملية تحتاج إلى أعداد، لكن أحد طرفيها %s. إذا أردت أن تصل نصاً استعمل «زائد» مع نص في أحد الطرفين.",rumh_type_name_ar(!is_num(a)?a:b)); rumh_error(line,buf); }
     double x=as_double(a),y=as_double(b);
     int both_int=(a.type!=3&&b.type!=3);
     if(!strcmp(op,"+")) return both_int?v_int(a.i+b.i):v_double(x+y);
@@ -1268,7 +1319,7 @@ static Value rumh_compare(int line,const char* op,Value a,Value b){
     return v_bool(0);
 }
 static Value rumh_neg(int line,Value a){
-    if(!is_num(a))rumh_error(line,"الناقص يحتاج إلى عدد.");
+    if(!is_num(a))rumh_need_error(line,"«ناقص» يحتاج إلى عدد",a);
     return a.type==3?v_double(-a.d):v_int(-a.i);
 }
 static int utf8_len(const char* s){ int n=0; for(const unsigned char* p=(const unsigned char*)s;*p;p++) if((*p&0xC0)!=0x80)n++; return n; }
@@ -1284,24 +1335,33 @@ static int rumh_len_int(Value v,int line){
     if(is_str(v))return (int)str_cp(v);
     if(v.type==5)return v.list->len;
     if(v.type==6||v.type==7)return v.map->len;
-    rumh_error(line,"هذه القيمة ليس لها طول."); return 0;
+    rumh_need_error(line,"«طول» يحتاج إلى نص أو قائمة أو بطاقة",v); return 0;
+}
+/* طول ما يُكرَّر عليه بـ«لكل»: نفس حساب الطول لكن رسالة الخطأ
+   باسم «لكل» لا «طول» حتى لا يلتبس على المبتدئ مصدرها. */
+static int rumh_iter_len(Value v,int line){
+    if(is_str(v))return (int)str_cp(v);
+    if(v.type==5)return v.list->len;
+    if(v.type==6||v.type==7)return v.map->len;
+    rumh_need_error(line,"«لكل» تحتاج إلى قائمة أو نص أو بطاقة",v);
+    return 0;
 }
 static Value rumh_builtin(int line,const char* name,Value v){
     if(!strcmp(name,"len")) return v_int(rumh_len_int(v,line));
-    if(!strcmp(name,"sum")){ if(v.type!=5)rumh_error(line,"مجموع يحتاج إلى قائمة.");
+    if(!strcmp(name,"sum")){ if(v.type!=5)rumh_need_error(line,"«مجموع» يحتاج إلى قائمة أعداد",v);
         double s=0; int allint=1;
-        for(int i=0;i<v.list->len;i++){ if(!is_num(v.list->items[i]))rumh_error(line,"مجموع يحتاج إلى أعداد.");
+        for(int i=0;i<v.list->len;i++){ if(!is_num(v.list->items[i])){ char buf[256]; snprintf(buf,sizeof buf,"«مجموع» يحتاج إلى أعداد، لكن أحد عناصرها %s.",rumh_type_name_ar(v.list->items[i])); rumh_error(line,buf); }
             if(v.list->items[i].type==3)allint=0; s+=as_double(v.list->items[i]); }
         return allint?v_int((long long)s):v_double(s); }
     if(!strcmp(name,"max")||!strcmp(name,"min")){
-        if(v.type!=5||v.list->len==0)rumh_error(line,"يجب أن تكون قائمة غير فارغة.");
+        if(v.type!=5)rumh_need_error(line,!strcmp(name,"max")?"«الأكبر» يحتاج إلى قائمة غير فارغة":"«الأصغر» يحتاج إلى قائمة غير فارغة",v); if(v.list->len==0)rumh_error(line,"القائمة فارغة، فلا أكبر ولا أصغر فيها بعد.");
         Value best=v.list->items[0];
         for(int i=1;i<v.list->len;i++){ int c=value_cmp(v.list->items[i],best,line);
             if((!strcmp(name,"max")&&c>0)||(!strcmp(name,"min")&&c<0))best=v.list->items[i]; }
         return best; }
-    if(!strcmp(name,"round")){ if(!is_num(v))rumh_error(line,"تقريب يحتاج إلى عدد.");
+    if(!strcmp(name,"round")){ if(!is_num(v))rumh_need_error(line,"«تقريب» يحتاج إلى عدد",v);
         return v_int((long long)llround(as_double(v))); }
-    if(!strcmp(name,"abs")){ if(!is_num(v))rumh_error(line,"مطلق يحتاج إلى عدد.");
+    if(!strcmp(name,"abs")){ if(!is_num(v))rumh_need_error(line,"«مطلق» يحتاج إلى عدد",v);
         return v.type==3?v_double(fabs(v.d)):v_int(v.i<0?-v.i:v.i); }
     rumh_error(line,"دالة مدمجة مجهولة."); return v_nil();
 }
@@ -1321,7 +1381,7 @@ static Value rumh_card(int line,int n,...){ (void)line;
     va_end(ap); return v;
 }
 static Value rumh_index(int line,Value container,Value index){
-    if(!is_num(index))rumh_error(line,"رقم العنصر يجب أن يكون عدداً.");
+    if(!is_num(index)){ char buf[256]; snprintf(buf,sizeof buf,"رقم العنصر يجب أن يكون عدداً، لكن الذي أعطيته %s.",rumh_type_name_ar(index)); rumh_error(line,buf); }
     long long idx=(long long)as_double(index);
     if(idx<1)rumh_error(line,"ترقيم العناصر يبدأ من 1.");
     if(container.type==5){ if(idx>container.list->len){
@@ -1339,13 +1399,13 @@ static Value rumh_index(int line,Value container,Value index){
             else
                 snprintf(buf,sizeof buf,"طلبت العنصر %lld من نص طوله %d. الترقيم يبدأ من 1، فآخر حرف فيه هو %d.",idx,n,n);
             rumh_error(line,buf); } return v_str_own(c); }
-    rumh_error(line,"هذه القيمة ليس فيها عناصر مرقمة."); return v_nil();
+    rumh_need_error(line,"العنصر المرقم يحتاج إلى قائمة أو نص",container); return v_nil();
 }
 static Value rumh_iter_item(Value it,int i,int line){
     if(it.type==5)return it.list->items[i];
     if(is_str(it)){ char* c=utf8_at(str_cstr(it),i); return v_str_own(c?c:xstrdup("")); }
     if(it.type==6||it.type==7)return v_str(it.map->keys[i]);
-    rumh_error(line,"لا يمكن التكرار على هذه القيمة."); return v_nil();
+    rumh_need_error(line,"«لكل» تحتاج إلى قائمة أو نص أو بطاقة",it); return v_nil();
 }
 /* دوران متسلسل على نص بمؤشر متحرك: utf8_at من البداية في كل خطوة
    يجعل «لكل حرف في نص طويل» تربيعياً (88% من وقت ترجمة المترجم
@@ -1370,7 +1430,7 @@ static void list_push(Value* lst,Value item){
     lst->list->items[lst->list->len++]=item;
 }
 static void rumh_list_append(Env* e,int line,const char* name,Value item){
-    Value v=env_get(e,name,line); if(v.type!=5)rumh_error(line,"أضف تحتاج إلى قائمة.");
+    Value v=env_get(e,name,line); if(v.type!=5)rumh_need_error(line,"«أضف» تحتاج إلى قائمة",v);
     list_push(&v,item);
 }
 static int rumh_map_delete_field(Map* m,const char* field);
@@ -1385,7 +1445,7 @@ static void rumh_delete_dynamic(int line,Value v,Value item){
 static void rumh_list_remove(Env* e,int line,const char* name,Value item){
     Value v=env_get(e,name,line);
     if(v.type==6||v.type==7){ rumh_delete_dynamic(line,v,item); return; }
-    if(v.type!=5)rumh_error(line,"احذف تحتاج إلى قائمة.");
+    if(v.type!=5)rumh_need_error(line,"«احذف» تحتاج إلى قائمة",v);
     for(int i=0;i<v.list->len;i++) if(values_equal(v.list->items[i],item)){
         memmove(&v.list->items[i],&v.list->items[i+1],(v.list->len-i-1)*sizeof(Value));
         v.list->len--; return; }
@@ -1398,7 +1458,7 @@ static int cmp_values_qsort(const void* a,const void* b){
     return 0;
 }
 static void rumh_list_append_value(int line,Value v,Value item){
-    if(v.type!=5)rumh_error(line,"أضف تحتاج إلى قائمة."); list_push(&v,item); }
+    if(v.type!=5)rumh_need_error(line,"«أضف» تحتاج إلى قائمة",v); list_push(&v,item); }
 /* ضعه فيها: أضف آخر_قيمة إلى القائمة التي اسمها في آخر_اسم */
 static void rumh_append_last(Env* e,int line){
     Value name_v=env_get(e,"آخر_اسم",line);
@@ -1412,25 +1472,25 @@ static void rumh_append_last(Env* e,int line){
 }
 static void rumh_list_remove_value(int line,Value v,Value item){
     if(v.type==6||v.type==7){ rumh_delete_dynamic(line,v,item); return; }
-    if(v.type!=5)rumh_error(line,"احذف تحتاج إلى قائمة.");
+    if(v.type!=5)rumh_need_error(line,"«احذف» تحتاج إلى قائمة",v);
     for(int i=0;i<v.list->len;i++) if(values_equal(v.list->items[i],item)){
         memmove(&v.list->items[i],&v.list->items[i+1],(v.list->len-i-1)*sizeof(Value));
         v.list->len--; return; }
     rumh_error(line,"القيمة غير موجودة في القائمة. تأكد منها قبل الحذف."); }
 static void rumh_list_sort(Env* e,int line,const char* name){
-    Value v=env_get(e,name,line); if(v.type!=5)rumh_error(line,"رتب تحتاج إلى قائمة.");
+    Value v=env_get(e,name,line); if(v.type!=5)rumh_need_error(line,"«رتب» تحتاج إلى قائمة",v);
     qsort(v.list->items,v.list->len,sizeof(Value),cmp_values_qsort);
 }
 static void rumh_list_reverse(Env* e,int line,const char* name){
-    Value v=env_get(e,name,line); if(v.type!=5)rumh_error(line,"اعكس تحتاج إلى قائمة.");
+    Value v=env_get(e,name,line); if(v.type!=5)rumh_need_error(line,"«اعكس» تحتاج إلى قائمة",v);
     for(int i=0,j=v.list->len-1;i<j;i++,j--){ Value t=v.list->items[i];
         v.list->items[i]=v.list->items[j]; v.list->items[j]=t; }
 }
 static void rumh_list_sort_value(int line,Value v){
-    if(v.type!=5)rumh_error(line,"رتب تحتاج إلى قائمة.");
+    if(v.type!=5)rumh_need_error(line,"«رتب» تحتاج إلى قائمة",v);
     qsort(v.list->items,v.list->len,sizeof(Value),cmp_values_qsort); }
 static void rumh_list_reverse_value(int line,Value v){
-    if(v.type!=5)rumh_error(line,"اعكس تحتاج إلى قائمة.");
+    if(v.type!=5)rumh_need_error(line,"«اعكس» تحتاج إلى قائمة",v);
     for(int i=0,j=v.list->len-1;i<j;i++,j--){ Value t=v.list->items[i];
         v.list->items[i]=v.list->items[j]; v.list->items[j]=t; } }
 /* تحويل حالة يونيكود: فك UTF-8، خريطة حالة، إعادة ترميز.
@@ -1515,7 +1575,7 @@ static Value rumh_split(int line,Value v,Value sep){
     free(s);free(sp); return r;
 }
 static Value rumh_join(int line,Value v,Value sep){
-    if(v.type!=5)rumh_error(line,"اجمع تحتاج إلى قائمة.");
+    if(v.type!=5)rumh_need_error(line,"«اجمع» تحتاج إلى قائمة",v);
     char* sp=value_to_string(sep); size_t cap=256,len=0; char* r=malloc(cap); r[0]=0;
     for(int i=0;i<v.list->len;i++){ char* part=value_to_string(v.list->items[i]);
         size_t need=len+strlen(part)+(i?strlen(sp):0)+1;
@@ -1626,7 +1686,7 @@ static Value rumh_regex_split(int line,Value text,Value pat){
     list_push(&r,v_str(s+last));
     regfree(&re); free(s); free(p); return r; }
 static Value rumh_randint(int line,Value lo,Value hi){
-    if(!is_num(lo)||!is_num(hi))rumh_error(line,"العشوائي يحتاج إلى أعداد.");
+    if(!is_num(lo)||!is_num(hi))rumh_need_error(line,"«العشوائي» يحتاج إلى عددين",!is_num(lo)?lo:hi);
     long long a=(long long)as_double(lo),b=(long long)as_double(hi);
     if(b<a){long long t=a;a=b;b=t;}
     return v_int(a + (long long)(rand()%(b-a+1)));
@@ -1636,17 +1696,30 @@ static Value rumh_choice(int line,Value v){
         return v.list->items[rand()%v.list->len]; }
     if(is_str(v)){ long n=str_cp(v); if(!n)rumh_error(line,"النص فارغ.");
         return v_str_own(utf8_at(str_cstr(v),rand()%(int)n)); }
-    rumh_error(line,"اختر تحتاج إلى قائمة أو نص."); return v_nil();
+    rumh_need_error(line,"«اختر» تحتاج إلى قائمة أو نص",v); return v_nil();
 }
 static Value rumh_sqrt(int line,Value v){
-    if(!is_num(v)||as_double(v)<0)rumh_error(line,"الجذر التربيعي يحتاج إلى عدد غير سالب.");
+    if(v.type==1||!is_num(v))rumh_need_error(line,"«الجذر التربيعي» يحتاج إلى عدد غير سالب",v); /* type 1 قيمة منطقية، ليست عدداً هنا */
+    if(as_double(v)<0){ char buf[512]; snprintf(buf,sizeof buf,"«الجذر التربيعي» يحتاج إلى عدد غير سالب، لكن الذي أعطيته %g، وهو سالب.",as_double(v)); rumh_error(line,buf); }
     return v_double(sqrt(as_double(v)));
 }
 static Value rumh_today(void){ char buf[32]; time_t t=time(NULL);
     strftime(buf,sizeof buf,"%Y-%m-%d",localtime(&t)); return v_str(buf); }
 static Value rumh_now(void){ char buf[32]; time_t t=time(NULL);
     strftime(buf,sizeof buf,"%Y-%m-%d %H:%M:%S",localtime(&t)); return v_str(buf); }
-static void rumh_sleep(Value v){ if(is_num(v)&&as_double(v)>0) usleep((useconds_t)(as_double(v)*1000000)); }
+/* «انتظر … ثواني» بغير عدد كان يُتجاهل صامتاً هنا وبرسالة
+   مضيف عامة في المفسّر، والقيمة المنطقية تنتظر ثانية.
+   الفحص يسمّي نوع ما أُعطي، مطابقاً للمفسّر. */
+static void rumh_sleep(int line,Value v){
+    if(v.type==1||!is_num(v)){ /* type 1 قيمة منطقية، ليست عدداً هنا */
+        char buf[512];
+        snprintf(buf,sizeof buf,
+            "مدة الانتظار يجب أن تكون عدداً من الثواني، لكن الذي أعطيته %s.",
+            rumh_type_name_ar(v));
+        rumh_error(line,buf);
+    }
+    if(as_double(v)>0) usleep((useconds_t)(as_double(v)*1000000));
+}
 static void rumh_save_file(int line,Value v,const char* path,int append){
     FILE* f=fopen(path,append?"a":"w");
     if(!f)rumh_error(line,"تعذّر فتح الملف.");
@@ -1751,6 +1824,22 @@ static void register_generator_env(Env* env,const char* name,RumhFn fn,int npara
 static void register_function(const char* name,RumhFn fn,int nparams){
     register_function_env(global_env,name,fn,nparams);
 }
+/* عدد الوسائط بصيغة عربية صحيحة: لا شيء/وسيطاً واحداً/وسيطين/
+   3-10 وسائط/أكثر من 10 وسيطاً، فلا «1 وسائط» في وجه المبتدئ. */
+static void rumh_args_phrase(char* buf,size_t cap,int n){
+    if(n==0)snprintf(buf,cap,"لا شيء");
+    else if(n==1)snprintf(buf,cap,"وسيطاً واحداً");
+    else if(n==2)snprintf(buf,cap,"وسيطين");
+    else if(n<=10)snprintf(buf,cap,"%d وسائط",n);
+    else snprintf(buf,cap,"%d وسيطاً",n);
+}
+static void rumh_arg_count_error(int line,const char* name,int want,int got){
+    char w[64],g[64],buf[512];
+    rumh_args_phrase(w,sizeof w,want);
+    rumh_args_phrase(g,sizeof g,got);
+    snprintf(buf,sizeof buf,"الدالة «%s» تستقبل %s، وقد أعطيتها %s.",name,w,g);
+    rumh_error(line,buf);
+}
 static Value rumh_call_args(Env* e,int line,const char* name,
                             Value* args,int nargs){
     const char* ikey=intern_cached(name,0);
@@ -1758,9 +1847,7 @@ static Value rumh_call_args(Env* e,int line,const char* name,
         if(env_lookup_key(c,ikey,&fv)){
             if(fv.type==9){
                 if(fv.nparams!=nargs){
-                    char buf[512]; snprintf(buf,sizeof buf,"الدالة «%s» تستقبل %d وسائط، وقد أعطيتها %d.",
-                        name,fv.nparams,nargs);
-                    rumh_error(line,buf);
+                    rumh_arg_count_error(line,name,fv.nparams,nargs);
                 }
                 if(fv.is_gen) return rumh_gen_start_fn(
                     line,fv.fn,fv.closure?fv.closure:e,args,nargs);
@@ -1771,9 +1858,7 @@ static Value rumh_call_args(Env* e,int line,const char* name,
     }
     for(int i=0;i<fn_count;i++) if(fn_registry[i].name==ikey){
         if(fn_registry[i].nparams!=nargs){
-            char buf[512]; snprintf(buf,sizeof buf,"الدالة «%s» تستقبل %d وسائط، وقد أعطيتها %d.",
-                name,fn_registry[i].nparams,nargs);
-            rumh_error(line,buf);
+            rumh_arg_count_error(line,name,fn_registry[i].nparams,nargs);
         }
         if(fn_registry[i].is_gen) return rumh_gen_start_fn(
             line,fn_registry[i].fn,
@@ -1946,7 +2031,7 @@ static int rumh_map_delete_field(Map* m,const char* field){
     free(alt); return done;
 }
 static Value rumh_card_keys(int line,Value v){
-    if(v.type!=6&&v.type!=7)rumh_error(line,"«مفاتيح» تحتاج إلى بطاقة.");
+    if(v.type!=6&&v.type!=7)rumh_need_error(line,"«مفاتيح» تحتاج إلى بطاقة",v);
     Value r=rumh_list(line,0);
     for(int i=0;i<v.map->len;i++)list_push(&r,v_str(v.map->keys[i]));
     return r;
@@ -1979,19 +2064,19 @@ static Value rumh_field(Env* e,int line,const char* obj,const char* field){
     if(v.type==6||v.type==7){ Value t;
         if(rumh_map_get_field(v.map,field,&t))return t;
         rumh_missing_field_error(line,v.map,v.type==7,field); }
-    rumh_error(line,"هذه القيمة ليس فيها معلومات."); return v_nil();
+    rumh_need_error(line,"المعلومات تحتاج إلى بطاقة أو شيء من صنف",v); return v_nil();
 }
 static Value rumh_field_value(int line,Value v,const char* field){
     if(v.type==6||v.type==7){ Value t;
         if(rumh_map_get_field(v.map,field,&t))return t;
         rumh_missing_field_error(line,v.map,v.type==7,field); }
-    rumh_error(line,"هذه القيمة ليس فيها معلومات."); return v_nil(); }
+    rumh_need_error(line,"المعلومات تحتاج إلى بطاقة أو شيء من صنف",v); return v_nil(); }
 static Value rumh_field_dynamic_value(int line,Value v,Value key){
     char* k=value_to_string(key);
     Value r=rumh_field_value(line,v,k); free(k); return r; }
 static void rumh_set_field_value(int line,Value v,const char* field,Value val){
     if(v.type==6||v.type==7){ rumh_map_set_field(v.map,field,val); return; }
-    rumh_error(line,"هذه القيمة ليس فيها معلومات."); }
+    rumh_need_error(line,"المعلومات تحتاج إلى بطاقة أو شيء من صنف",v); }
 static Value rumh_field_dynamic(Env* e,int line,const char* obj,Value key){
     char* k=value_to_string(key);
     Value r=rumh_field(e,line,obj,k); free(k); return r;
@@ -1999,12 +2084,12 @@ static Value rumh_field_dynamic(Env* e,int line,const char* obj,Value key){
 static void rumh_set_field(Env* e,int line,const char* obj,const char* field,Value val){
     Value v=env_get(e,obj,line);
     if(v.type==6||v.type==7){ rumh_map_set_field(v.map,field,val); return; }
-    rumh_error(line,"هذه القيمة ليس فيها معلومات.");
+    rumh_need_error(line,"المعلومات تحتاج إلى بطاقة أو شيء من صنف",v);
 }
 static void rumh_set_dynamic_value(int line,Value v,Value key,Value val){
     char* k=value_to_string(key);
     if(v.type==6||v.type==7){ rumh_map_set_field(v.map,k,val); free(k); return; }
-    free(k); rumh_error(line,"هذه القيمة ليس فيها معلومات."); }
+    free(k); rumh_need_error(line,"المعلومات تحتاج إلى بطاقة أو شيء من صنف",v); }
 static void rumh_set_dynamic(Env* e,int line,const char* obj,Value key,Value val){
     rumh_set_dynamic_value(line,env_get(e,obj,line),key,val); }
 static Value rumh_method_value(Env* e,int line,Value self,
@@ -2014,7 +2099,7 @@ static Value rumh_method_value(Env* e,int line,Value self,
     va_end(ap);
     if(self.type==6){ Value fv;
         if(map_get(self.map,method,&fv)&&fv.type==9){
-            if(fv.nparams!=nargs)rumh_error(line,"عدد الوسائط غير صحيح.");
+            if(fv.nparams!=nargs)rumh_arg_count_error(line,method,fv.nparams,nargs);
             if(fv.is_gen) return rumh_gen_start_fn(
                 line,fv.fn,fv.closure?fv.closure:e,args,nargs);
             return fv.fn(fv.closure?fv.closure:e,args,nargs,line);
@@ -2026,9 +2111,7 @@ static Value rumh_method_value(Env* e,int line,Value self,
     for(RumhClass* c=self.klass;c;c=c->parent)
         for(int i=0;i<c->nmethods;i++) if(!strcmp(c->mnames[i],method)){
             if(c->mparams[i]!=nargs){
-                char buf[512]; snprintf(buf,sizeof buf,"الدالة «%s» تستقبل %d وسائط، وقد أعطيتها %d.",
-                    method,c->mparams[i],nargs);
-                rumh_error(line,buf);
+                rumh_arg_count_error(line,method,c->mparams[i],nargs);
             }
             Value full[65]; full[0]=self;
             for(int j=0;j<nargs;j++)full[j+1]=args[j];
@@ -2048,7 +2131,7 @@ static Value rumh_method(Env* e,int line,const char* obj,const char* method,int 
     /* تفويض بلا إعادة تمرير varargs: نفس منطق القيمة عبر مصفوفة */
     if(self.type==6){ Value fv;
         if(map_get(self.map,method,&fv)&&fv.type==9){
-            if(fv.nparams!=nargs)rumh_error(line,"عدد الوسائط غير صحيح.");
+            if(fv.nparams!=nargs)rumh_arg_count_error(line,method,fv.nparams,nargs);
             if(fv.is_gen) return rumh_gen_start_fn(
                 line,fv.fn,fv.closure?fv.closure:e,args,nargs);
             return fv.fn(fv.closure?fv.closure:e,args,nargs,line);
@@ -2060,9 +2143,7 @@ static Value rumh_method(Env* e,int line,const char* obj,const char* method,int 
     for(RumhClass* c=self.klass;c;c=c->parent)
         for(int i=0;i<c->nmethods;i++) if(!strcmp(c->mnames[i],method)){
             if(c->mparams[i]!=nargs){
-                char buf[512]; snprintf(buf,sizeof buf,"الدالة «%s» تستقبل %d وسائط، وقد أعطيتها %d.",
-                    method,c->mparams[i],nargs);
-                rumh_error(line,buf);
+                rumh_arg_count_error(line,method,c->mparams[i],nargs);
             }
             Value full[65]; full[0]=self;
             for(int j=0;j<nargs;j++)full[j+1]=args[j];

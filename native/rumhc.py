@@ -283,7 +283,12 @@ class Compiler:
         name = self._slot_name(name)
         c = self.slots.get(name)
         if c is None:
-            return f"env_get(env,{cstr(name)},{line})"
+            # أسماء الخانات المعروفة تلميح لاقتراح «هل تقصد؟»
+            # في رسالة الاسم غير المعرّف
+            hints = cstr("\x01".join(
+                n for n in self.slots if "_" not in n)
+            ).replace("\x01", "\\001")
+            return f"env_get_hint(env,{cstr(name)},{line},{hints})"
         if name in self.param_slots:
             return c
         return f"({c}.type==10?env_get(env,{cstr(name)},{line}):{c})"

@@ -93,6 +93,107 @@ class TestNative(unittest.TestCase):
         self.assertIn("القسمة على صفر", r.stderr)
 
 
+    def test_index_out_of_range_error_details(self):
+        # خطأ العنصر خارج الحدود يقول الرقم المطلوب والطول،
+        # والقائمة الفارغة تُسمّى فارغة، في الأصلي والمفسّر معاً
+        cases = [
+            ("أضف قائمة باسم النقط.\nالنقط هي: 12-14-28.\n"
+             "اطبع العنصر 10 من النقط.\n",
+             ("العنصر 10", "طولها 3")),
+            ("أضف قائمة باسم النقط.\nالنقط هي قائمة فارغة.\n"
+             "اطبع أول عنصر من النقط.\n",
+             ("القائمة فارغة",)),
+            ("اطبع العنصر 10 من «سارة».\n",
+             ("العنصر 10", "طوله 4")),
+        ]
+        for source, needles in cases:
+            r = compile_and_run(source=source)
+            self.assertNotEqual(r.returncode, 0, r.stdout)
+            for needle in needles:
+                self.assertIn(needle, r.stderr)
+            with tempfile.TemporaryDirectory() as tmp:
+                src = os.path.join(tmp, "prog.rumh")
+                with open(src, "w", encoding="utf-8") as fh:
+                    fh.write(source)
+                r = subprocess.run(
+                    [sys.executable,
+                     os.path.join(HERE, "..", "converter",
+                                  "rumh_interpreter.py"), src],
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=120)
+            self.assertNotEqual(r.returncode, 0, r.stdout)
+            for needle in needles:
+                self.assertIn(needle, r.stderr)
+
+    def test_missing_card_field_error_details(self):
+        # خطأ المعلومة المفقودة يسمّيها ويذكر الموجود في البطاقة
+        # فعلاً، والبطاقة الفارغة تُسمّى فارغة، في الأصلي والمفسّر
+        cases = [
+            ("أنشئ بطاقة باسم الطالب.\n"
+             "    الاسم بقيمة «سارة».\n"
+             "    النقطة بقيمة 16.\n"
+             "نهاية البطاقة.\n"
+             "اطبع العمر من الطالب.\n",
+             ("المعلومة «العمر» غير موجودة", "الموجود فيها: الاسم")),
+            ("ضع بطاقة فارغة في الطالب.\n"
+             "اطبع العمر من الطالب.\n",
+             ("المعلومة «العمر» غير موجودة", "البطاقة فارغة")),
+        ]
+        for source, needles in cases:
+            r = compile_and_run(source=source)
+            self.assertNotEqual(r.returncode, 0, r.stdout)
+            for needle in needles:
+                self.assertIn(needle, r.stderr)
+            with tempfile.TemporaryDirectory() as tmp:
+                src = os.path.join(tmp, "prog.rumh")
+                with open(src, "w", encoding="utf-8") as fh:
+                    fh.write(source)
+                r = subprocess.run(
+                    [sys.executable,
+                     os.path.join(HERE, "..", "converter",
+                                  "rumh_interpreter.py"), src],
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=120)
+            self.assertNotEqual(r.returncode, 0, r.stdout)
+            for needle in needles:
+                self.assertIn(needle, r.stderr)
+
+    def test_undefined_name_error_suggests_close_name(self):
+        # خطأ الاسم غير المعرّف موحّد بين الأصلي والمفسّر،
+        # ويقترح أقرب اسم معرّف عند خطأ إملائي قريب، ويوجّه
+        # إلى التصريح أولاً؛ والاسم البعيد بلا اقتراح
+        cases = [
+            ("ضع 40 في المجموع.\n"
+             "اطبع المجموعع.\n",
+             ("لا أعرف الاسم «المجموعع»",
+              "هل تقصد «المجموع»؟", "أضف متغيراً"), True),
+            ("ضع 40 في المجموع.\n"
+             "اطبع الزقزقة.\n",
+             ("لا أعرف الاسم «الزقزقة»", "أضف متغيراً"), False),
+        ]
+        for source, needles, suggests in cases:
+            outputs = []
+            r = compile_and_run(source=source)
+            self.assertNotEqual(r.returncode, 0, r.stdout)
+            outputs.append(r.stderr)
+            with tempfile.TemporaryDirectory() as tmp:
+                src = os.path.join(tmp, "prog.rumh")
+                with open(src, "w", encoding="utf-8") as fh:
+                    fh.write(source)
+                r = subprocess.run(
+                    [sys.executable,
+                     os.path.join(HERE, "..", "converter",
+                                  "rumh_interpreter.py"), src],
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=120)
+            self.assertNotEqual(r.returncode, 0, r.stdout)
+            outputs.append(r.stderr)
+            for stderr in outputs:
+                for needle in needles:
+                    self.assertIn(needle, stderr)
+                if not suggests:
+                    self.assertNotIn("هل تقصد", stderr)
+
     def test_closure_counter_factory(self):
         src = (
             "دالة صانع تأخذ البداية\n"
@@ -1358,6 +1459,32 @@ class TestNative(unittest.TestCase):
             self.assertEqual(chk.returncode, 1, chk.stdout + chk.stderr)
             self.assertIn("العمر", chk.stdout)
             self.assertIn("غير مستعمل", chk.stdout)
+            # غير معرّف: اسم مستعمل بلا تعريف في الملف يحذّر بسطره
+            undef = os.path.join(tmp, "undef.rumh")
+            with open(undef, "w", encoding="utf-8") as fh:
+                fh.write("ضع 5 في العمر\nاطبع العمر زائد المجموع\n")
+            chk = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"),
+                 "check", undef],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=tmp,
+                timeout=300)
+            self.assertEqual(chk.returncode, 1, chk.stdout + chk.stderr)
+            self.assertIn("تحذير في السطر 2", chk.stdout)
+            self.assertIn("المجموع", chk.stdout)
+            self.assertIn("غير معرّف", chk.stdout)
+            # وسيط الدالة ووسائط البرنامج أسماء معروفة: لا تحذير
+            known = os.path.join(tmp, "known.rumh")
+            with open(known, "w", encoding="utf-8") as fh:
+                fh.write("دالة ضعف تأخذ العدد\nأرجع العدد في 2\n"
+                         "نهاية الدالة\nاطبع ضعف عند 3\n"
+                         "اطبع طول وسائط_البرنامج\n")
+            chk = subprocess.run(
+                [sys.executable, os.path.join(HERE, "rumh.py"),
+                 "check", known],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=tmp,
+                timeout=300)
+            self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
+            self.assertIn("لا يوجد أي تحذير", chk.stdout)
 
 
 

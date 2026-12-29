@@ -5710,11 +5710,36 @@ class Env:
             if name in env.vars:
                 return env.vars[name]
             env = env.parent
-        raise RumhRuntimeError(
-            nd.line,
-            f"لا أعرف الاسم «{name}». أضف متغيراً باسم «{name}» أولاً، أو عرّفه بـ«اجعل {name} ...» قبل أن تستعمله.",
-            nd.raw,
-        )
+        # اقتراح أقرب اسم معرّف عند خطأ إملائي قريب، كما في
+        # الأصلي؛ الأسماء الداخلية بشرطة سفلية لا تُقترح
+        def distance(a, b):
+            prev = list(range(len(b) + 1))
+            for i, ca in enumerate(a, 1):
+                cur = [i]
+                for j, cb in enumerate(b, 1):
+                    cur.append(min(prev[j] + 1, cur[j - 1] + 1,
+                                   prev[j - 1] + (ca != cb)))
+                prev = cur
+            return prev[-1]
+
+        best, best_d = None, 3
+        env = self
+        while env is not None:
+            for known in env.vars:
+                if "_" in known or known == name:
+                    continue
+                d = distance(name, known)
+                if d < best_d:
+                    best, best_d = known, d
+            env = env.parent
+        if best:
+            msg = (f"لا أعرف الاسم «{name}». هل تقصد «{best}»؟ "
+                   f"إن لم يكن هو، أضف متغيراً باسم «{name}» أولاً "
+                   "قبل أن تستعمله.")
+        else:
+            msg = (f"لا أعرف الاسم «{name}». أضف متغيراً باسم "
+                   f"«{name}» أولاً قبل أن تستعمله.")
+        raise RumhRuntimeError(nd.line, msg, nd.raw)
 
     def set(self, name, value):
         env = self
@@ -7938,6 +7963,19 @@ class Interpreter:
             raise RumhRuntimeError(
                 nd.line, "هذا الشيء ليست له معلومات تُبدَّل بـ«من».", nd.raw)
 
+    def _missing_field_msg(self, field_name, keys, klass_name=None):
+        """خطأ معلومة مفقودة يذكر الموجود فعلاً حتى يصحح المبتدئ."""
+        where = f"«{klass_name}»" if klass_name else "البطاقة"
+        if not keys:
+            empty = "هذا الشيء فارغ" if klass_name else "البطاقة فارغة"
+            return (f"المعلومة «{field_name}» غير موجودة، و{empty} بعد. "
+                    "أضف إليها أولاً.")
+        shown = "، ".join(str(k) for k in keys[:8])
+        if len(keys) > 8:
+            shown += "، وغيرها"
+        return (f"المعلومة «{field_name}» غير موجودة في {where}. "
+                f"الموجود فيها: {shown}.")
+
     def _get_field(self, nd, obj, field_name):
         if isinstance(obj, RumhModule):
             key = self._field_key(obj.env.vars, field_name)
@@ -7951,7 +7989,7 @@ class Interpreter:
             if key is None:
                 raise RumhRuntimeError(
                     nd.line,
-                    f"المعلومة «{field_name}» غير موجودة في البطاقة.", nd.raw)
+                    self._missing_field_msg(field_name, list(obj)), nd.raw)
             return obj[key]
         if isinstance(obj, RumhObject):
             key = self._field_key(obj.fields, field_name)
@@ -7959,7 +7997,8 @@ class Interpreter:
                 return obj.fields[key]
             raise RumhRuntimeError(
                 nd.line,
-                f"«{obj.klass.name}» ليست له معلومة «{field_name}».",
+                self._missing_field_msg(
+                    field_name, list(obj.fields), obj.klass.name),
                 nd.raw)
         # مكتبة مضيفة: sqrt من الرياضيات
         try:
@@ -8100,6 +8139,23 @@ class Interpreter:
                         nd.line,
                         "الترقيم في رُمح يبدأ من 1: العنصر 1 هو الأول.",
                         nd.raw)
+                if isinstance(container, (list, str)) \
+                        and index > len(container):
+                    if isinstance(container, list):
+                        msg = (f"طلبت العنصر {index} لكن القائمة فارغة، "
+                               "فلا عنصر فيها بعد. أضف إليها أولاً."
+                               if not container else
+                               f"طلبت العنصر {index} من قائمة طولها "
+                               f"{len(container)}. الترقيم يبدأ من 1، "
+                               f"فآخر عنصر فيها هو {len(container)}.")
+                    else:
+                        msg = (f"طلبت العنصر {index} لكن النص فارغ، "
+                               "فلا حرف فيه بعد."
+                               if not container else
+                               f"طلبت العنصر {index} من نص طوله "
+                               f"{len(container)}. الترقيم يبدأ من 1، "
+                               f"فآخر حرف فيه هو {len(container)}.")
+                    raise RumhRuntimeError(nd.line, msg, nd.raw)
                 return container[index - 1]
             if kind == "has_field":
                 obj = self._obj_value(nd, env, a["obj"])

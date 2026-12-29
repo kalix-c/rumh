@@ -937,7 +937,63 @@ static int env_lookup(Env* e,const char* name,Value* out){
     if(!key) return 0;
     return env_lookup_key(e,key,out);
 }
-static Value env_get(Env* e,const char* name,int line){
+/* أقرب اسم معرّف لاسم غير معروف (مسافة تحرير على الحروف لا
+   البايتات)، لاقتراح «هل تقصد؟» عند خطأ إملائي قريب. الأسماء
+   الداخلية بشرطة سفلية لا تُقترح. يعيد NULL إن لم يقترب شيء. */
+static int rumh_utf8_cps(const char* s,unsigned int* out,int cap){
+    int n=0; const unsigned char* p=(const unsigned char*)s;
+    while(*p&&n<cap){ unsigned int c=*p; int len=1;
+        if(c>=0xF0){c&=7;len=4;} else if(c>=0xE0){c&=15;len=3;}
+        else if(c>=0xC0){c&=31;len=2;}
+        for(int i=1;i<len;i++){ if((p[i]&0xC0)!=0x80){len=1;c=*p;break;}
+            c=(c<<6)|(p[i]&63); }
+        out[n++]=c; p+=len; }
+    return n;
+}
+static int rumh_edit_distance(const char* a,const char* b){
+    unsigned int ca[48],cb[48];
+    int na=rumh_utf8_cps(a,ca,48), nb=rumh_utf8_cps(b,cb,48);
+    int prev[49],cur[49];
+    for(int j=0;j<=nb;j++) prev[j]=j;
+    for(int i=1;i<=na;i++){ cur[0]=i;
+        for(int j=1;j<=nb;j++){ int cost=ca[i-1]==cb[j-1]?0:1;
+            int d=prev[j]+1; if(cur[j-1]+1<d)d=cur[j-1]+1;
+            if(prev[j-1]+cost<d)d=prev[j-1]+cost; cur[j]=d; }
+        for(int j=0;j<=nb;j++) prev[j]=cur[j]; }
+    return prev[nb];
+}
+static const char* rumh_closest_name(Env* e,const char* name,
+                                     const char* hints){
+    static char best_buf[256]; const char* best=NULL;
+    int best_d=3; /* نقترح عند مسافة 1 أو 2 */
+    for(Env* c=e;c;c=c->parent){
+        for(int i=0;i<c->nvars;i++){ const char* k=c->ikeys[i];
+            if(!k||strchr(k,'_')||!strcmp(k,name)) continue;
+            int d=rumh_edit_distance(name,k);
+            if(d<best_d){best_d=d;best=k;} }
+        if(c->overflow) for(int i=0;i<c->overflow->len;i++){
+            const char* k=c->overflow->keys[i];
+            if(!k||strchr(k,'_')||!strcmp(k,name)) continue;
+            int d=rumh_edit_distance(name,k);
+            if(d<best_d){best_d=d;best=k;} }
+    }
+    /* أسماء الخانات المحلية لا تسكن البيئة؛ المترجم يمررها
+       مفصولة بـ\1 لتُقترح أيضاً */
+    if(hints){ const char* p=hints;
+        while(*p){ const char* sep=strchr(p,'\1');
+            int len=sep?(int)(sep-p):(int)strlen(p);
+            if(len>0&&len<255){ char cand[256];
+                memcpy(cand,p,len); cand[len]=0;
+                if(!strchr(cand,'_')&&strcmp(cand,name)){
+                    int d=rumh_edit_distance(name,cand);
+                    if(d<best_d){best_d=d;
+                        snprintf(best_buf,sizeof best_buf,"%s",cand);
+                        best=best_buf;} } }
+            if(!sep) break; p=sep+1; } }
+    return best;
+}
+static Value env_get_hint(Env* e,const char* name,int line,
+                          const char* hints){
     const char* key=intern_cached(name,0);
     if(key) for(Env* c=e;c;c=c->parent){ Value v;
         if(env_lookup_key(c,key,&v)) return v; }
@@ -948,8 +1004,13 @@ static Value env_get(Env* e,const char* name,int line){
     key=intern_cached(alt,0);
     if(key) for(Env* c=e;c;c=c->parent){ Value v;
         if(env_lookup_key(c,key,&v)) return v; }
-    char buf[512]; snprintf(buf,sizeof buf,"لا أعرف الاسم «%s». عرّفه بـ«ضع» قبل أن تستعمله.",name);
+    char buf[512]; const char* close=rumh_closest_name(e,name,hints);
+    if(close) snprintf(buf,sizeof buf,"لا أعرف الاسم «%s». هل تقصد «%s»؟ إن لم يكن هو، أضف متغيراً باسم «%s» أولاً قبل أن تستعمله.",name,close,name);
+    else snprintf(buf,sizeof buf,"لا أعرف الاسم «%s». أضف متغيراً باسم «%s» أولاً قبل أن تستعمله.",name,name);
     rumh_error(line,buf); return v_nil();
+}
+static Value env_get(Env* e,const char* name,int line){
+    return env_get_hint(e,name,line,NULL);
 }
 static Value* env_slot_ptr(Env* e,const char* key){
     for(int i=0;i<e->nvars;i++) if(e->ikeys[i]==key) return &e->ivals[i];
@@ -1263,10 +1324,21 @@ static Value rumh_index(int line,Value container,Value index){
     if(!is_num(index))rumh_error(line,"رقم العنصر يجب أن يكون عدداً.");
     long long idx=(long long)as_double(index);
     if(idx<1)rumh_error(line,"ترقيم العناصر يبدأ من 1.");
-    if(container.type==5){ if(idx>container.list->len)rumh_error(line,"العنصر خارج القائمة.");
+    if(container.type==5){ if(idx>container.list->len){
+            char buf[256];
+            if(container.list->len==0)
+                snprintf(buf,sizeof buf,"طلبت العنصر %lld لكن القائمة فارغة، فلا عنصر فيها بعد. أضف إليها أولاً.",idx);
+            else
+                snprintf(buf,sizeof buf,"طلبت العنصر %lld من قائمة طولها %d. الترقيم يبدأ من 1، فآخر عنصر فيها هو %d.",idx,container.list->len,container.list->len);
+            rumh_error(line,buf); }
         return container.list->items[idx-1]; }
     if(is_str(container)){ char* c=utf8_at(str_cstr(container),(int)idx-1);
-        if(!c)rumh_error(line,"العنصر خارج النص."); return v_str_own(c); }
+        if(!c){ char buf[256]; int n=utf8_len(str_cstr(container));
+            if(n==0)
+                snprintf(buf,sizeof buf,"طلبت العنصر %lld لكن النص فارغ، فلا حرف فيه بعد.",idx);
+            else
+                snprintf(buf,sizeof buf,"طلبت العنصر %lld من نص طوله %d. الترقيم يبدأ من 1، فآخر حرف فيه هو %d.",idx,n,n);
+            rumh_error(line,buf); } return v_str_own(c); }
     rumh_error(line,"هذه القيمة ليس فيها عناصر مرقمة."); return v_nil();
 }
 static Value rumh_iter_item(Value it,int i,int line){
@@ -1879,19 +1951,40 @@ static Value rumh_card_keys(int line,Value v){
     for(int i=0;i<v.map->len;i++)list_push(&r,v_str(v.map->keys[i]));
     return r;
 }
+/* خطأ معلومة مفقودة: يسمّيها ويذكر الموجود في البطاقة فعلاً
+   (أول 8 مفاتيح) حتى يصحح المبتدئ الكتابة بنفسه. */
+static void rumh_missing_field_error(int line,Map* m,int is_obj,
+                                     const char* field){
+    char buf[1024]; int off=0;
+    if(m->len==0){
+        snprintf(buf,sizeof buf,
+            "المعلومة «%s» غير موجودة، و%s بعد. أضف إليها أولاً.",
+            field,is_obj?"هذا الشيء فارغ":"البطاقة فارغة");
+        rumh_error(line,buf);
+    }
+    off+=snprintf(buf+off,sizeof buf-off,
+        "المعلومة «%s» غير موجودة في %s. الموجود فيها: ",
+        field,is_obj?"هذا الشيء":"البطاقة");
+    int shown=m->len<8?m->len:8;
+    for(int i=0;i<shown&&off<(int)sizeof buf-64;i++)
+        off+=snprintf(buf+off,sizeof buf-off,"%s%s",
+                      i?"، ":"",m->keys[i]);
+    if(m->len>shown&&off<(int)sizeof buf-64)
+        off+=snprintf(buf+off,sizeof buf-off,"، وغيرها");
+    snprintf(buf+off,sizeof buf-off,".");
+    rumh_error(line,buf);
+}
 static Value rumh_field(Env* e,int line,const char* obj,const char* field){
     Value v=env_get(e,obj,line);
     if(v.type==6||v.type==7){ Value t;
         if(rumh_map_get_field(v.map,field,&t))return t;
-        char buf[512]; snprintf(buf,sizeof buf,"غير موجودة معلومة «%s» هنا.",field);
-        rumh_error(line,buf); }
+        rumh_missing_field_error(line,v.map,v.type==7,field); }
     rumh_error(line,"هذه القيمة ليس فيها معلومات."); return v_nil();
 }
 static Value rumh_field_value(int line,Value v,const char* field){
     if(v.type==6||v.type==7){ Value t;
         if(rumh_map_get_field(v.map,field,&t))return t;
-        char buf[512]; snprintf(buf,sizeof buf,"غير موجودة معلومة «%s» هنا.",field);
-        rumh_error(line,buf); }
+        rumh_missing_field_error(line,v.map,v.type==7,field); }
     rumh_error(line,"هذه القيمة ليس فيها معلومات."); return v_nil(); }
 static Value rumh_field_dynamic_value(int line,Value v,Value key){
     char* k=value_to_string(key);

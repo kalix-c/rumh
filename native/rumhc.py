@@ -917,7 +917,7 @@ class Compiler:
             return [f"{pad}{pre}break;"]
         if k == "exit":
             val = self.expr(a["value"]) if a["value"] is not None else "v_int(0)"
-            return [f"{pad}exit((int)as_double({val}));"]
+            return [f"{pad}exit(rumh_exit_code({line},{val}));"]
         if k == "continue":
             pre = f"try_pop_n({self.try_depth}); " if self.try_depth else ""
             return [f"{pad}{pre}continue;"]

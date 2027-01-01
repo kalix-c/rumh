@@ -5978,6 +5978,38 @@ def _type_name_ar(value):
     return "قيمة أخرى"
 
 
+
+def _values_equal(left, right):
+    """مساواة بلا تطابق منطقي مع عدد: صحيح ليست 1."""
+    return (isinstance(left, bool) == isinstance(right, bool)
+            and left == right)
+
+
+def _contains_value(container, item):
+    """احتواء بلا مساواة منطقي بعدد: صحيح ليست في قائمة فيها 1."""
+    if isinstance(container, list):
+        return any(_values_equal(x, item) for x in container)
+    return item in container
+
+
+def _order_cmp(left, right, line, raw):
+    """مقارنة ترتيب واحدة للترتيب والأكبر والأصغر، بنفس
+    رفض مقارنة «أكبر من»: المنطقي ليس عدداً، والمختلط
+    لا يُرتَّب صامتاً ولا برسالة مضيف عامة."""
+    both_num = (isinstance(left, (int, float))
+                and isinstance(right, (int, float))
+                and not isinstance(left, bool)
+                and not isinstance(right, bool))
+    both_str = isinstance(left, str) and isinstance(right, str)
+    if not (both_num or both_str):
+        raise RumhRuntimeError(
+            line,
+            f"لا يمكن مقارنة «{_type_name_ar(left)}» "
+            f"بـ«{_type_name_ar(right)}». قارن عدداً "
+            "بعدد أو نصاً بنص.",
+            raw)
+    return (left > right) - (left < right)
+
 def _args_phrase(n):
     # عدد الوسائط بصيغة عربية صحيحة، فلا «1 وسائط» للمبتدئ
     if n == 0:
@@ -7309,6 +7341,22 @@ class Interpreter:
                         "عدد مرات التكرار يجب أن يكون عدداً، لكن "
                         f"الذي أعطيته {_type_name_ar(given)}.",
                         nd.raw)
+                if given < 0:
+                    # السالب كان يمرّ صفر مرات صامتاً
+                    raise RumhRuntimeError(
+                        nd.line,
+                        "عدد مرات التكرار يجب أن يكون عدداً غير "
+                        "سالب، لكن الذي أعطيته "
+                        f"{given:g}، وهو سالب.",
+                        nd.raw)
+                if given != int(given):
+                    # الكسر كان يُقتطع صامتاً
+                    raise RumhRuntimeError(
+                        nd.line,
+                        "عدد مرات التكرار يجب أن يكون عدداً بلا "
+                        "كسر، لكن الذي أعطيته "
+                        f"{given:g}، وفيه كسر.",
+                        nd.raw)
                 count = int(given)
                 for _ in range(count):
                     self._tick(nd)
@@ -7414,6 +7462,22 @@ class Interpreter:
             elif kind == "exit":
                 code = (self.evaluate(a["value"], env)
                         if a["value"] is not None else 0)
+                # الكسري كان يُقتطع صامتاً والمنطقي يمرّ 1
+                # والنصي برسالة عامة؛ الآن رسالة محددة
+                # موحّدة مع الأصلي تسمّي القيمة
+                if isinstance(code, bool) or not isinstance(
+                        code, (int, float)):
+                    raise RumhRuntimeError(
+                        nd.line,
+                        "رمز الخروج يجب أن يكون عدداً، لكن "
+                        f"الذي أعطيته {_type_name_ar(code)}.",
+                        nd.raw)
+                if code != int(code):
+                    raise RumhRuntimeError(
+                        nd.line,
+                        "رمز الخروج يجب أن يكون عدداً بلا "
+                        f"كسر، لكن الذي أعطيته {code:g}، "
+                        "وفيه كسر.", nd.raw)
                 raise SystemExit(int(code))
             elif kind == "expr_stmt":
                 self._remember(
@@ -7441,15 +7505,18 @@ class Interpreter:
                     target.append(self.evaluate(a["value"], env))
                 elif kind == "list_remove":
                     value = self.evaluate(a["value"], env)
-                    if value not in target:
+                    if not _contains_value(target, value):
                         raise RumhRuntimeError(
                             nd.line,
                             "القيمة غير موجودة في القائمة. "
                             "تأكد منها قبل الحذف.",
                             nd.raw)
-                    target.remove(value)
+                    del target[next(i for i, x in enumerate(target)
+                                    if _values_equal(x, value))]
                 elif kind == "list_sort":
-                    target.sort()
+                    from functools import cmp_to_key
+                    target.sort(key=cmp_to_key(
+                        lambda x, y: _order_cmp(x, y, nd.line, nd.raw)))
                 else:
                     target.reverse()
             elif kind == "save_file":
@@ -7504,6 +7571,12 @@ class Interpreter:
                         "مدة الانتظار يجب أن تكون عدداً من "
                         "الثواني، لكن الذي أعطيته "
                         f"{_type_name_ar(given)}.", nd.raw)
+                if given < 0:
+                    raise RumhRuntimeError(
+                        nd.line,
+                        "مدة الانتظار يجب أن تكون عدداً غير "
+                        "سالب من الثواني، لكن الذي أعطيته "
+                        f"{given:g}، وهو سالب.", nd.raw)
                 time.sleep(float(given))
             elif kind == "send":
                 data = str(self.evaluate(a["value"], env)).encode("utf-8")
@@ -7525,7 +7598,7 @@ class Interpreter:
             binds[pattern[1]] = value
             return True
         if kind == "lit":
-            return self.evaluate(pattern[1], env) == value
+            return _values_equal(self.evaluate(pattern[1], env), value)
         if kind == "list":
             if not isinstance(value, list) or len(value) != len(pattern[1]):
                 return False
@@ -7748,6 +7821,32 @@ class Interpreter:
             raise RumhRuntimeError(
                 nd.line, "انتهت الأجوبة ولم يبقَ أي جواب.", nd.raw)
 
+    def _randint_value(self, nd, low, high):
+        """حدّا العشوائي: الكسري كان يُقتطع صامتاً والمعكوس
+        برسالة عامة هنا ويُبدَّل صامتاً في الأصلي، والمنطقي
+        يمرّ 1؛ الآن رسائل محددة موحّدة تسمّي القيمة."""
+        for bound in (low, high):
+            if isinstance(bound, bool) or not isinstance(
+                    bound, (int, float)):
+                raise RumhRuntimeError(
+                    nd.line,
+                    "حدّا العدد العشوائي يجب أن يكونا عددين، "
+                    f"لكن الذي أعطيته {_type_name_ar(bound)}.",
+                    nd.raw)
+            if bound != int(bound):
+                raise RumhRuntimeError(
+                    nd.line,
+                    "حدّا العدد العشوائي يجب أن يكونا عددين "
+                    f"بلا كسر، لكن الذي أعطيته {bound:g}، "
+                    "وفيه كسر.", nd.raw)
+        if high < low:
+            raise RumhRuntimeError(
+                nd.line,
+                "الحد الأدنى للعدد العشوائي أكبر من الحد "
+                f"الأعلى: كتبت من {int(low)} إلى {int(high)}. "
+                "اكتب الأصغر أولاً.", nd.raw)
+        return random.randint(int(low), int(high))
+
     def _builtin_value(self, nd, name, value):
         """المدمجات (طول/مجموع/...) برسائل نوع عربية تسمّي ما
         أعطاه المبتدئ، مطابقة للأصلي، بدل خطأ مضيف عام."""
@@ -7782,7 +7881,13 @@ class Interpreter:
                     nd.line,
                     "القائمة فارغة، فلا أكبر ولا أصغر فيها بعد.",
                     nd.raw)
-            return max(value) if name == "max" else min(value)
+            best = value[0]
+            for item in value[1:]:
+                c = _order_cmp(item, best, nd.line, nd.raw)
+                if (name == "max" and c > 0) or \
+                        (name == "min" and c < 0):
+                    best = item
+            return best
         if name in ("round", "abs"):
             label = "تقريب" if name == "round" else "مطلق"
             if isinstance(value, bool) or not isinstance(
@@ -8231,7 +8336,9 @@ class Interpreter:
                 right = self.evaluate(a["right"], env)
                 op = a["op"]
                 if op in (">", "<", ">=", "<=") and (
-                        isinstance(left, str) != isinstance(right, str)
+                        isinstance(left, bool)
+                        or isinstance(right, bool)
+                        or isinstance(left, str) != isinstance(right, str)
                         or isinstance(left, (list, dict))
                         or isinstance(right, (list, dict))):
                     raise RumhRuntimeError(
@@ -8240,10 +8347,11 @@ class Interpreter:
                         f"بـ«{_type_name_ar(right)}». قارن عدداً "
                         "بعدد أو نصاً بنص.",
                         nd.raw)
-                if op == "==":
-                    return left == right
-                if op == "!=":
-                    return left != right
+                if op in ("==", "!="):
+                    # المنطقي لا يساوي عدداً: صحيح ليست 1، كما
+                    # أن النص لا يساوي عدداً
+                    equal = _values_equal(left, right)
+                    return equal if op == "==" else not equal
                 if op == ">":
                     return left > right
                 if op == "<":
@@ -8252,11 +8360,10 @@ class Interpreter:
                     return left >= right
                 if op == "<=":
                     return left <= right
-                if op == "in":
-                    return left in right
-                if op == "not in":
-                    return left not in right
-                return right in left  # يحتوي
+                if op in ("in", "not in"):
+                    found = _contains_value(right, left)
+                    return found if op == "in" else not found
+                return _contains_value(left, right)  # يحتوي
             if kind == "builtin":
                 value = self.evaluate(a["value"], env)
                 if a["name"] == "raise":
@@ -8272,7 +8379,27 @@ class Interpreter:
                         nd.line,
                         "رقم العنصر يجب أن يكون عدداً، لكن الذي "
                         f"أعطيته {_type_name_ar(raw_index)}.", nd.raw)
+                if raw_index != int(raw_index):
+                    # الكسري كان يُقتطع صامتاً (1.9 تصير 1)
+                    raise RumhRuntimeError(
+                        nd.line,
+                        "رقم العنصر يجب أن يكون عدداً بلا كسر، "
+                        f"لكن الذي أعطيته {raw_index:g}، وفيه كسر.",
+                        nd.raw)
                 index = int(raw_index)
+                # «آخر عنصر» من فارغ رقمه المحسوب صفر،
+                # والمشكلة الفراغ لا الترقيم
+                if index == 0 and isinstance(container, list) \
+                        and not container:
+                    raise RumhRuntimeError(
+                        nd.line,
+                        "القائمة فارغة، فلا عنصر فيها بعد. "
+                        "أضف إليها أولاً.", nd.raw)
+                if index == 0 and isinstance(container, str) \
+                        and not container:
+                    raise RumhRuntimeError(
+                        nd.line,
+                        "النص فارغ، فلا حرف فيه بعد.", nd.raw)
                 if index < 1:
                     raise RumhRuntimeError(
                         nd.line,
@@ -8327,9 +8454,9 @@ class Interpreter:
             if kind == "lower":
                 return str(env.get(a["name"], nd)).lower()
             if kind == "randint":
-                low = int(self.evaluate(a["low"], env))
-                high = int(self.evaluate(a["high"], env))
-                return random.randint(low, high)
+                return self._randint_value(
+                    nd, self.evaluate(a["low"], env),
+                    self.evaluate(a["high"], env))
             if kind == "choice":
                 return random.choice(self.evaluate(a["value"], env))
             if kind == "sqrt":
@@ -8539,7 +8666,7 @@ class Interpreter:
                             "الرمز": proc.returncode}
                 if a["obj"] == "العشوائي" and a["method"] == "عدد":
                     args = [self.evaluate(x, env) for x in a["args"]]
-                    return random.randint(int(args[0]), int(args[1]))
+                    return self._randint_value(nd, args[0], args[1])
                 if a["obj"] == "القاعدة" and a["method"] in (
                         "قيمة", "خزّن"):
                     args = [self.evaluate(x, env) for x in a["args"]]

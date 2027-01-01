@@ -458,6 +458,363 @@ class TestNative(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout, "أ\nأ\nأ\nانتهى\n")
 
+    def test_negative_sleep_is_arabic_error_not_silent(self):
+        # الانتظار السالب كان يُتجاهل صامتاً في الأصلي
+        # (ينتهي فوراً بنجاح) ويعطي رسالة مضيف عامة في
+        # المفسّر. الآن خطأ عربي محدد موحّد يسمّي القيمة،
+        # على نمط رسالة الجذر، والصفر يبقى مقبولاً
+        source = "انتظر -1 ثواني\nاطبع «انتهى»\n"
+        outputs = []
+        r = compile_and_run(source=source, timeout=10)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        outputs.append(r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "prog.rumh")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write(source)
+            r = subprocess.run(
+                [sys.executable,
+                 os.path.join(HERE, "..", "converter",
+                              "rumh_interpreter.py"), src],
+                capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=10)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        outputs.append(r.stderr)
+        for stderr in outputs:
+            self.assertIn("مدة الانتظار يجب أن تكون عدداً غير سالب",
+                          stderr)
+            self.assertIn("الذي أعطيته -1", stderr)
+            self.assertNotIn("قيمة لا تصلح هنا", stderr)
+        valid = "انتظر 0 ثواني\nاطبع «انتهى»\n"
+        r = compile_and_run(source=valid, timeout=10)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, "انتهى\n")
+
+    def test_repeat_count_negative_or_fractional_not_silent(self):
+        # عدد مرات تكرار سالب كان يمرّ صفر مرات صامتاً في
+        # الأصلي والمفسّر، فيظن المبتدئ أن الحلقة اشتغلت.
+        # الآن خطأ عربي محدد موحّد يسمّي القيمة على نمط
+        # رسالتي الجذر والانتظار السالب، والصفر يبقى مقبولاً
+        source = "كرر -3 مرات\nاطبع «أ»\nنهاية التكرار\nاطبع «انتهى»\n"
+        outputs = []
+        r = compile_and_run(source=source, timeout=10)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        outputs.append(r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "prog.rumh")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write(source)
+            r = subprocess.run(
+                [sys.executable,
+                 os.path.join(HERE, "..", "converter",
+                              "rumh_interpreter.py"), src],
+                capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=10)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        outputs.append(r.stderr)
+        for stderr in outputs:
+            self.assertIn("عدد مرات التكرار يجب أن يكون عدداً غير سالب",
+                          stderr)
+            self.assertIn("الذي أعطيته -3", stderr)
+            self.assertNotIn("قيمة لا تصلح هنا", stderr)
+        valid = "كرر 0 مرات\nاطبع «أ»\nنهاية التكرار\nاطبع «انتهى»\n"
+        r = compile_and_run(source=valid, timeout=10)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, "انتهى\n")
+        # والكسري كان يُقتطع صامتاً (2.5 تصير مرتين)
+        frac = "كرر 2.5 مرات\nاطبع «أ»\nنهاية التكرار\n"
+        r = compile_and_run(source=frac, timeout=10)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("عدد مرات التكرار يجب أن يكون عدداً بلا كسر",
+                      r.stderr)
+        self.assertIn("الذي أعطيته 2.5", r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "prog.rumh")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write(frac)
+            r = subprocess.run(
+                [sys.executable,
+                 os.path.join(HERE, "..", "converter",
+                              "rumh_interpreter.py"), src],
+                capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=10)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("عدد مرات التكرار يجب أن يكون عدداً بلا كسر",
+                      r.stderr)
+        self.assertIn("الذي أعطيته 2.5", r.stderr)
+        # والعدد التام بصيغة عشرية (ناتج قسمة مثلاً) يعمل
+        whole = "كرر 6 / 2 مرات\nاطبع «أ»\nنهاية التكرار\n"
+        r = compile_and_run(source=whole, timeout=10)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, "أ\nأ\nأ\n")
+
+    def test_fractional_index_and_randint_bounds_not_silent(self):
+        # رقم عنصر كسري كان يُقتطع صامتاً (1.9 تصير 1) في
+        # الأصلي والمفسّر، والقيمة المنطقية تمرّ 1 في الأصلي
+        # وحده، وحدّا العشوائي الكسريان يُقتطعان، والمعكوسان
+        # يبدّلهما الأصلي صامتاً ويعطي المفسّر رسالة عامة.
+        # الآن خطأ عربي محدد موحّد يسمّي القيمة في الطبقتين،
+        # والعدد التام بصيغة عشرية يبقى يعمل.
+        cases = [
+            ("ضع قائمة فيها 10 ثم 20 في ق\n"
+             "اطبع العنصر 1.9 من ق\n",
+             "رقم العنصر يجب أن يكون عدداً بلا كسر",
+             "الذي أعطيته 1.9"),
+            ("ضع قائمة فيها 10 ثم 20 في ق\n"
+             "اطبع العنصر صحيح من ق\n",
+             "رقم العنصر يجب أن يكون عدداً",
+             "قيمة منطقية"),
+            ("اطبع عدد عشوائي من 1.9 إلى 3\n",
+             "حدّا العدد العشوائي يجب أن يكونا عددين بلا كسر",
+             "الذي أعطيته 1.9"),
+            ("اطبع عدد عشوائي من 5 إلى 1\n",
+             "الحد الأدنى للعدد العشوائي أكبر من الحد الأعلى",
+             "من 5 إلى 1"),
+            ("اطبع عدد عشوائي من صحيح إلى 3\n",
+             "حدّا العدد العشوائي يجب أن يكونا عددين",
+             "قيمة منطقية"),
+        ]
+        for source, phrase, value in cases:
+            outputs = []
+            r = compile_and_run(source=source, timeout=10)
+            self.assertNotEqual(r.returncode, 0, (source, r.stdout))
+            outputs.append(r.stderr)
+            with tempfile.TemporaryDirectory() as tmp:
+                src = os.path.join(tmp, "prog.rumh")
+                with open(src, "w", encoding="utf-8") as fh:
+                    fh.write(source)
+                r = subprocess.run(
+                    [sys.executable,
+                     os.path.join(HERE, "..", "converter",
+                                  "rumh_interpreter.py"), src],
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=10)
+            self.assertNotEqual(r.returncode, 0, (source, r.stdout))
+            outputs.append(r.stderr)
+            for stderr in outputs:
+                self.assertIn(phrase, stderr, source)
+                self.assertIn(value, stderr, source)
+                self.assertNotIn("قيمة لا تصلح هنا", stderr, source)
+        valid = ("ضع قائمة فيها 10 ثم 20 في ق\n"
+                 "ضع 4 / 2 في ن\n"
+                 "اطبع العنصر ن من ق\n"
+                 "اطبع عدد عشوائي من 6 / 2 إلى 3\n")
+        r = compile_and_run(source=valid, timeout=10)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, "20\n3\n")
+
+    def test_exit_code_not_silent_or_generic(self):
+        # رمز خروج كسري كان يُقتطع صامتاً (2.5 تصير 2)
+        # والمنطقي يمرّ 1 في الأصلي والمفسّر، والنصي يعطي
+        # رسالة عامة في المفسّر ويقرأ مؤشره عدداً في الأصلي.
+        # الآن خطأ عربي محدد موحّد يسمّي القيمة في الطبقتين،
+        # والعدد التام بصيغة عشرية يبقى يعمل برمزه نفسه.
+        cases = [
+            ("أنهِ برمز 2.5\n",
+             "رمز الخروج يجب أن يكون عدداً بلا كسر",
+             "الذي أعطيته 2.5"),
+            ("أنهِ برمز صحيح\n",
+             "رمز الخروج يجب أن يكون عدداً",
+             "قيمة منطقية"),
+            ("أنهِ برمز «أ»\n",
+             "رمز الخروج يجب أن يكون عدداً",
+             "الذي أعطيته نص"),
+        ]
+        for source, phrase, value in cases:
+            outputs = []
+            r = compile_and_run(source=source, timeout=10)
+            self.assertNotEqual(r.returncode, 0, (source, r.stdout))
+            outputs.append(r.stderr)
+            with tempfile.TemporaryDirectory() as tmp:
+                src = os.path.join(tmp, "prog.rumh")
+                with open(src, "w", encoding="utf-8") as fh:
+                    fh.write(source)
+                r = subprocess.run(
+                    [sys.executable,
+                     os.path.join(HERE, "..", "converter",
+                                  "rumh_interpreter.py"), src],
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=10)
+            self.assertNotEqual(r.returncode, 0, (source, r.stdout))
+            outputs.append(r.stderr)
+            for stderr in outputs:
+                self.assertIn(phrase, stderr, source)
+                self.assertIn(value, stderr, source)
+                self.assertNotIn("قيمة لا تصلح هنا", stderr, source)
+        valid = "اطبع «قبل»\nأنهِ برمز 6 / 2\nاطبع «بعد»\n"
+        r = compile_and_run(source=valid, timeout=10)
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertEqual(r.stdout, "قبل\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "prog.rumh")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write(valid)
+            r = subprocess.run(
+                [sys.executable,
+                 os.path.join(HERE, "..", "converter",
+                              "rumh_interpreter.py"), src],
+                capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=10)
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertEqual(r.stdout, "قبل\n")
+
+    def test_boolean_is_not_a_number_in_arithmetic(self):
+        # القيمة المنطقية كانت تمرّ عدداً (صحيح = 1) صامتاً
+        # في الأصلي وحده: حساباً وتقريباً ومطلقاً ومجموعاً
+        # وناقصاً، بينما يرفضها المفسّر برسالة عربية محددة.
+        # الآن الطبقتان ترفضانها بنفس الرسالة، والحساب
+        # العادي يبقى كما هو.
+        cases = [
+            ("اطبع صحيح زائد 1\n", "العملية تحتاج إلى أعداد"),
+            ("اطبع تقريب صحيح\n", "«تقريب» يحتاج إلى عدد"),
+            ("اطبع مطلق صحيح\n", "«مطلق» يحتاج إلى عدد"),
+            ("اطبع مجموع قائمة فيها صحيح ثم 2\n",
+             "«مجموع» يحتاج إلى أعداد"),
+            ("اطبع ناقص صحيح\n", "«ناقص» يحتاج إلى عدد"),
+        ]
+        for source, phrase in cases:
+            outputs = []
+            r = compile_and_run(source=source, timeout=10)
+            self.assertNotEqual(r.returncode, 0, (source, r.stdout))
+            outputs.append(r.stderr)
+            with tempfile.TemporaryDirectory() as tmp:
+                src = os.path.join(tmp, "prog.rumh")
+                with open(src, "w", encoding="utf-8") as fh:
+                    fh.write(source)
+                r = subprocess.run(
+                    [sys.executable,
+                     os.path.join(HERE, "..", "converter",
+                                  "rumh_interpreter.py"), src],
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=10)
+            self.assertNotEqual(r.returncode, 0, (source, r.stdout))
+            outputs.append(r.stderr)
+            for stderr in outputs:
+                self.assertIn(phrase, stderr, source)
+                self.assertIn("قيمة منطقية", stderr, source)
+        valid = ("اطبع 1 زائد 2 ثم تقريب 2.6 ثم مطلق ناقص 3 "
+                 "ثم مجموع قائمة فيها 1 ثم 2\n")
+        r = compile_and_run(source=valid, timeout=10)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, "3 3 3 3\n")
+
+    def test_boolean_is_not_a_number_in_comparison(self):
+        # المنطقي كان يساوي 1 ويقارَن بعدد صامتاً في الطبقتين
+        # (صحيح يساوي 1، وصحيح أكبر من 0، وصحيح في قائمة
+        # فيها 1)، خلافاً لرفضه في الحساب. الآن المساواة
+        # بلا تطابق نوع تعطي خطأً منطقياً كما مع النص،
+        # والترتيب خطأ عربي محدد، ومساواة المنطقي بنفسه تبقى.
+        equal_cases = [
+            ("اطبع صحيح يساوي 1\n", "خطأ\n"),
+            ("اطبع خطأ يساوي 0\n", "خطأ\n"),
+            ("اطبع صحيح لا يساوي 1\n", "صحيح\n"),
+            ("اطبع صحيح في قائمة فيها 1 ثم 2\n", "خطأ\n"),
+            ("اطبع صحيح يساوي صحيح ثم 1 يساوي 1\n",
+             "صحيح صحيح\n"),
+        ]
+        order_cases = [
+            "اطبع صحيح أكبر من 0\n",
+            "اطبع صحيح أكبر من خطأ\n",
+        ]
+        def run_both(source):
+            outs = []
+            r = compile_and_run(source=source, timeout=10)
+            outs.append(r)
+            with tempfile.TemporaryDirectory() as tmp:
+                src = os.path.join(tmp, "prog.rumh")
+                with open(src, "w", encoding="utf-8") as fh:
+                    fh.write(source)
+                outs.append(subprocess.run(
+                    [sys.executable,
+                     os.path.join(HERE, "..", "converter",
+                                  "rumh_interpreter.py"), src],
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=10))
+            return outs
+        for source, expected in equal_cases:
+            for r in run_both(source):
+                self.assertEqual(r.returncode, 0, (source, r.stderr))
+                self.assertEqual(r.stdout, expected, source)
+        for source in order_cases:
+            for r in run_both(source):
+                self.assertNotEqual(r.returncode, 0, (source, r.stdout))
+                self.assertIn("لا يمكن مقارنة", r.stderr, source)
+                self.assertIn("قيمة منطقية", r.stderr, source)
+
+    def test_sort_and_min_max_do_not_compare_booleans(self):
+        # الترتيب كان يمرّ صامتاً على المنطقي والمختلط في
+        # الأصلي (المقارنة ترجع صفراً فيبقى الترتيب كما هو)،
+        # والمفسّر يعامل صحيح عدداً في الأكبر والأصغر والترتيب،
+        # خلافاً لرفض مقارنة الترتيب نفسها. الآن خطأ عربي
+        # محدد واحد في الطبقتين، وترتيب الأعداد والنصوص يبقى.
+        cases = [
+            "اطبع أصغر عنصر من قائمة فيها صحيح ثم 2\n",
+            "اطبع أكبر عنصر من قائمة فيها صحيح ثم خطأ\n",
+            "ضع قائمة فيها صحيح ثم 1 في ق\nرتب ق\nاطبع ق\n",
+            "ضع قائمة فيها «ب» ثم 1 في ق\nرتب ق\nاطبع ق\n",
+        ]
+        def run_both(source):
+            outs = [compile_and_run(source=source, timeout=10)]
+            with tempfile.TemporaryDirectory() as tmp:
+                src = os.path.join(tmp, "prog.rumh")
+                with open(src, "w", encoding="utf-8") as fh:
+                    fh.write(source)
+                outs.append(subprocess.run(
+                    [sys.executable,
+                     os.path.join(HERE, "..", "converter",
+                                  "rumh_interpreter.py"), src],
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=10))
+            return outs
+        for source in cases:
+            for r in run_both(source):
+                self.assertNotEqual(r.returncode, 0, (source, r.stdout))
+                self.assertIn("لا يمكن مقارنة", r.stderr, source)
+        valid = ("ضع قائمة فيها 3 ثم 1 ثم 2 في ق\nرتب ق\n"
+                 "اطبع ق\n"
+                 "اطبع أصغر عنصر من ق ثم أكبر عنصر من ق\n")
+        for r in run_both(valid):
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, "[1, 2, 3]\n1 3\n")
+
+    def test_last_of_empty_says_empty_not_numbering(self):
+        # «آخر عنصر» من قائمة فارغة كان يقول «الترقيم يبدأ
+        # من 1» لأن الرقم المحسوب صفر، وهو مضلل: المشكلة
+        # الفراغ لا الترقيم، كما يقول «أول عنصر» أصلاً.
+        cases = [
+            ("ضع قائمة فارغة في ق\nاطبع آخر عنصر من ق\n",
+             "القائمة فارغة"),
+            ("اطبع آخر حرف من «»\n", "النص فارغ"),
+        ]
+        def run_both(source):
+            outs = [compile_and_run(source=source, timeout=10)]
+            with tempfile.TemporaryDirectory() as tmp:
+                src = os.path.join(tmp, "prog.rumh")
+                with open(src, "w", encoding="utf-8") as fh:
+                    fh.write(source)
+                outs.append(subprocess.run(
+                    [sys.executable,
+                     os.path.join(HERE, "..", "converter",
+                                  "rumh_interpreter.py"), src],
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=10))
+            return outs
+        for source, needle in cases:
+            for r in run_both(source):
+                self.assertNotEqual(r.returncode, 0, (source, r.stdout))
+                self.assertIn(needle, r.stderr, source)
+        # العنصر 0 من قائمة غير فارغة يبقى خطأ ترقيم،
+        # وآخر عنصر من غير فارغة يعمل كما كان
+        zero = "ضع قائمة فيها 10 ثم 20 في ق\nاطبع العنصر 0 من ق\n"
+        for r in run_both(zero):
+            self.assertNotEqual(r.returncode, 0, r.stdout)
+            self.assertIn("يبدأ من 1", r.stderr)
+        valid = ("ضع قائمة فيها 10 ثم 20 في ق\n"
+                 "اطبع آخر عنصر من ق ثم آخر حرف من «سارة»\n")
+        for r in run_both(valid):
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, "20 ة\n")
+
     def test_closure_counter_factory(self):
         src = (
             "دالة صانع تأخذ البداية\n"
@@ -1401,6 +1758,26 @@ class TestNative(unittest.TestCase):
             self.assertEqual(r.returncode, 1)
             self.assertIn("خطأ في السطر 5", r.stderr)
             self.assertIn("القسمة على صفر", r.stderr)
+            # خطأ رأس التكرار يشير إلى سطر الرأس لا سطر
+            # «نهاية التكرار»: عقدة الكتلة تُبنى بعد قراءة
+            # الجسم فكان سطرها سطر الإغلاق عند المترجم الذاتي
+            for name, source, needle in (
+                ("repeatline",
+                 "اطبع «البداية»\nكرر «ثلاث» مرات\n"
+                 "اطبع «أ»\nنهاية التكرار\n",
+                 "عدد مرات التكرار يجب أن يكون عدداً"),
+                ("rangeline",
+                 "اطبع «البداية»\nلكل س من «أ» إلى 3\n"
+                 "اطبع س\nنهاية التكرار\n",
+                 "حدّا التكرار يحتاجان إلى عددين"),
+            ):
+                exe = self._selfhost_compile(mutarjim, tmp, name, source)
+                r = subprocess.run([exe], capture_output=True, text=True,
+                                   encoding="utf-8", errors="replace",
+                                   env={}, cwd=tmp, timeout=10)
+                self.assertEqual(r.returncode, 1, r.stdout)
+                self.assertIn("خطأ في السطر 2", r.stderr)
+                self.assertIn(needle, r.stderr)
             exe = self._selfhost_compile(
                 mutarjim, tmp, "page",
                 "ضع صفحة عنوانها «موقعي» فيها عنوان كبير «مرحباً» "

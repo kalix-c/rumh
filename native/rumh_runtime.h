@@ -1093,7 +1093,42 @@ static long long rumh_repeat_count(int line,Value v){
             rumh_type_name_ar(v));
         rumh_error(line,buf);
     }
+    if(as_double(v)<0){ /* السالب كان يمرّ صفر مرات صامتاً */
+        char buf[512];
+        snprintf(buf,sizeof buf,
+            "عدد مرات التكرار يجب أن يكون عدداً غير سالب، لكن الذي أعطيته %g، وهو سالب.",
+            as_double(v));
+        rumh_error(line,buf);
+    }
+    if(as_double(v)!=floor(as_double(v))){ /* الكسر كان يُقتطع صامتاً */
+        char buf[512];
+        snprintf(buf,sizeof buf,
+            "عدد مرات التكرار يجب أن يكون عدداً بلا كسر، لكن الذي أعطيته %g، وفيه كسر.",
+            as_double(v));
+        rumh_error(line,buf);
+    }
     return (long long)as_double(v);
+}
+/* رمز خروج «أنهِ برمز …»: الكسري كان يُقتطع صامتاً
+   (2.5 تصير 2) والمنطقي يمرّ 1، والنصي يقرأ as_double
+   مؤشره عدداً. الفحص يسمّي نوع ما أُعطي أو كسره،
+   مطابقاً للمفسّر. */
+static int rumh_exit_code(int line,Value v){
+    if(v.type==1||!is_num(v)){ /* type 1 قيمة منطقية، ليست عدداً هنا */
+        char buf[512];
+        snprintf(buf,sizeof buf,
+            "رمز الخروج يجب أن يكون عدداً، لكن الذي أعطيته %s.",
+            rumh_type_name_ar(v));
+        rumh_error(line,buf);
+    }
+    if(as_double(v)!=floor(as_double(v))){ /* الكسر كان يُقتطع صامتاً */
+        char buf[512];
+        snprintf(buf,sizeof buf,
+            "رمز الخروج يجب أن يكون عدداً بلا كسر، لكن الذي أعطيته %g، وفيه كسر.",
+            as_double(v));
+        rumh_error(line,buf);
+    }
+    return (int)as_double(v);
 }
 
 static void format_value(Value v,char* buf,size_t n,int inner);
@@ -1215,6 +1250,8 @@ static Value rumh_format(int line,Value fmt,int nargs,...){
     free(f); return v_str_own(out);
 }
 static int values_equal(Value a,Value b){
+    /* المنطقي (type 1) لا يساوي عدداً: صحيح ليست 1 */
+    if((a.type==1)!=(b.type==1)) return 0;
     if(is_num(a)&&is_num(b)) return as_double(a)==as_double(b);
     if(is_str(a)&&is_str(b))
         return str_bytes(a)==str_bytes(b)&&!strcmp(str_cstr(a),str_cstr(b));
@@ -1230,7 +1267,8 @@ static int values_equal(Value a,Value b){
     default:return a.i==b.i; }
 }
 static int value_cmp(Value a,Value b,int line){
-    if(is_num(a)&&is_num(b)){ double x=as_double(a),y=as_double(b); return x<y?-1:x>y?1:0; }
+    /* ترتيب المنطقي أو مقارنته بعدد خطأ عربي لا نتيجة صامتة */
+    if(a.type!=1&&b.type!=1&&is_num(a)&&is_num(b)){ double x=as_double(a),y=as_double(b); return x<y?-1:x>y?1:0; }
     if(is_str(a)&&is_str(b)) return strcmp(str_cstr(a),str_cstr(b));
     { char buf[256]; snprintf(buf,sizeof buf,"لا يمكن مقارنة «%s» بـ«%s». قارن عدداً بعدد أو نصاً بنص.",rumh_type_name_ar(a),rumh_type_name_ar(b)); rumh_error(line,buf); } return 0;
 }
@@ -1275,7 +1313,9 @@ static Value rumh_binop(int line,const char* op,Value a,Value b){
         for(int i=0;i<b.list->len;i++){ if(r.list->len>=r.list->cap){r.list->cap=r.list->cap?r.list->cap*2:8;r.list->items=realloc(r.list->items,r.list->cap*sizeof(Value));} r.list->items[r.list->len++]=b.list->items[i]; }
         return r;
     }
-    if(!is_num(a)||!is_num(b)){ char buf[384]; snprintf(buf,sizeof buf,"العملية تحتاج إلى أعداد، لكن أحد طرفيها %s. إذا أردت أن تصل نصاً استعمل «زائد» مع نص في أحد الطرفين.",rumh_type_name_ar(!is_num(a)?a:b)); rumh_error(line,buf); }
+    /* القيمة المنطقية ليست عدداً هنا: كانت تمرّ 1 صامتة
+       في الأصلي وحده ويرفضها المفسّر */
+    if(a.type==1||b.type==1||!is_num(a)||!is_num(b)){ char buf[384]; snprintf(buf,sizeof buf,"العملية تحتاج إلى أعداد، لكن أحد طرفيها %s. إذا أردت أن تصل نصاً استعمل «زائد» مع نص في أحد الطرفين.",rumh_type_name_ar((a.type==1||!is_num(a))?a:b)); rumh_error(line,buf); }
     double x=as_double(a),y=as_double(b);
     int both_int=(a.type!=3&&b.type!=3);
     if(!strcmp(op,"+")) return both_int?v_int(a.i+b.i):v_double(x+y);
@@ -1319,7 +1359,7 @@ static Value rumh_compare(int line,const char* op,Value a,Value b){
     return v_bool(0);
 }
 static Value rumh_neg(int line,Value a){
-    if(!is_num(a))rumh_need_error(line,"«ناقص» يحتاج إلى عدد",a);
+    if(a.type==1||!is_num(a))rumh_need_error(line,"«ناقص» يحتاج إلى عدد",a);
     return a.type==3?v_double(-a.d):v_int(-a.i);
 }
 static int utf8_len(const char* s){ int n=0; for(const unsigned char* p=(const unsigned char*)s;*p;p++) if((*p&0xC0)!=0x80)n++; return n; }
@@ -1350,7 +1390,7 @@ static Value rumh_builtin(int line,const char* name,Value v){
     if(!strcmp(name,"len")) return v_int(rumh_len_int(v,line));
     if(!strcmp(name,"sum")){ if(v.type!=5)rumh_need_error(line,"«مجموع» يحتاج إلى قائمة أعداد",v);
         double s=0; int allint=1;
-        for(int i=0;i<v.list->len;i++){ if(!is_num(v.list->items[i])){ char buf[256]; snprintf(buf,sizeof buf,"«مجموع» يحتاج إلى أعداد، لكن أحد عناصرها %s.",rumh_type_name_ar(v.list->items[i])); rumh_error(line,buf); }
+        for(int i=0;i<v.list->len;i++){ if(v.list->items[i].type==1||!is_num(v.list->items[i])){ char buf[256]; snprintf(buf,sizeof buf,"«مجموع» يحتاج إلى أعداد، لكن أحد عناصرها %s.",rumh_type_name_ar(v.list->items[i])); rumh_error(line,buf); }
             if(v.list->items[i].type==3)allint=0; s+=as_double(v.list->items[i]); }
         return allint?v_int((long long)s):v_double(s); }
     if(!strcmp(name,"max")||!strcmp(name,"min")){
@@ -1359,9 +1399,9 @@ static Value rumh_builtin(int line,const char* name,Value v){
         for(int i=1;i<v.list->len;i++){ int c=value_cmp(v.list->items[i],best,line);
             if((!strcmp(name,"max")&&c>0)||(!strcmp(name,"min")&&c<0))best=v.list->items[i]; }
         return best; }
-    if(!strcmp(name,"round")){ if(!is_num(v))rumh_need_error(line,"«تقريب» يحتاج إلى عدد",v);
+    if(!strcmp(name,"round")){ if(v.type==1||!is_num(v))rumh_need_error(line,"«تقريب» يحتاج إلى عدد",v);
         return v_int((long long)llround(as_double(v))); }
-    if(!strcmp(name,"abs")){ if(!is_num(v))rumh_need_error(line,"«مطلق» يحتاج إلى عدد",v);
+    if(!strcmp(name,"abs")){ if(v.type==1||!is_num(v))rumh_need_error(line,"«مطلق» يحتاج إلى عدد",v);
         return v.type==3?v_double(fabs(v.d)):v_int(v.i<0?-v.i:v.i); }
     rumh_error(line,"دالة مدمجة مجهولة."); return v_nil();
 }
@@ -1381,8 +1421,17 @@ static Value rumh_card(int line,int n,...){ (void)line;
     va_end(ap); return v;
 }
 static Value rumh_index(int line,Value container,Value index){
-    if(!is_num(index)){ char buf[256]; snprintf(buf,sizeof buf,"رقم العنصر يجب أن يكون عدداً، لكن الذي أعطيته %s.",rumh_type_name_ar(index)); rumh_error(line,buf); }
+    /* القيمة المنطقية كانت تمرّ 1 هنا ويرفضها المفسّر،
+       والكسري يُقتطع صامتاً (1.9 تصير 1) في الطبقتين */
+    if(index.type==1||!is_num(index)){ char buf[256]; snprintf(buf,sizeof buf,"رقم العنصر يجب أن يكون عدداً، لكن الذي أعطيته %s.",rumh_type_name_ar(index)); rumh_error(line,buf); }
+    if(as_double(index)!=floor(as_double(index))){ char buf[256]; snprintf(buf,sizeof buf,"رقم العنصر يجب أن يكون عدداً بلا كسر، لكن الذي أعطيته %g، وفيه كسر.",as_double(index)); rumh_error(line,buf); }
     long long idx=(long long)as_double(index);
+    /* «آخر عنصر» من فارغ رقمه المحسوب صفر، والمشكلة الفراغ
+       لا الترقيم، فالرسالة تسمّي الفراغ كما في «أول عنصر» */
+    if(idx==0&&container.type==5&&container.list->len==0)
+        rumh_error(line,"القائمة فارغة، فلا عنصر فيها بعد. أضف إليها أولاً.");
+    if(idx==0&&is_str(container)&&utf8_len(str_cstr(container))==0)
+        rumh_error(line,"النص فارغ، فلا حرف فيه بعد.");
     if(idx<1)rumh_error(line,"ترقيم العناصر يبدأ من 1.");
     if(container.type==5){ if(idx>container.list->len){
             char buf[256];
@@ -1477,9 +1526,15 @@ static void rumh_list_remove_value(int line,Value v,Value item){
         memmove(&v.list->items[i],&v.list->items[i+1],(v.list->len-i-1)*sizeof(Value));
         v.list->len--; return; }
     rumh_error(line,"القيمة غير موجودة في القائمة. تأكد منها قبل الحذف."); }
+/* الترتيب يتحقق قبل الفرز: المنطقي والمختلط خطأ عربي
+   محدد كما في مقارنة الترتيب، لا بقاء صامت على الترتيب */
+static void rumh_sort_checked(int line,Value v){
+    for(int i=1;i<v.list->len;i++) (void)value_cmp(v.list->items[i],v.list->items[0],line);
+    qsort(v.list->items,v.list->len,sizeof(Value),cmp_values_qsort);
+}
 static void rumh_list_sort(Env* e,int line,const char* name){
     Value v=env_get(e,name,line); if(v.type!=5)rumh_need_error(line,"«رتب» تحتاج إلى قائمة",v);
-    qsort(v.list->items,v.list->len,sizeof(Value),cmp_values_qsort);
+    rumh_sort_checked(line,v);
 }
 static void rumh_list_reverse(Env* e,int line,const char* name){
     Value v=env_get(e,name,line); if(v.type!=5)rumh_need_error(line,"«اعكس» تحتاج إلى قائمة",v);
@@ -1488,7 +1543,7 @@ static void rumh_list_reverse(Env* e,int line,const char* name){
 }
 static void rumh_list_sort_value(int line,Value v){
     if(v.type!=5)rumh_need_error(line,"«رتب» تحتاج إلى قائمة",v);
-    qsort(v.list->items,v.list->len,sizeof(Value),cmp_values_qsort); }
+    rumh_sort_checked(line,v); }
 static void rumh_list_reverse_value(int line,Value v){
     if(v.type!=5)rumh_need_error(line,"«اعكس» تحتاج إلى قائمة",v);
     for(int i=0,j=v.list->len-1;i<j;i++,j--){ Value t=v.list->items[i];
@@ -1686,9 +1741,16 @@ static Value rumh_regex_split(int line,Value text,Value pat){
     list_push(&r,v_str(s+last));
     regfree(&re); free(s); free(p); return r; }
 static Value rumh_randint(int line,Value lo,Value hi){
-    if(!is_num(lo)||!is_num(hi))rumh_need_error(line,"«العشوائي» يحتاج إلى عددين",!is_num(lo)?lo:hi);
+    /* الكسري كان يُقتطع صامتاً، والمعكوس يُبدَّل صامتاً هنا
+       وبرسالة عامة في المفسّر، والمنطقي يمرّ 1 */
+    if(lo.type==1||!is_num(lo)||hi.type==1||!is_num(hi)){
+        Value bad=(lo.type==1||!is_num(lo))?lo:hi;
+        char buf[256]; snprintf(buf,sizeof buf,"حدّا العدد العشوائي يجب أن يكونا عددين، لكن الذي أعطيته %s.",rumh_type_name_ar(bad)); rumh_error(line,buf); }
+    if(as_double(lo)!=floor(as_double(lo))||as_double(hi)!=floor(as_double(hi))){
+        double bad=as_double(lo)!=floor(as_double(lo))?as_double(lo):as_double(hi);
+        char buf[256]; snprintf(buf,sizeof buf,"حدّا العدد العشوائي يجب أن يكونا عددين بلا كسر، لكن الذي أعطيته %g، وفيه كسر.",bad); rumh_error(line,buf); }
     long long a=(long long)as_double(lo),b=(long long)as_double(hi);
-    if(b<a){long long t=a;a=b;b=t;}
+    if(b<a){ char buf[256]; snprintf(buf,sizeof buf,"الحد الأدنى للعدد العشوائي أكبر من الحد الأعلى: كتبت من %lld إلى %lld. اكتب الأصغر أولاً.",a,b); rumh_error(line,buf); }
     return v_int(a + (long long)(rand()%(b-a+1)));
 }
 static Value rumh_choice(int line,Value v){
@@ -1708,14 +1770,22 @@ static Value rumh_today(void){ char buf[32]; time_t t=time(NULL);
 static Value rumh_now(void){ char buf[32]; time_t t=time(NULL);
     strftime(buf,sizeof buf,"%Y-%m-%d %H:%M:%S",localtime(&t)); return v_str(buf); }
 /* «انتظر … ثواني» بغير عدد كان يُتجاهل صامتاً هنا وبرسالة
-   مضيف عامة في المفسّر، والقيمة المنطقية تنتظر ثانية.
-   الفحص يسمّي نوع ما أُعطي، مطابقاً للمفسّر. */
+   مضيف عامة في المفسّر، والقيمة المنطقية تنتظر ثانية،
+   والسالب يُتجاهل صامتاً هنا وبرسالة عامة في المفسّر.
+   الفحص يسمّي نوع ما أُعطي أو قيمته، مطابقاً للمفسّر. */
 static void rumh_sleep(int line,Value v){
     if(v.type==1||!is_num(v)){ /* type 1 قيمة منطقية، ليست عدداً هنا */
         char buf[512];
         snprintf(buf,sizeof buf,
             "مدة الانتظار يجب أن تكون عدداً من الثواني، لكن الذي أعطيته %s.",
             rumh_type_name_ar(v));
+        rumh_error(line,buf);
+    }
+    if(as_double(v)<0){
+        char buf[512];
+        snprintf(buf,sizeof buf,
+            "مدة الانتظار يجب أن تكون عدداً غير سالب من الثواني، لكن الذي أعطيته %g، وهو سالب.",
+            as_double(v));
         rumh_error(line,buf);
     }
     if(as_double(v)>0) usleep((useconds_t)(as_double(v)*1000000));

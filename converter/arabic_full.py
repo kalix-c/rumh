@@ -366,7 +366,36 @@ class ExprParser:
             low = self.parse_additive()
             self.expect("إلى", hint="اكتب: عدد عشوائي من 1 إلى 100.")
             high = self.parse_additive()
-            return f"__import__('random').randint({low}, {high})"
+            # نفس فحص الأصلي والمفسّر ورسائلهما: المنطقي كان
+            # يمرّ 1 صامتاً هنا، والكسري والمعكوس وغير العدد
+            # برسالة Python عامة. التعبير المولّد يفحص الحدّين
+            # قبل randint ويسمّي القيمة الخاطئة بالعربية.
+            return (
+                "(lambda _lo, _hi, _t=lambda _v: "
+                "'لا شيء' if _v is None else "
+                "'قيمة منطقية' if isinstance(_v, bool) else "
+                "'عدد' if isinstance(_v, (int, float)) else "
+                "'نص' if isinstance(_v, str) else "
+                "'قائمة' if isinstance(_v, list) else "
+                "'بطاقة' if isinstance(_v, dict) else 'شيء من صنف': "
+                "(_ for _ in ()).throw(ValueError("
+                "f'حدّا العدد العشوائي يجب أن يكونا عددين، لكن الذي "
+                "أعطيته {_t(_lo if isinstance(_lo, bool) or not "
+                "isinstance(_lo, (int, float)) else _hi)}.')) "
+                "if isinstance(_lo, bool) or not isinstance(_lo, (int, float)) "
+                "or isinstance(_hi, bool) or not isinstance(_hi, (int, float)) "
+                "else (_ for _ in ()).throw(ValueError("
+                "f'حدّا العدد العشوائي يجب أن يكونا عددين بلا كسر، لكن "
+                "الذي أعطيته {(_lo if _lo != int(_lo) else _hi):g}، "
+                "وفيه كسر.')) "
+                "if _lo != int(_lo) or _hi != int(_hi) "
+                "else (_ for _ in ()).throw(ValueError("
+                "f'الحد الأدنى للعدد العشوائي أكبر من الحد الأعلى: "
+                "كتبت من {int(_lo)} إلى {int(_hi)}. اكتب الأصغر أولاً.')) "
+                "if _hi < _lo "
+                "else __import__('random').randint(int(_lo), int(_hi)))"
+                f"({low}, {high})"
+            )
         if self.accept("اختر", "عنصر", "عشوائي", "من"):
             return f"__import__('random').choice({self.parse_atom()})"
         if self.accept("الجذر", "التربيعي"):

@@ -133,7 +133,7 @@ def _build_selfhost(source_path: str, c_path: str) -> bool:
          os.path.join(HERE, "rumh_runtime.h")],
         capture_output=True, text=True, env=env,
         cwd=os.path.dirname(os.path.abspath(source_path)) or ".")
-    if proc.returncode != 0 or "خطأ" in proc.stdout:
+    if proc.returncode != 0 or "خطأ" in proc.stdout or "خطأ" in proc.stderr:
         return False
     return os.path.isfile(c_path) and os.path.getsize(c_path) > 0
 

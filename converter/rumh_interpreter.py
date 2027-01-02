@@ -3202,7 +3202,11 @@ class ExprParser:
             self.pos += 1
             return self.n("compare", op=tok.text, left=left,
                           right=self.parse_additive())
-        if self.allow_in and self.accept("في"):
+        nxt = [self.peek(i).norm if self.peek(i) else None
+               for i in range(3)]
+        if self.allow_in and nxt != [normalize(w) for w in
+                                     ("في", "مخرج", "الخطأ")] \
+                and self.accept("في"):
             return self.n("compare", op="in", left=left,
                           right=self.parse_additive())
         return left
@@ -5156,8 +5160,9 @@ class Parser:
                     p.pos += 1; color = COLORS[COLOR_FORMS[w]]
                 elif p.accept("بلون"):
                     color = COLORS.get(p.expect_name("اسم اللون"), 0)
+            err = p.accept("في", "مخرج", "الخطأ")
             p.ensure_end()
-            return n("print", values=values, color=color)
+            return n("print", values=values, color=color, err=err)
         if p.accept("اسأل"):
             numeric = p.accept("عن", "عدد")
             prompt = p.expect_string(
@@ -7334,11 +7339,15 @@ class Interpreter:
                 values = [self.evaluate(v, env) for v in a["values"]]
                 text = " ".join(format_value(v) for v in values)
                 code = a.get("color", 0) or self.default_color
+                stream = sys.stderr if a.get("err") else sys.stdout
                 if code and os.environ.get("NO_COLOR") is None and (
                         os.environ.get("RUMH_COLOR") == "1"
-                        or sys.stdout.isatty()):
+                        or stream.isatty()):
                     text = f"\033[{code}m{text}\033[0m"
-                self.output_fn(text + "\n")
+                if a.get("err"):
+                    print(text, file=sys.stderr)
+                else:
+                    self.output_fn(text + "\n")
             elif kind == "ask":
                 answer = self._ask(nd, a["prompt"])
                 if a["numeric"]:

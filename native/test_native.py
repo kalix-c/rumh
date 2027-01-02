@@ -1119,6 +1119,31 @@ class TestNative(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(r.stdout, "أ-ب\nأب\nأج\n")
 
+    def test_print_to_error_output_all_layers(self):
+        # «اطبع ... في مخرج الخطأ» يذهب إلى stderr لا stdout،
+        # حتى لا تقرأ الأدوات والسكربتات رسالة خطأ على أنها
+        # ناتج ناجح. الطباعة العادية تبقى في stdout.
+        def run_both(source):
+            outs = [compile_and_run(source=source, timeout=10)]
+            with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "prog.rumh")
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(source)
+                outs.append(subprocess.run(
+                    [sys.executable,
+                     os.path.join(HERE, "..", "converter",
+                                  "rumh_interpreter.py"), path],
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=10))
+            return outs
+        src = ("اطبع «ناتج عادي»\n"
+               "اطبع «تنبيه للمستخدم» في مخرج الخطأ\n"
+               "اطبع «أ» ثم «ب» في مخرج الخطأ\n")
+        for r in run_both(src):
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, "ناتج عادي\n")
+            self.assertEqual(r.stderr, "تنبيه للمستخدم\nأ ب\n")
+
     def test_closure_counter_factory(self):
         src = (
             "دالة صانع تأخذ البداية\n"
@@ -2273,8 +2298,10 @@ class TestNative(unittest.TestCase):
                     [mutarjim, src, os.path.join(tmp, f"broken{i}.c")],
                     capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=tmp, timeout=60)
                 self.assertNotEqual(gen.returncode, 0, source)
-                self.assertIn("خطأ في السطر", gen.stdout, source)
-                self.assertIn(needle, gen.stdout, source)
+                # خطأ الترجمة على مخرج الخطأ لا الناتج العادي
+                self.assertEqual(gen.stdout, "", source)
+                self.assertIn("خطأ في السطر", gen.stderr, source)
+                self.assertIn(needle, gen.stderr, source)
             # برنامج سليم ما زال يترجم ويشتغل
             exe = self._selfhost_compile(
                 mutarjim, tmp, "good",
@@ -2380,7 +2407,7 @@ class TestNative(unittest.TestCase):
                 capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=tmp,
                 timeout=300)
             self.assertEqual(chk.returncode, 2)
-            self.assertIn("نهاية", chk.stdout)
+            self.assertIn("نهاية", chk.stderr)
             # اسأل: اسم الجواب تعريف عادي، لا خطأ داخلي من المدقق
             ask = os.path.join(tmp, "ask.rumh")
             with open(ask, "w", encoding="utf-8") as fh:

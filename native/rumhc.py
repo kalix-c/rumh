@@ -831,7 +831,10 @@ class Compiler:
         if k == "setcolor":
             return [f"{pad}rumh_set_color({a.get('color',0)});"]
         if k == "print":
-            if a.get("color"):
+            if a.get("err"):
+                call = self._seq(f"rumh_print_err({line},{len(a['values'])}",
+                                 [self.expr(v) for v in a["values"]])
+            elif a.get("color"):
                 call = self._seq(
                     f"rumh_print_color({line},{a['color']},"
                     f"{len(a['values'])}",

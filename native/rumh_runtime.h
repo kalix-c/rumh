@@ -1193,6 +1193,12 @@ static void rumh_print(int line,int nargs,...){
         char* s=value_to_string(v); printf("%s%s",i?" ":"",s); free(s); }
     va_end(ap); if(on) printf("\033[0m"); printf("\n"); fflush(stdout);
 }
+static void rumh_print_err(int line,int nargs,...){
+    (void)line; va_list ap; va_start(ap,nargs);
+    for(int i=0;i<nargs;i++){ Value v=va_arg(ap,Value);
+        char* s=value_to_string(v); fprintf(stderr,"%s%s",i?" ":"",s); free(s); }
+    va_end(ap); fprintf(stderr,"\n"); fflush(stderr);
+}
 static Value rumh_raise(int line,Value v){
     char* s=value_to_string(v); rumh_error(line,s); return v_nil(); }
 

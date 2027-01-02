@@ -1324,17 +1324,32 @@ static Value rumh_binop(int line,const char* op,Value a,Value b){
     if(!strcmp(op,"/")){ if(y==0)rumh_error(line,"لا يمكن القسمة على صفر."); return v_double(x/y); }
     if(!strcmp(op,"%")){ if(y==0)rumh_error(line,"لا يمكن القسمة على صفر.");
         return both_int?v_int(((a.i%b.i)+b.i)%b.i):v_double(fmod(x,y)); }
-    if(!strcmp(op,"**")){ double r=pow(x,y);
+    if(!strcmp(op,"**")){
+        /* أس بلا ناتج حقيقي أو أكبر من أن يُحفظ كان يمرّ
+           صامتاً (-nan أو inf) ويختلف عن المفسّر */
+        if(x<0&&y!=floor(y))rumh_error(line,"لا يمكن رفع عدد سالب إلى أس كسري، فالناتج ليس عدداً حقيقياً.");
+        if(x==0&&y<0)rumh_error(line,"لا يمكن القسمة على صفر.");
+        double r=pow(x,y);
+        if(isinf(r))rumh_error(line,"ناتج الأس أكبر من أن يُحفظ في عدد.");
         return (both_int&&y>=0&&r==floor(r)&&fabs(r)<9e15)?v_int((long long)r):v_double(r); }
     rumh_error(line,"عملية مجهولة."); return v_nil();
 }
-static int contains_value(Value container,Value item){
-    if(is_str(container)&&is_str(item))
-        return strstr(str_cstr(container),str_cstr(item))!=NULL;
+static int contains_value(int line,Value container,Value item){
+    /* البحث بخلط أنواع كان يرجع «خطأ» صامتاً فيظن المبتدئ
+       أن القيمة غير موجودة؛ الآن خطأ محدد كما في المفسّر */
+    if(is_str(container)){
+        if(!is_str(item))rumh_need_error(line,
+            "البحث داخل نص يحتاج إلى نص تبحث عنه",item);
+        return strstr(str_cstr(container),str_cstr(item))!=NULL; }
     if(container.type==5){ for(int i=0;i<container.list->len;i++)
         if(values_equal(container.list->items[i],item))return 1; return 0; }
-    if(container.type==6||container.type==7){ if(!is_str(item))return 0;
+    if(container.type==6||container.type==7){
+        if(!is_str(item))rumh_need_error(line,
+            "البحث في بطاقة يحتاج إلى اسم معلومة نصي",item);
         Value t; return map_get(container.map,str_cstr(item),&t); }
+    rumh_need_error(line,
+        "البحث بـ«في» يحتاج إلى قائمة أو نص أو بطاقة تبحث فيها",
+        container);
     return 0;
 }
 static Value rumh_compare(int line,const char* op,Value a,Value b){
@@ -1348,9 +1363,9 @@ static Value rumh_compare(int line,const char* op,Value a,Value b){
     }
     if(!strcmp(op,"==")) return v_bool(values_equal(a,b));
     if(!strcmp(op,"!=")) return v_bool(!values_equal(a,b));
-    if(!strcmp(op,"in")) return v_bool(contains_value(b,a));
-    if(!strcmp(op,"not in")) return v_bool(!contains_value(b,a));
-    if(!strcmp(op,"contains")) return v_bool(contains_value(a,b));
+    if(!strcmp(op,"in")) return v_bool(contains_value(line,b,a));
+    if(!strcmp(op,"not in")) return v_bool(!contains_value(line,b,a));
+    if(!strcmp(op,"contains")) return v_bool(contains_value(line,a,b));
     int c=value_cmp(a,b,line);
     if(!strcmp(op,">"))return v_bool(c>0);
     if(!strcmp(op,"<"))return v_bool(c<0);
@@ -1393,6 +1408,12 @@ static Value rumh_builtin(int line,const char* name,Value v){
         for(int i=0;i<v.list->len;i++){ if(v.list->items[i].type==1||!is_num(v.list->items[i])){ char buf[256]; snprintf(buf,sizeof buf,"«مجموع» يحتاج إلى أعداد، لكن أحد عناصرها %s.",rumh_type_name_ar(v.list->items[i])); rumh_error(line,buf); }
             if(v.list->items[i].type==3)allint=0; s+=as_double(v.list->items[i]); }
         return allint?v_int((long long)s):v_double(s); }
+    if(!strcmp(name,"avg")){ if(v.type!=5)rumh_need_error(line,"«متوسط» يحتاج إلى قائمة أعداد",v);
+        if(v.list->len==0)rumh_error(line,"القائمة فارغة، فلا متوسط فيها بعد. أضف إليها أولاً.");
+        double s=0;
+        for(int i=0;i<v.list->len;i++){ if(v.list->items[i].type==1||!is_num(v.list->items[i])){ char buf[256]; snprintf(buf,sizeof buf,"«متوسط» يحتاج إلى أعداد، لكن أحد عناصرها %s.",rumh_type_name_ar(v.list->items[i])); rumh_error(line,buf); }
+            s+=as_double(v.list->items[i]); }
+        return v_double(s/v.list->len); }
     if(!strcmp(name,"max")||!strcmp(name,"min")){
         if(v.type!=5)rumh_need_error(line,!strcmp(name,"max")?"«الأكبر» يحتاج إلى قائمة غير فارغة":"«الأصغر» يحتاج إلى قائمة غير فارغة",v); if(v.list->len==0)rumh_error(line,"القائمة فارغة، فلا أكبر ولا أصغر فيها بعد.");
         Value best=v.list->items[0];

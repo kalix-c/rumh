@@ -3624,6 +3624,8 @@ class ExprParser:
             return self.n("builtin", name="len", value=self.parse_factor())
         if self.accept("مجموع"):
             return self.n("builtin", name="sum", value=self.parse_factor())
+        if self.accept("متوسط"):
+            return self.n("builtin", name="avg", value=self.parse_factor())
         if self.accept("تقريب"):
             return self.n("builtin", name="round", value=self.parse_factor())
         if self.accept("مطلق"):
@@ -4018,9 +4020,9 @@ def _grammar_2_11(tokens):
                     or tokens[j + 1].norm in
                     {normalize(w) for w in "ثم . )".split()})):
                 val = tokens[j]
-                out += [Token("(", "(", line), mk("مجموع"), val,
-                        mk("مقسوم"), mk("على"), mk("طول"), val,
-                        Token(")", ")", line)]
+                # متوسط عملية أصلية لا فكّ إلى قسمة، حتى يسمّي
+                # خطأ القائمة الفارغة الفراغ لا القسمة على صفر
+                out += [mk("متوسط"), val]
                 i = j + 1
                 continue
         # عدد عناصر القائمة = طول القائمة
@@ -5850,6 +5852,13 @@ def format_value(value) -> str:
         return "مولد"
     if isinstance(value, RumhTask):
         return "مهمة"
+    if isinstance(value, float):
+        # نفس قاعدة الأصلي (rumh_runtime.h): الكسر الصحيح
+        # بصورة 2.0، وغيره بعشر خانات معنوية، حتى لا يطبع
+        # البرنامج نفسه 0.30000000000000004 هنا و0.3 هناك.
+        if value == math.floor(value) and abs(value) < 1e15:
+            return "%.1f" % value
+        return "%.10g" % value
     return str(value)
 
 
@@ -5985,11 +5994,31 @@ def _values_equal(left, right):
             and left == right)
 
 
-def _contains_value(container, item):
-    """احتواء بلا مساواة منطقي بعدد: صحيح ليست في قائمة فيها 1."""
+def _contains_value(container, item, line=None, raw=None):
+    """احتواء بلا مساواة منطقي بعدد: صحيح ليست في قائمة فيها 1.
+
+    خلط الأنواع خطأ عربي محدد كما في الأصلي، لا «خطأ»
+    صامت ولا رسالة مضيف عامة: البحث داخل نص يحتاج نصاً،
+    وفي بطاقة اسم معلومة، وفي غير قائمة/نص/بطاقة لا بحث.
+    """
+    def fail(need, got):
+        msg = f"{need}، لكن القيمة التي أعطيتها {_type_name_ar(got)}."
+        if line is not None:
+            raise RumhRuntimeError(line, msg, raw)
+        raise _RumhLibError(msg)
+    if isinstance(container, str):
+        if not isinstance(item, str):
+            fail("البحث داخل نص يحتاج إلى نص تبحث عنه", item)
+        return item in container
     if isinstance(container, list):
         return any(_values_equal(x, item) for x in container)
-    return item in container
+    if isinstance(container, (dict, RumhObject)):
+        if not isinstance(item, str):
+            fail("البحث في بطاقة يحتاج إلى اسم معلومة نصي", item)
+        fields = container if isinstance(container, dict) else container.fields
+        return item in fields
+    fail("البحث بـ«في» يحتاج إلى قائمة أو نص أو بطاقة تبحث فيها",
+         container)
 
 
 def _order_cmp(left, right, line, raw):
@@ -7861,17 +7890,25 @@ class Interpreter:
                 return len(value.fields if isinstance(
                     value, RumhObject) else value)
             need("«طول» يحتاج إلى نص أو قائمة أو بطاقة")
-        if name == "sum":
+        if name in ("sum", "avg"):
+            label = "مجموع" if name == "sum" else "متوسط"
             if not isinstance(value, list):
-                need("«مجموع» يحتاج إلى قائمة أعداد")
+                need(f"«{label}» يحتاج إلى قائمة أعداد")
+            if name == "avg" and not value:
+                raise RumhRuntimeError(
+                    nd.line,
+                    "القائمة فارغة، فلا متوسط فيها بعد. "
+                    "أضف إليها أولاً.", nd.raw)
             for item in value:
                 if isinstance(item, bool) or not isinstance(
                         item, (int, float)):
                     raise RumhRuntimeError(
                         nd.line,
-                        "«مجموع» يحتاج إلى أعداد، لكن أحد عناصرها "
-                        f"{_type_name_ar(item)}.", nd.raw)
-            return sum(value)
+                        f"«{label}» يحتاج إلى أعداد، لكن أحد "
+                        f"عناصرها {_type_name_ar(item)}.", nd.raw)
+            if name == "sum":
+                return sum(value)
+            return sum(value) / len(value)
         if name in ("max", "min"):
             label = "الأكبر" if name == "max" else "الأصغر"
             if not isinstance(value, list):
@@ -7893,7 +7930,12 @@ class Interpreter:
             if isinstance(value, bool) or not isinstance(
                     value, (int, float)):
                 need(f"«{label}» يحتاج إلى عدد")
-            return round(value) if name == "round" else abs(value)
+            if name == "abs":
+                return abs(value)
+            # النصف يبتعد عن الصفر كما في الأصلي (llround)،
+            # لا نصف بايثون إلى الزوجي: 2.5←3 و0.5←1 و-2.5←-3
+            return (math.floor(value + 0.5) if value >= 0
+                    else math.ceil(value - 0.5))
         raise RumhRuntimeError(nd.line, "دالة مدمجة مجهولة.", nd.raw)
 
     def _iterate(self, nd, value):
@@ -8313,7 +8355,34 @@ class Interpreter:
                     return left / right
                 if op == "%":
                     return left % right
-                return left ** right
+                # «أس»: قاعدة الأصلي نفسها، فلا عدد مركب ولا
+                # inf صامت ولا صحيح عملاق يختلف عن الأصلي
+                if left < 0 and float(right) != int(float(right)):
+                    raise RumhRuntimeError(
+                        nd.line,
+                        "لا يمكن رفع عدد سالب إلى أس كسري، "
+                        "فالناتج ليس عدداً حقيقياً.", nd.raw)
+                if left == 0 and right < 0:
+                    raise RumhRuntimeError(
+                        nd.line, "لا يمكن القسمة على صفر.", nd.raw)
+                try:
+                    result = float(left) ** float(right)
+                except OverflowError:
+                    raise RumhRuntimeError(
+                        nd.line,
+                        "ناتج الأس أكبر من أن يُحفظ في عدد.",
+                        nd.raw)
+                if result == float("inf") or result == float("-inf"):
+                    raise RumhRuntimeError(
+                        nd.line,
+                        "ناتج الأس أكبر من أن يُحفظ في عدد.",
+                        nd.raw)
+                if (isinstance(left, int)
+                        and isinstance(right, int) and right >= 0
+                        and result == int(result)
+                        and abs(result) < 9e15):
+                    return int(result)
+                return result
             if kind == "neg":
                 value = self.evaluate(a["value"], env)
                 if isinstance(value, bool) or not isinstance(
@@ -8361,9 +8430,9 @@ class Interpreter:
                 if op == "<=":
                     return left <= right
                 if op in ("in", "not in"):
-                    found = _contains_value(right, left)
+                    found = _contains_value(right, left, nd.line, nd.raw)
                     return found if op == "in" else not found
-                return _contains_value(left, right)  # يحتوي
+                return _contains_value(left, right, nd.line, nd.raw)  # يحتوي
             if kind == "builtin":
                 value = self.evaluate(a["value"], env)
                 if a["name"] == "raise":

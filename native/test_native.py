@@ -815,6 +815,173 @@ class TestNative(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(r.stdout, "20 ة\n")
 
+    def test_average_of_empty_says_empty_not_division(self):
+        # «متوسط» قائمة فارغة كان يقول «لا يمكن القسمة على
+        # صفر» لأنه يُفكّ إلى مجموع مقسوم على طول، وهو مضلل:
+        # المشكلة الفراغ لا القسمة، ومتوسط غير القائمة كان
+        # يسمّي «مجموع» لا «متوسط».
+        cases = [
+            ("ضع قائمة فارغة في ق\nاطبع متوسط ق\n",
+             "القائمة فارغة، فلا متوسط"),
+            ("ضع قائمة فارغة في ق\nاطبع متوسط عناصر ق\n",
+             "القائمة فارغة، فلا متوسط"),
+            ("اطبع متوسط 5\n", "«متوسط» يحتاج إلى قائمة أعداد"),
+        ]
+        def run_both(source):
+            outs = [compile_and_run(source=source, timeout=10)]
+            with tempfile.TemporaryDirectory() as tmp:
+                src = os.path.join(tmp, "prog.rumh")
+                with open(src, "w", encoding="utf-8") as fh:
+                    fh.write(source)
+                outs.append(subprocess.run(
+                    [sys.executable,
+                     os.path.join(HERE, "..", "converter",
+                                  "rumh_interpreter.py"), src],
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=10))
+            return outs
+        for source, needle in cases:
+            for r in run_both(source):
+                self.assertNotEqual(r.returncode, 0, (source, r.stdout))
+                self.assertIn(needle, r.stderr, source)
+        valid = ("ضع قائمة فيها 10 ثم 20 ثم 30 في ق\n"
+                 "اطبع متوسط ق ثم متوسط عناصر ق\n")
+        for r in run_both(valid):
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, "20.0 20.0\n")
+
+    def test_round_half_away_from_zero_all_layers(self):
+        # «تقريب» عند النصف تماماً كان يختلف بين الطبقات:
+        # الأصلي llround فيعطي 2.5←3 و0.5←1، والمفسّر
+        # round بايثون (نصف إلى الزوجي) فيعطي 2 و0. التقريب
+        # المدرسي المألوف: النصف يبتعد عن الصفر في الكل.
+        src = ("ضع 0.5 في أ\nضع 2.5 في ب\nضع 0 ناقص 2.5 في ج\n"
+               "ضع 2.4 في د\nضع 2.6 في هـ\n"
+               "اطبع تقريب أ ثم تقريب ب ثم تقريب ج "
+               "ثم تقريب د ثم تقريب هـ\n")
+        outs = [compile_and_run(source=src, timeout=10)]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "prog.rumh")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            outs.append(subprocess.run(
+                [sys.executable,
+                 os.path.join(HERE, "..", "converter",
+                              "rumh_interpreter.py"), path],
+                capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=10))
+        for r in outs:
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, "1 3 -3 2 3\n")
+
+    def test_float_printing_same_all_layers(self):
+        # طباعة الكسر كانت تختلف بين الطبقات: الأصلي %.10g
+        # فيطبع 0.3 و0.3333333333، والمفسّر str بايثون فيطبع
+        # 0.30000000000000004 و0.3333333333333333. البرنامج
+        # نفسه يجب أن يطبع الناتج نفسه، وبصورة يقرأها مبتدئ.
+        src = ("اطبع 0.1 زائد 0.2\n"
+               "اطبع 1 مقسوم على 3\n"
+               "اطبع 10 مقسوم على 3\n"
+               "اطبع 4 مقسوم على 2\n"
+               "ضع قائمة فيها 0.1 زائد 0.2 ثم 1.5 في ق\n"
+               "اطبع ق\n"
+               "ضع 1 مقسوم على 3 في ثلث\n"
+               "اطبع «الثلث هو {ثلث}»\n")
+        expected = ("0.3\n0.3333333333\n3.333333333\n2.0\n"
+                    "[0.3, 1.5]\nالثلث هو 0.3333333333\n")
+        outs = [compile_and_run(source=src, timeout=10)]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "prog.rumh")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            outs.append(subprocess.run(
+                [sys.executable,
+                 os.path.join(HERE, "..", "converter",
+                              "rumh_interpreter.py"), path],
+                capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=10))
+        for r in outs:
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, expected)
+
+    def test_power_domain_and_overflow_all_layers(self):
+        # «أس» كان يطبع ناتجاً صامتاً خاطئاً ويختلف بين
+        # الطبقات: سالب لأس كسري يعطي -nan في الأصلي وعدداً
+        # مركباً بصيغة بايثون في المفسّر، وصفر لأس سالب يعطي
+        # inf في الأصلي وخطأ قسمة في المفسّر، والأس الضخم
+        # inf في الأصلي وعدداً صحيحاً عملاقاً في المفسّر.
+        # الآن أخطاء عربية محددة واحدة، والأس الكبير الصالح
+        # يطبع بالصورة نفسها في الطبقتين.
+        def run_both(source):
+            outs = [compile_and_run(source=source, timeout=10)]
+            with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "prog.rumh")
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(source)
+                outs.append(subprocess.run(
+                    [sys.executable,
+                     os.path.join(HERE, "..", "converter",
+                                  "rumh_interpreter.py"), path],
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=10))
+            return outs
+        cases = [
+            ("ضع 0 ناقص 8 في أ\nاطبع أ أس 0.5\n",
+             "لا يمكن رفع عدد سالب إلى أس كسري"),
+            ("اطبع 0 أس (0 ناقص 1)\n", "لا يمكن القسمة على صفر"),
+            ("اطبع 10 أس 400\n", "ناتج الأس أكبر من أن يُحفظ"),
+        ]
+        for source, needle in cases:
+            for r in run_both(source):
+                self.assertNotEqual(r.returncode, 0, (source, r.stdout))
+                self.assertIn(needle, r.stderr, source)
+        valid = ("ضع 0 ناقص 2 في أ\n"
+                 "اطبع أ أس 3 ثم أ أس 2 ثم 2 أس 10 ثم 2 أس 100\n")
+        for r in run_both(valid):
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, "-8 4 1024 1.2676506e+30\n")
+
+    def test_membership_type_errors_all_layers(self):
+        # البحث بـ«في» كان يرجع «خطأ» صامتاً في الأصلي عند
+        # خلط الأنواع (1 في «123»، و1 في 123) وخطأً عاماً
+        # «خلطت بين أنواع» في المفسّر، فيظن المبتدئ أن القيمة
+        # غير موجودة وهي مشكلة نوع. الآن خطأ عربي محدد واحد
+        # في الطبقتين، والبحث الصالح كما كان، ومنه «1» في
+        # قائمة أعداد يرجع خطأ لأنه بحث صالح لا خلط أنواع.
+        def run_both(source):
+            outs = [compile_and_run(source=source, timeout=10)]
+            with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "prog.rumh")
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(source)
+                outs.append(subprocess.run(
+                    [sys.executable,
+                     os.path.join(HERE, "..", "converter",
+                                  "rumh_interpreter.py"), path],
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=10))
+            return outs
+        cases = [
+            ("اطبع 1 في «123»\n", "البحث داخل نص يحتاج إلى نص"),
+            ("اطبع 1 ليس في «123»\n", "البحث داخل نص يحتاج إلى نص"),
+            ("اطبع «123» يحتوي 1\n", "البحث داخل نص يحتاج إلى نص"),
+            ("اطبع 1 في 123\n",
+             "البحث بـ«في» يحتاج إلى قائمة أو نص أو بطاقة"),
+            ("ضع بطاقة فيها الاسم «يوسف» في ب\nاطبع 1 في ب\n",
+             "البحث في بطاقة يحتاج إلى اسم معلومة"),
+        ]
+        for source, needle in cases:
+            for r in run_both(source):
+                self.assertNotEqual(r.returncode, 0, (source, r.stdout))
+                self.assertIn(needle, r.stderr, source)
+        valid = ("ضع قائمة فيها 1 ثم 2 في ق\n"
+                 "ضع بطاقة فيها الاسم «يوسف» في ب\n"
+                 "اطبع «1» في «123» ثم 1 في ق ثم «1» في ق "
+                 "ثم «الاسم» في ب ثم «العمر» في ب\n")
+        for r in run_both(valid):
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, "صحيح صحيح خطأ صحيح خطأ\n")
+
     def test_closure_counter_factory(self):
         src = (
             "دالة صانع تأخذ البداية\n"

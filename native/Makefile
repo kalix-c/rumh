@@ -8,7 +8,7 @@ test:
 	python3 -m unittest test_native -v
 
 install:
-	./install.sh --prefix $(PREFIX)
+	sh ./install.sh --prefix $(PREFIX)
 
 # حزمة إصدار: rumh-$(VERSION).tar.gz فيها install.sh والمكتبة
 # القياسية والاستضافة الذاتية والأمثلة والدروس

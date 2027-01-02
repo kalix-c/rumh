@@ -12,8 +12,10 @@
 
 import json
 import os
+import struct
 import sys
 import zipfile
+import zlib
 from xml.sax.saxutils import escape as xml_escape
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -81,6 +83,42 @@ def vsixmanifest(package):
 """
 
 
+def generated_icon_png(size=128):
+    """أيقونة احتياطية تُولَّد عند غياب images/icon.png.
+
+    الأيقونة الأصلية ملف ثنائي لا يصل عبر دفع اللقطات النصي،
+    فمن نسخة مستنسخة نظيفة كانت الحزمة تُبنى بلا أيقونة وتفشل
+    فحوص المحررات. هذه الصورة البسيطة (أسود وخط أبيض وطرف
+    أحمر، روح الشعار) تضمن حزمة صالحة دائماً؛ وإن وُجدت
+    الأيقونة الأصلية استُعملت هي كما كانت.
+    """
+    rows = []
+    for y in range(size):
+        row = bytearray()
+        for x in range(size):
+            # خط أبيض مائل يمثل ضربة «ر»، وطرفه السفلي أحمر
+            on_stroke = abs(x - (size * 0.62 - y * 0.35)) < size * 0.09 \
+                and size * 0.18 < y < size * 0.82
+            on_head = (x - size * 0.62) ** 2 + (y - size * 0.30) ** 2 \
+                < (size * 0.16) ** 2
+            if on_stroke and y > size * 0.68:
+                row += bytes((200, 30, 40))
+            elif on_stroke or on_head:
+                row += bytes((245, 245, 245))
+            else:
+                row += bytes((13, 17, 23))
+        rows.append(b"\x00" + bytes(row))
+    raw = b"".join(rows)
+
+    def chunk(kind, data):
+        return (struct.pack(">I", len(data)) + kind + data
+                + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF))
+
+    ihdr = struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
 def extension_files():
     for base, dirs, files in os.walk(HERE):
         dirs[:] = [d for d in dirs if d != "__pycache__"]
@@ -105,6 +143,9 @@ def main():
         zf.writestr("extension.vsixmanifest", vsixmanifest(package))
         for full, arcname in files:
             zf.write(full, arcname)
+        if "extension/images/icon.png" not in {a for _, a in files}:
+            zf.writestr("extension/images/icon.png",
+                        generated_icon_png())
     print(f"بُنيت الحزمة: {out} ({os.path.getsize(out)} بايت، "
           f"{len(files) + 2} ملفاً داخلها)")
     return 0

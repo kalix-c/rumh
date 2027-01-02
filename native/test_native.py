@@ -982,6 +982,143 @@ class TestNative(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(r.stdout, "صحيح صحيح خطأ صحيح خطأ\n")
 
+    def test_choice_empty_and_type_errors_all_layers(self):
+        # «اختر عنصر عشوائي» من فارغ أو غير قائمة/نص كان
+        # يضلل في المفسّر: الفارغ يقول «راجع الرقم» كأن
+        # الرقم خطأ، والعدد/المنطقي «خلطت بين أنواع» عامة،
+        # والبطاقة «المعلومة 0 غير موجودة». الأصلي يسمّي
+        # الفراغ أو النوع، فصار المفسّر مثله، والصالح كما كان.
+        def run_both(source):
+            outs = [compile_and_run(source=source, timeout=10)]
+            with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "prog.rumh")
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(source)
+                outs.append(subprocess.run(
+                    [sys.executable,
+                     os.path.join(HERE, "..", "converter",
+                                  "rumh_interpreter.py"), path],
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=10))
+            return outs
+        cases = [
+            ("ضع قائمة فارغة في ق\n"
+             "اطبع اختر عنصر عشوائي من ق\n", "القائمة فارغة"),
+            ("اطبع اختر عنصر عشوائي من «»\n", "النص فارغ"),
+            ("اطبع اختر عنصر عشوائي من 5\n",
+             "«اختر» تحتاج إلى قائمة أو نص، لكن القيمة "
+             "التي أعطيتها عدد"),
+            ("اطبع اختر عنصر عشوائي من صحيح\n",
+             "التي أعطيتها قيمة منطقية"),
+            ("ضع بطاقة فيها الاسم «يوسف» في ب\n"
+             "اطبع اختر عنصر عشوائي من ب\n",
+             "التي أعطيتها بطاقة"),
+        ]
+        for source, needle in cases:
+            for r in run_both(source):
+                self.assertNotEqual(r.returncode, 0, (source, r.stdout))
+                self.assertIn(needle, r.stderr, source)
+        valid = ("ضع قائمة فيها 7 في ق\n"
+                 "اطبع اختر عنصر عشوائي من ق ثم "
+                 "اختر عنصر عشوائي من «أ»\n")
+        for r in run_both(valid):
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, "7 أ\n")
+
+    def test_list_mutation_type_errors_all_layers(self):
+        # «أضف/احذف/رتب/اعكس» على غير قائمة كان يقول في
+        # المفسّر ««ن» ليست قائمة» بلا نوع، بينما الأصلي
+        # يسمّي الفعل والنوع الذي أعطيته. صار المفسّر مثله،
+        # والصالح كما كان، ومنه حذف معلومة من بطاقة.
+        def run_both(source):
+            outs = [compile_and_run(source=source, timeout=10)]
+            with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "prog.rumh")
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(source)
+                outs.append(subprocess.run(
+                    [sys.executable,
+                     os.path.join(HERE, "..", "converter",
+                                  "rumh_interpreter.py"), path],
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=10))
+            return outs
+        cases = [
+            ("ضع 5 في ن\nأضف 1 إلى ن\n",
+             "«أضف» تحتاج إلى قائمة، لكن القيمة التي "
+             "أعطيتها عدد"),
+            ("ضع «أب» في ن\nرتب ن\n",
+             "«رتب» تحتاج إلى قائمة، لكن القيمة التي "
+             "أعطيتها نص"),
+            ("ضع 5 في ن\nاعكس ن\n",
+             "«اعكس» تحتاج إلى قائمة، لكن القيمة التي "
+             "أعطيتها عدد"),
+            ("ضع صحيح في ن\nاحذف 1 من ن\n",
+             "«احذف» تحتاج إلى قائمة، لكن القيمة التي "
+             "أعطيتها قيمة منطقية"),
+            ("ضع بطاقة فيها الاسم «يوسف» في ب\nأضف 1 إلى ب\n",
+             "«أضف» تحتاج إلى قائمة، لكن القيمة التي "
+             "أعطيتها بطاقة"),
+        ]
+        for source, needle in cases:
+            for r in run_both(source):
+                self.assertNotEqual(r.returncode, 0, (source, r.stdout))
+                self.assertIn(needle, r.stderr, source)
+        valid = ("ضع قائمة فيها 2 ثم 1 في ق\n"
+                 "أضف 3 إلى ق\nرتب ق\nاعكس ق\nاحذف 3 من ق\n"
+                 "ضع بطاقة فيها الاسم «يوسف» ثم العمر 15 في ب\n"
+                 "ضع «العمر» في المفتاح\nاحذف المفتاح من ب\n"
+                 "اطبع ق ثم طول ب\n")
+        for r in run_both(valid):
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, "[2, 1] 1\n")
+
+    def test_join_and_replace_empty_all_layers(self):
+        # «اجمع» على غير قائمة كان في المفسّر يجمع حروف
+        # النص ومفاتيح البطاقة صامتاً ويقول للعدد «خلطت
+        # بين أنواع»، بينما الأصلي يسمّي النوع. و«استبدل»
+        # بقديم فارغ كان في المفسّر يُدخل الجديد بين كل
+        # حرفين، بينما الأصلي يبقي النص كما هو.
+        def run_both(source):
+            outs = [compile_and_run(source=source, timeout=10)]
+            with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "prog.rumh")
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(source)
+                outs.append(subprocess.run(
+                    [sys.executable,
+                     os.path.join(HERE, "..", "converter",
+                                  "rumh_interpreter.py"), path],
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=10))
+            return outs
+        cases = [
+            ("ضع 5 في ن\nاطبع اجمع ن بـ«-»\n",
+             "«اجمع» تحتاج إلى قائمة، لكن القيمة التي "
+             "أعطيتها عدد"),
+            ("ضع «أب» في ن\nاطبع اجمع ن بـ«-»\n",
+             "«اجمع» تحتاج إلى قائمة، لكن القيمة التي "
+             "أعطيتها نص"),
+            ("ضع صحيح في ن\nاطبع اجمع ن بـ«-»\n",
+             "«اجمع» تحتاج إلى قائمة، لكن القيمة التي "
+             "أعطيتها قيمة منطقية"),
+            ("ضع بطاقة فيها الاسم «يوسف» في ب\n"
+             "اطبع اجمع ب بـ«-»\n",
+             "«اجمع» تحتاج إلى قائمة، لكن القيمة التي "
+             "أعطيتها بطاقة"),
+        ]
+        for source, needle in cases:
+            for r in run_both(source):
+                self.assertNotEqual(r.returncode, 0, (source, r.stdout))
+                self.assertIn(needle, r.stderr, source)
+        valid = ("ضع قائمة فيها «أ» ثم «ب» في ق\n"
+                 "اطبع اجمع ق بـ«-»\n"
+                 "اطبع استبدل «» بـ«-» في «أب»\n"
+                 "اطبع استبدل «ب» بـ«ج» في «أب»\n")
+        for r in run_both(valid):
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, "أ-ب\nأب\nأج\n")
+
     def test_closure_counter_factory(self):
         src = (
             "دالة صانع تأخذ البداية\n"
@@ -6379,6 +6516,33 @@ class TestRelease20(unittest.TestCase):
             r2 = compile_and_run(source=src_dir)
             self.assertNotEqual(r2.returncode, 0)
             self.assertIn("مجلد", r2.stderr)
+
+    def test_beginner_first_run_fixes_guarded(self):
+        # ملاحظات فحص 3de05b3 من نسخة نظيفة لا ترجع:
+        # make install يعمل بوضع 100644 لأنه ينادي sh،
+        # ورسالة أول بناء بلا «بضع دقائق»، وحزمة VSIX
+        # تولّد أيقونة PNG صالحة عند غياب الأصلية
+        root = os.path.join(HERE, "..")
+        with open(os.path.join(HERE, "Makefile"),
+                  encoding="utf-8") as fh:
+            makefile = fh.read()
+        self.assertIn("sh ./install.sh", makefile)
+        self.assertNotIn("\n\t./install.sh", makefile)
+        for path in (os.path.join(HERE, "rumh.py"),
+                     os.path.join(root, "docs", "للمبتدئ.md")):
+            with open(path, encoding="utf-8") as fh:
+                text = fh.read()
+            self.assertIn("ثوانٍ معدودة", text, path)
+            self.assertNotIn("بضع دقائق", text, path)
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "build_vsix", os.path.join(
+                root, "editors", "vscode", "build-vsix.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        icon = module.generated_icon_png()
+        self.assertTrue(icon.startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertIn(b"IEND", icon)
 
 
 if __name__ == "__main__":

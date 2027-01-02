@@ -249,8 +249,9 @@ def _selfhost_compiler() -> str:
                        + EXE_SUFFIX)
     if os.path.isfile(exe) and os.access(exe, os.X_OK):
         return exe
-    print("أبني مترجم رُمح الذاتي أول مرة؛ قد يستغرق هذا بضع دقائق، "
-          "ثم يُخزَّن للمرات التالية.", file=sys.stderr, flush=True)
+    print("أبني مترجم رُمح الذاتي أول مرة؛ ثوانٍ معدودة على "
+          "الأجهزة الحديثة، وقد يصل إلى نحو نصف دقيقة على جهاز "
+          "أبطأ، ثم يُخزَّن للمرات التالية.", file=sys.stderr, flush=True)
     with open(sources[0], encoding="utf-8") as fh:
         source = fh.read()
     c_code = Compiler().compile(

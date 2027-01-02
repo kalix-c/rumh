@@ -7528,8 +7528,15 @@ class Interpreter:
                             "تأكد منها قبل الحذف.", nd.raw)
                     del fields[found]
                 elif not isinstance(target, list):
+                    verb = {"list_append": "أضف",
+                            "list_remove": "احذف",
+                            "list_sort": "رتب",
+                            "list_reverse": "اعكس"}[kind]
                     raise RumhRuntimeError(
-                        nd.line, f"«{a['name']}» ليست قائمة.", nd.raw)
+                        nd.line,
+                        f"«{verb}» تحتاج إلى قائمة، لكن القيمة "
+                        f"التي أعطيتها {_type_name_ar(target)}.",
+                        nd.raw)
                 elif kind == "list_append":
                     target.append(self.evaluate(a["value"], env))
                 elif kind == "list_remove":
@@ -8527,7 +8534,25 @@ class Interpreter:
                     nd, self.evaluate(a["low"], env),
                     self.evaluate(a["high"], env))
             if kind == "choice":
-                return random.choice(self.evaluate(a["value"], env))
+                # رسالة محددة تسمّي الفراغ أو النوع، مطابقة
+                # للأصلي، بدل خطأ مضيف مضلل («راجع الرقم»
+                # للفارغ و«خلطت بين أنواع» لغير القائمة/النص)
+                value = self.evaluate(a["value"], env)
+                if isinstance(value, list):
+                    if not value:
+                        raise RumhRuntimeError(
+                            nd.line, "القائمة فارغة.", nd.raw)
+                    return random.choice(value)
+                if isinstance(value, str):
+                    if not value:
+                        raise RumhRuntimeError(
+                            nd.line, "النص فارغ.", nd.raw)
+                    return random.choice(value)
+                raise RumhRuntimeError(
+                    nd.line,
+                    "«اختر» تحتاج إلى قائمة أو نص، لكن "
+                    "القيمة التي أعطيتها "
+                    f"{_type_name_ar(value)}.", nd.raw)
             if kind == "sqrt":
                 # رسالة محددة تسمّي القيمة أو النوع، مطابقة
                 # للأصلي، بدل خطأ مضيف عام («قيمة لا تصلح
@@ -8572,14 +8597,26 @@ class Interpreter:
                     "«قسّم ... على ...» تحتاج عددين للقسم"
                     "ة أو نصين للتقسيم.", nd.raw)
             if kind == "join":
+                # غير القائمة كان يجمع حروف النص ومفاتيح
+                # البطاقة صامتاً؛ الأصلي يسمّي النوع المعطى
+                value = self.evaluate(a["value"], env)
+                if not isinstance(value, list):
+                    raise RumhRuntimeError(
+                        nd.line,
+                        "«اجمع» تحتاج إلى قائمة، لكن "
+                        "القيمة التي أعطيتها "
+                        f"{_type_name_ar(value)}.", nd.raw)
                 sep = str(self.evaluate(a["sep"], env))
-                return sep.join(
-                    format_value(v)
-                    for v in self.evaluate(a["value"], env))
+                return sep.join(format_value(v) for v in value)
             if kind == "replace":
-                return str(self.evaluate(a["value"], env)).replace(
-                    str(self.evaluate(a["old"], env)),
-                    str(self.evaluate(a["new"], env)))
+                text = str(self.evaluate(a["value"], env))
+                old = str(self.evaluate(a["old"], env))
+                if old == "":
+                    # القديم الفارغ يبقي النص كما هو،
+                    # مثل الأصلي، لا يُدخل الجديد بين الحروف
+                    return text
+                return text.replace(
+                    old, str(self.evaluate(a["new"], env)))
             if kind == "today":
                 return datetime.date.today().isoformat()
             if kind == "now":

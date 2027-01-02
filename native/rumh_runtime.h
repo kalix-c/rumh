@@ -1629,16 +1629,24 @@ static char* str_case(const char* s,int upper){
     r[len]=0; return r;
 }
 static Value rumh_upper(Env* e,int line,const char* name){
-    Value v=env_get(e,name,line); char* s=value_to_string(v);
+    Value v=env_get(e,name,line);
+    if(!is_str(v))rumh_need_error(line,"«بحروف كبيرة» تحتاج إلى نص",v);
+    char* s=value_to_string(v);
     char* r=str_case(s,1); free(s); return v_str_own(r);
 }
 static Value rumh_lower(Env* e,int line,const char* name){
-    Value v=env_get(e,name,line); char* s=value_to_string(v);
+    Value v=env_get(e,name,line);
+    if(!is_str(v))rumh_need_error(line,"«بحروف صغيرة» تحتاج إلى نص",v);
+    char* s=value_to_string(v);
     char* r=str_case(s,0); free(s); return v_str_own(r);
 }
-static Value rumh_upper_value(Value v){ char* s=value_to_string(v);
+static Value rumh_upper_value(Value v,int line){
+    if(!is_str(v))rumh_need_error(line,"«بحروف كبيرة» تحتاج إلى نص",v);
+    char* s=value_to_string(v);
     char* r=str_case(s,1); free(s); return v_str_own(r); }
-static Value rumh_lower_value(Value v){ char* s=value_to_string(v);
+static Value rumh_lower_value(Value v,int line){
+    if(!is_str(v))rumh_need_error(line,"«بحروف صغيرة» تحتاج إلى نص",v);
+    char* s=value_to_string(v);
     char* r=str_case(s,0); free(s); return v_str_own(r); }
 static Value rumh_split(int line,Value v,Value sep){
     /* قسّم 1000 على 3 قسمة عددية لا تقسيم نصي صامت،
@@ -1658,6 +1666,7 @@ static Value rumh_split(int line,Value v,Value sep){
 }
 static Value rumh_join(int line,Value v,Value sep){
     if(v.type!=5)rumh_need_error(line,"«اجمع» تحتاج إلى قائمة",v);
+    if(!is_str(sep))rumh_need_error(line,"الفاصل في «اجمع» يحتاج إلى نص",sep);
     char* sp=value_to_string(sep); size_t cap=256,len=0; char* r=malloc(cap); r[0]=0;
     for(int i=0;i<v.list->len;i++){ char* part=value_to_string(v.list->items[i]);
         size_t need=len+strlen(part)+(i?strlen(sp):0)+1;
@@ -1666,7 +1675,10 @@ static Value rumh_join(int line,Value v,Value sep){
     free(sp); return v_str_own(r);
 }
 static Value rumh_replace(int line,Value v,Value oldv,Value newv){
-    (void)line; char* s=value_to_string(v); char* o=value_to_string(oldv); char* nw=value_to_string(newv);
+    if(!is_str(oldv))rumh_need_error(line,"القديم في «استبدل» يحتاج إلى نص",oldv);
+    if(!is_str(newv))rumh_need_error(line,"الجديد في «استبدل» يحتاج إلى نص",newv);
+    if(!is_str(v))rumh_need_error(line,"النص في «استبدل» يحتاج إلى نص",v);
+    char* s=value_to_string(v); char* o=value_to_string(oldv); char* nw=value_to_string(newv);
     if(!o[0]){free(o);free(nw);return v_str_own(s);}
     size_t cap=strlen(s)+256,len=0; char* r=malloc(cap); r[0]=0; char* cur=s; size_t ol=strlen(o);
     while(1){ char* hit=strstr(cur,o);
@@ -1703,11 +1715,15 @@ static int utf8_step(const char* s,long pos){
     if(c<0x80) return 1; if((c&0xE0)==0xC0) return 2;
     if((c&0xF0)==0xE0) return 3; if((c&0xF8)==0xF0) return 4; return 1; }
 static Value rumh_regex_match(int line,Value text,Value pat){
+    if(!is_str(text))rumh_need_error(line,"النص في «طابق» يحتاج إلى نص",text);
+    if(!is_str(pat))rumh_need_error(line,"النمط في «طابق» يحتاج إلى نص",pat);
     char* s=value_to_string(text); char* p=value_to_string(pat);
     regex_t re; regex_compile(line,&re,p);
     regmatch_t pm[1]; int found=regex_search_from(&re,s,0,pm,1);
     regfree(&re); free(s); free(p); return v_bool(found); }
 static Value rumh_regex_search(int line,Value text,Value pat){
+    if(!is_str(text))rumh_need_error(line,"النص في «ابحث» يحتاج إلى نص",text);
+    if(!is_str(pat))rumh_need_error(line,"النمط في «ابحث» يحتاج إلى نص",pat);
     char* s=value_to_string(text); char* p=value_to_string(pat);
     regex_t re; regex_compile(line,&re,p);
     regmatch_t pm[1]; Value r=v_nil();
@@ -1720,6 +1736,9 @@ static void buf_append(char** buf,size_t* len,size_t* cap,
     while(*len+n+1>*cap){ *cap*=2; *buf=realloc(*buf,*cap); }
     memcpy(*buf+*len,part,n); *len+=n; (*buf)[*len]=0; }
 static Value rumh_regex_replace(int line,Value text,Value pat,Value repl){
+    if(!is_str(text))rumh_need_error(line,"النص في «استبدل بنمط» يحتاج إلى نص",text);
+    if(!is_str(pat))rumh_need_error(line,"النمط في «استبدل بنمط» يحتاج إلى نص",pat);
+    if(!is_str(repl))rumh_need_error(line,"البديل في «استبدل بنمط» يحتاج إلى نص",repl);
     char* s=value_to_string(text); char* p=value_to_string(pat);
     char* rp=value_to_string(repl);
     regex_t re; regex_compile(line,&re,p);
@@ -1748,6 +1767,8 @@ static Value rumh_regex_replace(int line,Value text,Value pat,Value repl){
         else break; }
     regfree(&re); free(s); free(p); free(rp); return v_str_own(out); }
 static Value rumh_regex_split(int line,Value text,Value pat){
+    if(!is_str(text))rumh_need_error(line,"النص في «قسّم بنمط» يحتاج إلى نص",text);
+    if(!is_str(pat))rumh_need_error(line,"النمط في «قسّم بنمط» يحتاج إلى نص",pat);
     char* s=value_to_string(text); char* p=value_to_string(pat);
     regex_t re; regex_compile(line,&re,p);
     Value r={0}; r.type=5; r.list=calloc(1,sizeof(List));
@@ -1817,12 +1838,16 @@ static void rumh_sleep(int line,Value v){
     }
     if(as_double(v)>0) usleep((useconds_t)(as_double(v)*1000000));
 }
-static void rumh_save_file(int line,Value v,const char* path,int append){
+static void rumh_save_file(int line,Value v,Value path_v,int append){
+    if(!is_str(path_v))rumh_need_error(line,"مسار الملف يحتاج إلى نص",path_v);
+    const char* path=str_cstr(path_v);
     FILE* f=fopen(path,append?"a":"w");
     if(!f)rumh_error(line,"تعذّر فتح الملف.");
     char* s=value_to_string(v); fputs(s,f); free(s); fclose(f);
 }
-static Value rumh_read_file(int line,const char* path){
+static Value rumh_read_file(int line,Value path_v){
+    if(!is_str(path_v))rumh_need_error(line,"مسار الملف يحتاج إلى نص",path_v);
+    const char* path=str_cstr(path_v);
     /* مجلد يُفتح بنجاح على Linux ثم يقرأ فارغاً بصمت؛ ارفضه صراحة */
     struct stat st;
     if(stat(path,&st)==0&&S_ISDIR(st.st_mode)){
@@ -4558,6 +4583,7 @@ static int cmp_strp(const void* a,const void* b){
     return strcmp(*(char* const*)a,*(char* const*)b);
 }
 static Value rumh_list_dir(int line,Value path_v){
+    if(!is_str(path_v))rumh_need_error(line,"مسار المجلد في «سرد مجلد» يحتاج إلى نص",path_v);
     char* path=value_to_string(path_v);
     DIR* dir=opendir(path[0]?path:".");
     if(!dir){ char buf[512];
@@ -4581,6 +4607,7 @@ static Value rumh_list_dir(int line,Value path_v){
    ورمز خروجه، في بطاقة فيها «النص» و«الرمز». لا يرمي خطأ عند فشل
    الأمر نفسه؛ الرمز يقول النتيجة. */
 static Value rumh_run_command(int line,Value cmd_v){
+    if(!is_str(cmd_v))rumh_need_error(line,"الأمر في «ناتج أمر» يحتاج إلى نص",cmd_v);
     char* cmd=value_to_string(cmd_v);
 #ifdef _WIN32
     /* cmd.exe بدل sh؛ الخطأ القياسي يُدمج في الناتج كما POSIX */

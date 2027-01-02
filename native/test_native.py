@@ -1119,6 +1119,256 @@ class TestNative(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(r.stdout, "أ-ب\nأب\nأج\n")
 
+    def test_replace_non_text_args_all_layers(self):
+        # «استبدل» بقديم أو نص غير نصي كان يحوّله إلى نص
+        # صامتاً ويعيد النص كما هو بلا خطأ في الطبقتين،
+        # فيظن المبتدئ أن الاستبدال تم. كل طرف غير نصي
+        # يُسمّى باسمه ونوعه.
+        def run_both(source):
+            outs = [compile_and_run(source=source, timeout=10)]
+            with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "prog.rumh")
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(source)
+                outs.append(subprocess.run(
+                    [sys.executable,
+                     os.path.join(HERE, "..", "converter",
+                                  "rumh_interpreter.py"), path],
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=10))
+            return outs
+        cases = [
+            ("اطبع استبدل 5 بـ«ج» في «أب»\n",
+             "القديم في «استبدل» يحتاج إلى نص، لكن القيمة "
+             "التي أعطيتها عدد"),
+            ("اطبع استبدل صحيح بـ«ج» في «أب»\n",
+             "القديم في «استبدل» يحتاج إلى نص، لكن القيمة "
+             "التي أعطيتها قيمة منطقية"),
+            ("ضع 5 في ن\nاطبع استبدل «ب» بـ«ج» في ن\n",
+             "النص في «استبدل» يحتاج إلى نص، لكن القيمة "
+             "التي أعطيتها عدد"),
+            ("ضع قائمة فيها 1 في ق\n"
+             "اطبع استبدل ق بـ«ج» في «أب»\n",
+             "القديم في «استبدل» يحتاج إلى نص، لكن القيمة "
+             "التي أعطيتها قائمة"),
+        ]
+        for source, needle in cases:
+            for r in run_both(source):
+                self.assertNotEqual(r.returncode, 0, (source, r.stdout))
+                self.assertIn(needle, r.stderr, source)
+        valid = ("اطبع استبدل «ب» بـ«ج» في «أب»\n"
+                 "اطبع استبدل «» بـ«-» في «أب»\n")
+        for r in run_both(valid):
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, "أج\nأب\n")
+
+    def test_case_conversion_non_text_all_layers(self):
+        # «بحروف كبيرة/صغيرة» على غير نص كانت تحوّله إلى
+        # نص صامتاً (وفي المفسّر تسرّب true بالإنجليزية).
+        def run_both(source):
+            outs = [compile_and_run(source=source, timeout=10)]
+            with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "prog.rumh")
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(source)
+                outs.append(subprocess.run(
+                    [sys.executable,
+                     os.path.join(HERE, "..", "converter",
+                                  "rumh_interpreter.py"), path],
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=10))
+            return outs
+        cases = [
+            ("ضع 5 في ن\nاطبع ن بحروف كبيرة\n",
+             "«بحروف كبيرة» تحتاج إلى نص، لكن القيمة التي "
+             "أعطيتها عدد"),
+            ("ضع صحيح في ن\nاطبع ن بحروف صغيرة\n",
+             "«بحروف صغيرة» تحتاج إلى نص، لكن القيمة التي "
+             "أعطيتها قيمة منطقية"),
+            ("ضع قائمة فيها 1 في ق\nاطبع ق بحروف كبيرة\n",
+             "«بحروف كبيرة» تحتاج إلى نص، لكن القيمة التي "
+             "أعطيتها قائمة"),
+        ]
+        for source, needle in cases:
+            for r in run_both(source):
+                self.assertNotEqual(r.returncode, 0, (source, r.stdout))
+                self.assertIn(needle, r.stderr, source)
+        valid = ("ضع «Ab» في الاسم\n"
+                 "اطبع الاسم بحروف كبيرة\n"
+                 "اطبع الاسم بحروف صغيرة\n")
+        for r in run_both(valid):
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, "AB\nab\n")
+
+    def test_regex_non_text_args_all_layers(self):
+        # دوال الأنماط كانت تحوّل غير النص إلى نص صامتاً:
+        # طابق عند 123 و«[0-9]+» يجيب صحيح كأن العدد نص،
+        # ونمط عددي يطابق أرقامه. كل طرف يُسمّى باسمه ونوعه.
+        def run_both(source):
+            outs = [compile_and_run(source=source, timeout=10)]
+            with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "prog.rumh")
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(source)
+                outs.append(subprocess.run(
+                    [sys.executable,
+                     os.path.join(HERE, "..", "converter",
+                                  "rumh_interpreter.py"), path],
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=10))
+            return outs
+        head = "استعمل مكتبة الأنماط\n"
+        cases = [
+            (head + "اطبع طابق من الأنماط عند 123 و «[0-9]+»\n",
+             "النص في «طابق» يحتاج إلى نص، لكن القيمة التي "
+             "أعطيتها عدد"),
+            (head + "اطبع طابق من الأنماط عند «أ123» و 123\n",
+             "النمط في «طابق» يحتاج إلى نص، لكن القيمة التي "
+             "أعطيتها عدد"),
+            (head + "اطبع ابحث من الأنماط عند صحيح و «.?»\n",
+             "النص في «ابحث» يحتاج إلى نص، لكن القيمة التي "
+             "أعطيتها قيمة منطقية"),
+            (head + "اطبع استبدل_بنمط من الأنماط عند «a1» و "
+             "«[0-9]» و 5\n",
+             "البديل في «استبدل بنمط» يحتاج إلى نص، لكن "
+             "القيمة التي أعطيتها عدد"),
+            (head + "ضع قائمة فيها 1 في ق\n"
+             "اطبع قسّم_بنمط من الأنماط عند ق و «,»\n",
+             "النص في «قسّم بنمط» يحتاج إلى نص، لكن القيمة "
+             "التي أعطيتها قائمة"),
+        ]
+        for source, needle in cases:
+            for r in run_both(source):
+                self.assertNotEqual(r.returncode, 0, (source, r.stdout))
+                self.assertIn(needle, r.stderr, source)
+        valid = (head + "اطبع طابق من الأنماط عند «أ1» و "
+                 "«[0-9]»\n")
+        for r in run_both(valid):
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, "صحيح\n")
+
+    def test_join_non_text_separator_all_layers(self):
+        # فاصل «اجمع» غير النصي كان يتحول إلى نص صامتاً
+        # (بـ5 يفصل بخمسة)، وفي المفسّر صحيح تصير true
+        # بالإنجليزية. عناصر القائمة تبقى تُعرض كما تُطبع.
+        def run_both(source):
+            outs = [compile_and_run(source=source, timeout=10)]
+            with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "prog.rumh")
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(source)
+                outs.append(subprocess.run(
+                    [sys.executable,
+                     os.path.join(HERE, "..", "converter",
+                                  "rumh_interpreter.py"), path],
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=10))
+            return outs
+        cases = [
+            ("ضع قائمة فيها «أ» ثم «ب» في ق\n"
+             "ضع 5 في الفاصل\nاطبع اجمع ق بـ الفاصل\n",
+             "الفاصل في «اجمع» يحتاج إلى نص، لكن القيمة "
+             "التي أعطيتها عدد"),
+            ("ضع قائمة فيها «أ» ثم «ب» في ق\n"
+             "ضع صحيح في الفاصل\nاطبع اجمع ق بـ الفاصل\n",
+             "الفاصل في «اجمع» يحتاج إلى نص، لكن القيمة "
+             "التي أعطيتها قيمة منطقية"),
+        ]
+        for source, needle in cases:
+            for r in run_both(source):
+                self.assertNotEqual(r.returncode, 0, (source, r.stdout))
+                self.assertIn(needle, r.stderr, source)
+        valid = ("ضع قائمة فيها 1 ثم 2 في ق\n"
+                 "اطبع اجمع ق بـ«-»\n")
+        for r in run_both(valid):
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, "1-2\n")
+
+    def test_file_path_non_text_all_layers(self):
+        # مسار الملف غير النصي كان يتحول إلى نص صامتاً:
+        # «محتوى ملف» بعدد 5 يبحث عن ملف اسمه «5» فيقول
+        # غير موجود بدل أن يسمّي خطأ النوع، وحفظ بصحيح
+        # يصنع ملفاً اسمه true في المفسّر. المسار نص كما
+        # في المرجع، وغيره خطأ يسمّي النوع المعطى.
+        def run_both(source):
+            outs = [compile_and_run(source=source, timeout=10)]
+            with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "prog.rumh")
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(source)
+                outs.append(subprocess.run(
+                    [sys.executable,
+                     os.path.join(HERE, "..", "converter",
+                                  "rumh_interpreter.py"), path],
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=10, cwd=tmp))
+            return outs
+        cases = [
+            ("ضع 5 في ن\nاطبع محتوى ملف ن\n",
+             "مسار الملف يحتاج إلى نص، لكن القيمة التي "
+             "أعطيتها عدد"),
+            ("ضع صحيح في ن\nاحفظ «أ» في ملف ن\n",
+             "مسار الملف يحتاج إلى نص، لكن القيمة التي "
+             "أعطيتها قيمة منطقية"),
+            ("ضع قائمة فيها 1 في ق\nأضف «ب» إلى ملف ق\n",
+             "مسار الملف يحتاج إلى نص، لكن القيمة التي "
+             "أعطيتها قائمة"),
+        ]
+        for source, needle in cases:
+            for r in run_both(source):
+                self.assertNotEqual(r.returncode, 0, (source, r.stdout))
+                self.assertIn(needle, r.stderr, source)
+        valid = ("ضع «رسالة.txt» في المسار\n"
+                 "احفظ «أ» في ملف المسار\n"
+                 "أضف «ب» إلى ملف المسار\n"
+                 "اطبع محتوى ملف المسار\n")
+        for r in run_both(valid):
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, "أب\n")
+
+    def test_list_dir_and_command_non_text_all_layers(self):
+        # «سرد مجلد» و«ناتج أمر» بغير نص كانا يحوّلانه
+        # صامتاً: سرد بعدد يبحث عن مجلد اسمه «5»، وفي
+        # المفسّر خطأ المجلد المفقود يسرّب b'...' بالإنجليزية.
+        # المسار والأمر نصان، والمجلد المفقود رسالته عربية
+        # واحدة في الطبقتين.
+        def run_both(source):
+            outs = [compile_and_run(source=source, timeout=10)]
+            with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "prog.rumh")
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(source)
+                outs.append(subprocess.run(
+                    [sys.executable,
+                     os.path.join(HERE, "..", "converter",
+                                  "rumh_interpreter.py"), path],
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=10, cwd=tmp))
+            return outs
+        cases = [
+            ("ضع 5 في ن\nاطبع سرد مجلد ن\n",
+             "مسار المجلد في «سرد مجلد» يحتاج إلى نص، لكن "
+             "القيمة التي أعطيتها عدد"),
+            ("ضع صحيح في ن\nضع ناتج أمر ن في النتيجة\n",
+             "الأمر في «ناتج أمر» يحتاج إلى نص، لكن القيمة "
+             "التي أعطيتها قيمة منطقية"),
+            ("اطبع سرد مجلد «لا-يوجد-xyz»\n",
+             "تعذّر فتح المجلد «لا-يوجد-xyz». تأكد من المسار."),
+        ]
+        for source, needle in cases:
+            for r in run_both(source):
+                self.assertNotEqual(r.returncode, 0, (source, r.stdout))
+                self.assertIn(needle, r.stderr, source)
+                self.assertNotIn("b'", r.stderr, source)
+        valid = ("ضع سرد مجلد «.» في الملفات\n"
+                 "اطبع طول الملفات أكبر من أو يساوي 0\n"
+                 "ضع ناتج أمر «echo مرحبا» في النتيجة\n"
+                 "اطبع النص من النتيجة\n"
+                 "اطبع الرمز من النتيجة\n")
+        for r in run_both(valid):
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, "صحيح\nمرحبا\n\n0\n")
+
     def test_print_to_error_output_all_layers(self):
         # «اطبع ... في مخرج الخطأ» يذهب إلى stderr لا stdout،
         # حتى لا تقرأ الأدوات والسكربتات رسالة خطأ على أنها

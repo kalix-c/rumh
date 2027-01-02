@@ -7567,12 +7567,12 @@ class Interpreter:
             elif kind == "save_file":
                 value = self.evaluate(a["value"], env)
                 text = value if isinstance(value, str) else format_value(value)
-                with open(self._path_value(a["path"], env), "w",
+                with open(self._path_value(a["path"], env, nd), "w",
                           encoding="utf-8") as fh:
                     fh.write(text)
             elif kind == "append_file":
                 value = self.evaluate(a["value"], env)
-                with open(self._path_value(a["path"], env), "a",
+                with open(self._path_value(a["path"], env, nd), "a",
                           encoding="utf-8") as fh:
                     fh.write(value if isinstance(value, str)
                              else format_value(value))
@@ -7698,9 +7698,18 @@ class Interpreter:
             f"الملف المستورد «{path}» غير موجود. تأكد من الاسم والمسار.",
             nd.raw)
 
-    def _path_value(self, path, env):
+    def _path_value(self, path, env, nd=None):
+        # مسار الملف نص؛ غير النص كان يتحول صامتاً فيبحث
+        # عن ملف اسمه «5» أو يصنع ملفاً اسمه true
         if isinstance(path, Node):
-            return str(self.evaluate(path, env))
+            value = self.evaluate(path, env)
+            if not isinstance(value, str):
+                raise RumhRuntimeError(
+                    nd.line if nd else 0,
+                    "مسار الملف يحتاج إلى نص، لكن القيمة "
+                    f"التي أعطيتها {_type_name_ar(value)}.",
+                    nd.raw if nd else "")
+            return value
         return path
 
     def _serve(self, nd, env):
@@ -8534,10 +8543,18 @@ class Interpreter:
                 key = self.evaluate(a["key"], env)
                 return self._get_field(
                     nd, self._obj_value(nd, env, a["obj"]), str(key))
-            if kind == "upper":
-                return str(env.get(a["name"], nd)).upper()
-            if kind == "lower":
-                return str(env.get(a["name"], nd)).lower()
+            if kind in ("upper", "lower"):
+                value = env.get(a["name"], nd)
+                if not isinstance(value, str):
+                    label = ("«بحروف كبيرة»" if kind == "upper"
+                             else "«بحروف صغيرة»")
+                    raise RumhRuntimeError(
+                        nd.line,
+                        f"{label} تحتاج إلى نص، لكن القيمة "
+                        "التي أعطيتها "
+                        f"{_type_name_ar(value)}.", nd.raw)
+                return (value.upper() if kind == "upper"
+                        else value.lower())
             if kind == "randint":
                 return self._randint_value(
                     nd, self.evaluate(a["low"], env),
@@ -8615,17 +8632,43 @@ class Interpreter:
                         "«اجمع» تحتاج إلى قائمة، لكن "
                         "القيمة التي أعطيتها "
                         f"{_type_name_ar(value)}.", nd.raw)
-                sep = str(self.evaluate(a["sep"], env))
+                sep = self.evaluate(a["sep"], env)
+                if not isinstance(sep, str):
+                    raise RumhRuntimeError(
+                        nd.line,
+                        "الفاصل في «اجمع» يحتاج إلى نص، لكن "
+                        "القيمة التي أعطيتها "
+                        f"{_type_name_ar(sep)}.", nd.raw)
                 return sep.join(format_value(v) for v in value)
             if kind == "replace":
-                text = str(self.evaluate(a["value"], env))
-                old = str(self.evaluate(a["old"], env))
+                # غير النص كان يتحول إلى نص صامتاً فيعيد
+                # النص كما هو بلا خطأ؛ كل طرف يُسمّى باسمه
+                old = self.evaluate(a["old"], env)
+                if not isinstance(old, str):
+                    raise RumhRuntimeError(
+                        nd.line,
+                        "القديم في «استبدل» يحتاج إلى نص، لكن "
+                        "القيمة التي أعطيتها "
+                        f"{_type_name_ar(old)}.", nd.raw)
+                new = self.evaluate(a["new"], env)
+                if not isinstance(new, str):
+                    raise RumhRuntimeError(
+                        nd.line,
+                        "الجديد في «استبدل» يحتاج إلى نص، لكن "
+                        "القيمة التي أعطيتها "
+                        f"{_type_name_ar(new)}.", nd.raw)
+                text = self.evaluate(a["value"], env)
+                if not isinstance(text, str):
+                    raise RumhRuntimeError(
+                        nd.line,
+                        "النص في «استبدل» يحتاج إلى نص، لكن "
+                        "القيمة التي أعطيتها "
+                        f"{_type_name_ar(text)}.", nd.raw)
                 if old == "":
                     # القديم الفارغ يبقي النص كما هو،
                     # مثل الأصلي، لا يُدخل الجديد بين الحروف
                     return text
-                return text.replace(
-                    old, str(self.evaluate(a["new"], env)))
+                return text.replace(old, new)
             if kind == "today":
                 return datetime.date.today().isoformat()
             if kind == "now":
@@ -8644,7 +8687,7 @@ class Interpreter:
                     self._jsonable(self.evaluate(a["value"], env)),
                     ensure_ascii=False)
             if kind == "read_file":
-                _path = self._path_value(a["path"], env)
+                _path = self._path_value(a["path"], env, nd)
                 try:
                     with open(str(_path).encode(
                             "utf-8", "surrogateescape"),
@@ -8674,10 +8717,32 @@ class Interpreter:
                         "تأكد من الاسم والصلاحيات.",
                         nd.raw) from None
             if kind == "list_dir":
-                path = str(self.evaluate(a["path"], env)) or "."
-                return sorted(n.decode("utf-8", "replace") for n in os.listdir(str(path).encode("utf-8", "surrogateescape")))
+                path = self.evaluate(a["path"], env)
+                if not isinstance(path, str):
+                    raise RumhRuntimeError(
+                        nd.line,
+                        "مسار المجلد في «سرد مجلد» يحتاج إلى "
+                        "نص، لكن القيمة التي أعطيتها "
+                        f"{_type_name_ar(path)}.", nd.raw)
+                path = path or "."
+                try:
+                    names = os.listdir(
+                        path.encode("utf-8", "surrogateescape"))
+                except OSError:
+                    raise RumhRuntimeError(
+                        nd.line,
+                        f"تعذّر فتح المجلد «{path}». "
+                        "تأكد من المسار.", nd.raw) from None
+                return sorted(n.decode("utf-8", "replace")
+                              for n in names)
             if kind == "run_command":
-                command = str(self.evaluate(a["command"], env))
+                command = self.evaluate(a["command"], env)
+                if not isinstance(command, str):
+                    raise RumhRuntimeError(
+                        nd.line,
+                        "الأمر في «ناتج أمر» يحتاج إلى نص، "
+                        "لكن القيمة التي أعطيتها "
+                        f"{_type_name_ar(command)}.", nd.raw)
                 proc = subprocess.run(
                     command, shell=True, stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
@@ -8734,7 +8799,24 @@ class Interpreter:
                     # نفس معنى الأصلي POSIX ERE قدر الإمكان؛ الفرق:
                     # Python يقبل \d و\w يونيكود، والأصلي لا — استعمل
                     # [0-9] و[[:digit:]] لبرنامج يعمل في الطبقتين.
-                    args = [str(self.evaluate(x, env)) for x in a["args"]]
+                    # غير النص كان يتحول إلى نص صامتاً فيطابق
+                    # العدد نمط الأرقام؛ كل طرف يُسمّى باسمه
+                    labels = {"طابق": "طابق", "ابحث": "ابحث",
+                              "استبدل_بنمط": "استبدل بنمط",
+                              "قسّم_بنمط": "قسّم بنمط",
+                              "قسم_بنمط": "قسّم بنمط"}
+                    names = ["النص", "النمط", "البديل"]
+                    raw_args = [self.evaluate(x, env)
+                                for x in a["args"]]
+                    for name, val in zip(names, raw_args):
+                        if not isinstance(val, str):
+                            raise RumhRuntimeError(
+                                nd.line,
+                                f"{name} في «{labels[a['method']]}» "
+                                "يحتاج إلى نص، لكن القيمة التي "
+                                f"أعطيتها {_type_name_ar(val)}.",
+                                nd.raw)
+                    args = raw_args
                     try:
                         if a["method"] == "طابق":
                             return re.search(args[1], args[0]) is not None

@@ -413,12 +413,12 @@ class Compiler:
         if k == "upper":
             a = dict(a, name=self._slot_name(a["name"]))
             if a["name"] in self.slots:
-                return f"rumh_upper_value({self._read_name(a['name'], line)})"
+                return f"rumh_upper_value({self._read_name(a['name'], line)},{line})"
             return f"rumh_upper(env,{line},{cstr(a['name'])})"
         if k == "lower":
             a = dict(a, name=self._slot_name(a["name"]))
             if a["name"] in self.slots:
-                return f"rumh_lower_value({self._read_name(a['name'], line)})"
+                return f"rumh_lower_value({self._read_name(a['name'], line)},{line})"
             return f"rumh_lower(env,{line},{cstr(a['name'])})"
         if k == "randint":
             return (f"rumh_randint({line},{self.expr(a['low'])},"
@@ -450,7 +450,7 @@ class Compiler:
             return f"rumh_to_json({self.expr(a['value'])})"
         if k == "read_file":
             p = a["path"]
-            path = cstr(p.args["value"]) if p.kind == "literal" else f"value_to_string({self.expr(p)})"
+            path = f"v_str({cstr(p.args['value'])})" if p.kind == "literal" else self.expr(p)
             return f"rumh_read_file({line},{path})"
         if k == "page":
             _esc = (a["title"].replace("&", "&amp;").replace("<", "&lt;")
@@ -1076,8 +1076,8 @@ class Compiler:
             return [f"{pad}rumh_list_reverse(env,{line},{cstr(a['name'])});"]
         if k in ("save_file", "append_file"):
             p = a["path"]
-            path = (cstr(p.args["value"]) if p.kind == "literal"
-                    else f"value_to_string({self.expr(p)})")
+            path = (f"v_str({cstr(p.args['value'])})" if p.kind == "literal"
+                    else self.expr(p))
             append = 1 if k == "append_file" else 0
             return [f"{pad}rumh_save_file({line},{self.expr(a['value'])},"
                     f"{path},{append});"]
